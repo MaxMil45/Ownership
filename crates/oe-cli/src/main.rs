@@ -2,6 +2,8 @@
 
 mod alerts;
 mod args;
+#[cfg(feature = "db")]
+mod bulk13f;
 mod bulkcmd;
 mod dashboard;
 #[cfg(feature = "db")]
@@ -23,6 +25,8 @@ mod officials_db;
 mod people;
 #[cfg(feature = "net")]
 mod periodic;
+#[cfg(feature = "db")]
+mod seccompanies;
 #[cfg(feature = "db")]
 mod serve;
 
@@ -183,6 +187,20 @@ USAGE:
         (DATABASE_URL). Filing dates only, numbers to two decimals; see ADR 0008. Needs
         OE_USER_AGENT unless --offline.
 
+    oe sec-companies [--offline] [--file data/sec/company_tickers.json]
+        The SEC's list of companies with a ticker (one request): names companies that file no
+        Forms 3/4/5 (foreign issuers, ETF trusts), so 13F holdings of them can be linked and they
+        get a company page and appear in company search. Run `oe bulk-13f --relink` after it.
+
+    oe bulk-13f [--last 5 | --all] [--dir data/13f] [--no-load] [--dry-run] [--offline] [--rebuild] [--relink]
+        Institutional managers' quarterly holdings from the SEC's Form 13F Data Sets: downloads
+        each data set once (about 90 MB) into data/13f/, links holdings to companies by issuer
+        name (CUSIPs are used in memory only, never stored), loads them into PostgreSQL and
+        rebuilds each manager's positions per quarter. Default: the newest 5 data sets. Run
+        `oe people-index` afterwards. --relink links the holdings of data sets already loaded
+        again from the kept zips (after `oe sec-companies`). Needs OE_USER_AGENT unless --offline.
+        See ADR 0012.
+
     oe dashboard [--db] [--out <file.html>] [--form4 <dir>] [--form144 <dir>] [--sched13 <dir>] [--proxy <dir>] [--periodic <dir>]
         Write one HTML page (default data/report/dashboard.html) with charts and a searchable
         list of every event in the downloaded folders, each with links to its SEC filings.
@@ -319,6 +337,10 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("prices-import") => history_db::prices_import(&args[1..]),
         #[cfg(feature = "db")]
+        Some("bulk-13f") => bulk13f::bulk_13f(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
+        #[cfg(feature = "db")]
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
@@ -333,7 +355,9 @@ fn main() -> ExitCode {
         | Some("serve")
         | Some("events-build")
         | Some("prices-import")
-        | Some("outcomes-build") => {
+        | Some("outcomes-build")
+        | Some("bulk-13f")
+        | Some("sec-companies") => {
             Err("this build has no database support; rebuild with the default `db` feature".into())
         }
         Some("help") | Some("--help") | Some("-h") | None => {

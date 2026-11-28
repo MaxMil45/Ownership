@@ -30,6 +30,8 @@ export function kindLabel(kind: string): string {
       return "Proxy fight";
     case "official":
       return "Member of Congress";
+    case "fund":
+      return "Fund (13F)";
     default:
       return kind;
   }
@@ -42,12 +44,21 @@ function years(first: string | null, last: string | null): string {
   return a === b ? `in ${a}` : `from ${a} to ${b}`;
 }
 
+/** A 13F manager in a line: what they hold, or that another manager reports for them. */
+export function fundLine(c: Candidate): string | null {
+  if (!c.fund) return null;
+  if (c.fund.positions === 0) return "Files 13F notices: its holdings are reported by another manager";
+  return `Investment manager: ${money(c.fund.value_usd)} in ${count(c.fund.positions)} holdings (13F, ${c.fund.latest_period})`;
+}
+
 /** One line for a search result: who they are, in the fewest words. */
 export function oneLine(c: Candidate): string {
   if (c.official) {
     const term = c.official.terms[0] ?? "";
     return term ? `Member of Congress (${term})` : "Member of Congress";
   }
+  const fund = fundLine(c);
+  if (fund) return fund;
   if (c.roles.length > 0) {
     const top = [...c.roles].sort((a, b) => b.last_on.localeCompare(a.last_on));
     const first = top[0]!;
@@ -93,6 +104,13 @@ export function inShort(c: Candidate): string[] {
   if (h) {
     out.push(
       `Latest 5%+ stake: ${h.submission_type} on ${h.issuer_name}${h.percent !== null ? `, ${percent(h.percent)}` : ""}, filed ${h.receipt.known_on}.`,
+    );
+  }
+  if (c.fund) {
+    out.push(
+      c.fund.positions === 0
+        ? `Files Form 13F notices: another manager reports its holdings (latest ${c.fund.latest_filed_on}).`
+        : `Investment manager filing Form 13F: ${count(c.fund.positions)} holdings worth ${money(c.fund.value_usd)} on ${c.fund.latest_period}, reported ${c.fund.latest_filed_on}.`,
     );
   }
   if (c.official) {

@@ -221,6 +221,29 @@ The app is built around one search box, at the top of every page: type a person,
 
 Signing in: `oe serve` prints a login link with a code made fresh for each run, and `start.ps1` opens it. Opening it sets an `HttpOnly`, `SameSite=Strict` cookie holding a session value that is also new each run and is never the API token (browsers send a 127.0.0.1 cookie to every port on the computer, so another local web server could see it); it stops working when `oe serve` stops. The page's scripts cannot read it and other sites cannot send it. If the app says it is not signed in, open the latest link (or run `start.ps1` again). To work on the app itself with live reloading, see `web/README.md`.
 
+### Funds' holdings (Form 13F)
+
+```powershell
+& $oe bulk-13f           # the newest 5 data sets (about 90 MB each); --last N, --all (back to 2013)
+& $oe people-index       # so funds can be searched by name
+```
+
+Downloads the SEC's Form 13F data sets into `data\13f\` (once each), reads every manager's quarterly report, links each holding to its company, loads it, and rebuilds each manager's positions per quarter as amended (ADR 0012). On the five data sets of 2025-06 to 2026-08: 56,206 filings, 12.8 million holdings, 92-95% of their value linked to a company, 11.9 million positions of 11,556 managers; about 6 minutes, 5.8 GB of database. `scripts\update.ps1` checks for a new data set each run.
+
+- **No CUSIP is stored.** Holdings are linked to companies in memory, by the issuer name most managers wrote for the same CUSIP issuer, matched against the company names of Forms 3/4/5 and then the SEC's list of companies with a ticker:
+
+  ```powershell
+  & $oe sec-companies        # the SEC's ticker list, one request (data\sec\company_tickers.json)
+  & $oe bulk-13f --relink    # link the loaded data sets again from the zips in data\13f\ (about 5 minutes)
+  ```
+
+  The list adds foreign companies and single ETFs, which file no Forms 3/4/5 (92-95% of the value now links; the first load's 95-96% included wrong links, now removed). Trusts of many funds (more than three tickers on one CIK, such as iShares Trust) stay unlinked, shown by name, so different funds are not added up. Those companies get a company page with their holders, and company search finds them. `scripts\update.ps1` refreshes the list each run.
+- **Values in dollars.** Reports before 2023 were in thousands and are multiplied. Values a manager filed in the wrong unit (about 600,000 positions, e.g. T. Rowe Price's whole 2026 Q2 report) are put right against what other managers reported for the same security, and marked.
+- **In the app:** company pages have "Funds that own it" (the latest complete quarter: how many managers, shares and value, new and sold-out holders, the largest holders with their change since the previous quarter, a link to each report); a fund's profile has "Holdings (Form 13F)" (value per quarter, largest buys and sales since the previous quarter, every holding, sold-out positions). Search lists funds as their own group.
+- **What a 13F is not:** a list of trades. It is what was held on a quarter end, filed up to 45 days later, without short positions. The app's "buys" and "sales" are changes between two reports, valued at the newer quarter's price.
+
+API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` (both take `period=YYYY-MM-DD` and `limit`), `GET /v1/holdings/periods`.
+
 ### What happened after? (prices and the History page)
 
 The History page shows what a company's shares did 1, 3, 6 and 12 months after each insider buy or sale and each kind of event became public, against the market (SPY, an S&P 500 fund), and which insiders' buys were followed by the best and worst years. It needs daily market prices, which do not come with the project (ADR 0003):

@@ -21,7 +21,7 @@ pub fn people_index(argv: &[String]) -> Result<(), String> {
     let r = oe_store::build_people_index(&mut client).map_err(|e| e.to_string())?;
     println!(
         "name index rebuilt in {:.0} s: {} candidates, {} tokens, {} names \
-         (from {} insider, {} 13D/G holder and {} contest-filer name rows, {} members of Congress)",
+         (from {} insider, {} 13D/G holder and {} contest-filer name rows, {} members of Congress, {} 13F manager names; {} holders without a CIK joined to their CIK by name)",
         started.elapsed().as_secs_f64(),
         r.candidates,
         r.tokens,
@@ -29,7 +29,9 @@ pub fn people_index(argv: &[String]) -> Result<(), String> {
         r.insiders,
         r.holders,
         r.contest_filers,
-        r.officials
+        r.officials,
+        r.funds,
+        r.holders_joined
     );
     Ok(())
 }

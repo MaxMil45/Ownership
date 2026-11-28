@@ -65,6 +65,7 @@ export function safeUrl(url: string): string | null {
 export function money(v: number): string {
   const a = Math.abs(v);
   const sign = v < 0 ? "-" : "";
+  if (a >= 1e12) return `${sign}$${(a / 1e12).toFixed(2)}T`;
   if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`;
   if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(2)}M`;
   if (a >= 1e4) return `${sign}$${(a / 1e3).toFixed(1)}K`;
@@ -108,6 +109,7 @@ export interface Candidate {
   holdings: { issuer_name: string; submission_type: string; percent: number | null }[];
   contests: { subject_name: string }[];
   official: { bioguide: string; terms: string[]; reports: number; last_filed: string | null } | null;
+  fund?: { latest_period: string; positions: number; value_usd: number } | null;
 }
 
 export interface OfficialTrade {
@@ -153,13 +155,18 @@ export function roleWords(r: Role): string {
 
 export function kindLabel(kind: string): string {
   return (
-    { insider: "Insider", holder: "5%+ holder", contest: "Proxy fight", official: "Congress" }[kind] ?? kind
+    { insider: "Insider", holder: "5%+ holder", contest: "Proxy fight", official: "Congress", fund: "Fund (13F)" }[kind] ?? kind
   );
 }
 
 /** Who they are, in one line. */
 export function whoLine(c: Candidate): string {
   if (c.official) return c.official.terms[0] ? `Member of Congress (${c.official.terms[0]})` : "Member of Congress";
+  if (c.fund) {
+    return c.fund.positions === 0
+      ? "Files 13F notices (another manager reports for it)"
+      : `Fund manager: ${money(c.fund.value_usd)} in ${count(c.fund.positions)} holdings (13F)`;
+  }
   const roles = [...c.roles].sort((a, b) => b.last_on.localeCompare(a.last_on));
   const r = roles[0];
   if (r) {

@@ -35,6 +35,13 @@ const SECTIONS: { title: string; question: string; text: string; href: string; l
     link: "Latest new 13Ds",
   },
   {
+    title: "Funds",
+    question: "Which funds own a company, and what does a fund hold?",
+    text: "Managers with over $100 million list their holdings every quarter (Form 13F). Search a fund, or open a company.",
+    href: hashFor("/search", { q: "Berkshire Hathaway" }),
+    link: "Example: Berkshire Hathaway",
+  },
+  {
     title: "Congress",
     question: "What are members of the House trading?",
     text: "Members report trades by themselves, their spouse and children within 45 days, as value ranges.",

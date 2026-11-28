@@ -53,6 +53,17 @@ export const GLOSSARY: GlossaryEntry[] = [
       "13G to a 13D means the holder no longer rules out trying to influence the company.",
   },
   {
+    id: "13f",
+    term: "Form 13F",
+    group: "filings",
+    short: "A quarterly list of the US stocks an investment manager with over $100 million held at the quarter end.",
+    long:
+      "Due 45 days after each quarter ends, so it is always weeks old. It lists long positions in US-listed shares, " +
+      "options and some bonds; not short positions, cash or most foreign shares. It says what was held, not when " +
+      "it was bought or why. Amendments either restate a report or add holdings it left out. The app reads the " +
+      "SEC's quarterly 13F data sets and links each holding to its company by name.",
+  },
+  {
     id: "proxy",
     term: "Contested proxy",
     group: "filings",
@@ -104,6 +115,16 @@ export const GLOSSARY: GlossaryEntry[] = [
     group: "people",
     short: "A person or fund that filed a 13D or 13G: they own more than 5% of the company.",
     long: "Large holders are usually funds. The percentage shown is the one they reported in the filing.",
+  },
+  {
+    id: "fund",
+    term: "Fund manager (13F)",
+    group: "people",
+    short: "An institution that files Form 13F: asset managers, banks, pension funds, hedge funds, family offices.",
+    long:
+      "One 13F often covers many funds run by the same firm. Index fund managers (BlackRock, Vanguard, State " +
+      "Street) own a little of nearly every company, so they top most holder lists without making any bet on " +
+      "a single company.",
   },
   {
     id: "cik",

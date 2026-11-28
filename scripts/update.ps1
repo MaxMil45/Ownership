@@ -122,6 +122,12 @@ try {
     Say "measuring what happened after events and trades (when prices are imported)"
     & $oe outcomes-build
 
+    # A new 13F data set appears every three months; only missing ones are downloaded.
+    Say "refreshing the SEC's company list"
+    & $oe sec-companies | Select-Object -Last 1
+    Say "checking for a new Form 13F data set"
+    & $oe bulk-13f | Select-Object -Last 2
+    if ($LASTEXITCODE -ne 0) { Say "13F data sets: not updated (see above); the rest goes on" }
     Say "rebuilding the name index"
     & $oe people-index
 

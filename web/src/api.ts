@@ -160,6 +160,8 @@ export interface Candidate {
     recent_reports: { filed_on: string; doc_id: string; scanned: boolean; url: string }[];
     use_limits: string;
   } | null;
+  /** A 13F fund manager: their latest quarter. */
+  fund?: { latest_period: string; latest_filed_on: string; positions: number; value_usd: number } | null;
 }
 
 export interface LookupResponse {
@@ -430,3 +432,61 @@ export const lookup = (name: string, signal?: AbortSignal) =>
     body: JSON.stringify({ name }),
     signal,
   });
+
+// ---- Form 13F holdings (ADR 0012) --------------------------------------------
+
+export interface FundPosition {
+  issuer_cik: number | null;
+  issuer_name: string;
+  class_title: string;
+  put_call: string | null;
+  share_type: string;
+  shares: number;
+  value_usd: number;
+  /** In the fund's previous quarter; null = not held then. */
+  prev_shares: number | null;
+  prev_value_usd: number | null;
+}
+
+export interface FundHoldingsResponse {
+  fund: {
+    cik: number;
+    name: string;
+    period: string;
+    prev_period: string | null;
+    filed_on: string;
+    receipt: string;
+    positions: number;
+    value_usd: number;
+    periods: { period: string; positions: number; value_usd: number }[];
+    rows: FundPosition[];
+  } | null;
+}
+
+export interface CompanyHoldersResponse {
+  holders: {
+    cik: number;
+    period: string;
+    prev_period: string | null;
+    count: number;
+    shares: number;
+    value_usd: number;
+    new_holders: number;
+    sold_out: number;
+    history: { period: string; holders: number; shares: number; value_usd: number }[];
+    rows: {
+      cik: number;
+      name: string;
+      shares: number;
+      value_usd: number;
+      prev_shares: number | null;
+      filed_on: string;
+      receipt: string;
+    }[];
+  } | null;
+}
+
+export const getFundHoldings = (cik: number, signal?: AbortSignal) =>
+  request<FundHoldingsResponse>(`/holdings/fund?cik=${cik}&limit=200`, { signal });
+export const getCompanyHolders = (cik: number, signal?: AbortSignal) =>
+  request<CompanyHoldersResponse>(`/holdings/company?cik=${cik}&limit=25`, { signal });

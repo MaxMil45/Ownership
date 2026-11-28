@@ -732,6 +732,9 @@ impl Worker {
             ("GET", "/v1/history/extremes") => self.history_extremes(req),
             ("GET", "/v1/history/outcomes") => self.history_outcomes(req),
             ("GET", "/v1/prices") => self.prices(req),
+            ("GET", "/v1/holdings/fund") => self.holdings_fund(req),
+            ("GET", "/v1/holdings/company") => self.holdings_company(req),
+            ("GET", "/v1/holdings/periods") => self.holdings_periods(),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
             ("GET", "/v1/events/counts") => {
@@ -761,6 +764,9 @@ impl Worker {
                 | "/v1/history/extremes"
                 | "/v1/history/outcomes"
                 | "/v1/prices"
+                | "/v1/holdings/fund"
+                | "/v1/holdings/company"
+                | "/v1/holdings/periods"
                 | "/v1/officials/trades"
                 | "/v1/officials/active",
             ) => Response::error(405, "method not allowed"),
@@ -1034,6 +1040,94 @@ impl Worker {
             Ok(None) => Response::json(200, "{\"symbol\":null,\"days\":[]}".into()),
             Err(e) => self.store_error(e),
         }
+    }
+
+    /// `?cik=` (required), `period=YYYY-MM-DD`, `limit=1..500` (default 100).
+    fn holdings_args(req: &Request) -> Result<(i64, Option<String>, i64), Response> {
+        let p = query_params(&req.query).map_err(|m| Response::error(400, m))?;
+        let cik = p
+            .get("cik")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0)
+            .ok_or_else(|| Response::error(400, "expected ?cik=<CIK>"))?;
+        let period = match p.get("period").map(|v| v.trim()) {
+            None | Some("") => None,
+            Some(v) if v.parse::<oe_core::Date>().is_ok() => Some(v.to_string()),
+            Some(_) => return Err(Response::error(400, "period must be YYYY-MM-DD")),
+        };
+        let limit = match p.get("limit") {
+            None => 100,
+            Some(v) => match v.trim().parse::<i64>() {
+                Ok(n) if (1..=500).contains(&n) => n,
+                _ => return Err(Response::error(400, "limit must be 1 to 500")),
+            },
+        };
+        Ok((cik, period, limit))
+    }
+
+    fn holdings_fund(&mut self, req: &Request) -> Response {
+        let (cik, period, limit) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::manager_holdings(client, cik, period.as_deref(), limit) {
+            Ok(Some(m)) => Response::json(200, manager_holdings_json(&m)),
+            Ok(None) => Response::json(200, "{\"fund\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn holdings_company(&mut self, req: &Request) -> Response {
+        let (cik, period, limit) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_holders(client, cik, period.as_deref(), limit) {
+            Ok(Some(h)) => Response::json(200, company_holders_json(&h)),
+            Ok(None) => Response::json(200, "{\"holders\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn holdings_periods(&mut self) -> Response {
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let periods = match oe_store::f13_periods(client) {
+            Ok(p) => p,
+            Err(e) => return self.store_error(e),
+        };
+        let latest = match oe_store::latest_complete_period(client) {
+            Ok(p) => p,
+            Err(e) => return self.store_error(e),
+        };
+        let items: Vec<String> = periods
+            .iter()
+            .map(|(p, m, n, v)| {
+                format!(
+                    "{{\"period\":{},\"managers\":{m},\"positions\":{n},\"value_usd\":{}}}",
+                    json_string(p),
+                    json_number(Some(*v))
+                )
+            })
+            .collect();
+        Response::json(
+            200,
+            format!(
+                "{{\"latest_complete\":{},\"periods\":[{}]}}",
+                opt_str(latest.as_deref()),
+                items.join(",")
+            ),
+        )
     }
 
     fn companies(&mut self, req: &Request) -> Response {
@@ -1439,7 +1533,7 @@ fn card_json(c: &PersonCard) -> String {
         }
     };
     format!(
-        "{{\"key\":{},\"display_name\":{},\"kinds\":{},\"other_names\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"exact\":{},\"roles\":[{}],\"trades\":[{}],\"holdings\":[{}],\"contests\":[{}],\"official\":{}}}",
+        "{{\"key\":{},\"display_name\":{},\"kinds\":{},\"other_names\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"exact\":{},\"roles\":[{}],\"trades\":[{}],\"holdings\":[{}],\"contests\":[{}],\"official\":{},\"fund\":{}}}",
         json_string(&c.key),
         json_string(&c.display_name),
         str_array(&c.kinds),
@@ -1452,7 +1546,17 @@ fn card_json(c: &PersonCard) -> String {
         trades.join(","),
         holdings.join(","),
         contests.join(","),
-        official
+        official,
+        c.fund.as_ref().map_or_else(
+            || "null".to_string(),
+            |f| format!(
+                "{{\"latest_period\":{},\"latest_filed_on\":{},\"positions\":{},\"value_usd\":{}}}",
+                json_string(&f.latest_period),
+                json_string(&f.latest_filed_on),
+                f.positions,
+                json_number(Some(f.value_usd))
+            )
+        )
     )
 }
 
@@ -1501,6 +1605,100 @@ pub fn lookup_json(l: &Lookup) -> String {
             )
         }
     }
+}
+
+/// The folder of a 13F filing on sec.gov: the receipt.
+fn f13_receipt_url(filer_cik: i64, accession: &str) -> String {
+    oe_edgar::filing_folder_url(filer_cik as u64, &accession.replace('-', ""))
+}
+
+fn manager_holdings_json(m: &oe_store::ManagerHoldings) -> String {
+    let rows: Vec<String> = m
+        .rows
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"issuer_cik\":{},\"issuer_name\":{},\"class_title\":{},\"put_call\":{},\"share_type\":{},\"shares\":{},\"value_usd\":{},\"prev_shares\":{},\"prev_value_usd\":{}}}",
+                r.issuer_cik.map_or_else(|| "null".to_string(), |c| c.to_string()),
+                json_string(&r.issuer_name),
+                json_string(&r.class_title),
+                opt_str(r.put_call.as_deref()),
+                json_string(&r.share_type),
+                json_number(Some(r.shares)),
+                json_number(Some(r.value_usd)),
+                json_number(r.prev_shares),
+                json_number(r.prev_value_usd)
+            )
+        })
+        .collect();
+    let periods: Vec<String> = m
+        .periods
+        .iter()
+        .map(|(p, n, v)| {
+            format!(
+                "{{\"period\":{},\"positions\":{n},\"value_usd\":{}}}",
+                json_string(p),
+                json_number(Some(*v))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"fund\":{{\"cik\":{},\"name\":{},\"period\":{},\"prev_period\":{},\"filed_on\":{},\"receipt\":{},\"positions\":{},\"value_usd\":{},\"periods\":[{}],\"rows\":[{}]}}}}",
+        m.filer_cik,
+        json_string(&m.name),
+        json_string(&m.period),
+        opt_str(m.prev_period.as_deref()),
+        json_string(&m.filed_on),
+        json_string(&f13_receipt_url(m.filer_cik, &m.accession)),
+        m.positions,
+        json_number(Some(m.value_usd)),
+        periods.join(","),
+        rows.join(",")
+    )
+}
+
+fn company_holders_json(h: &oe_store::CompanyHolders) -> String {
+    let rows: Vec<String> = h
+        .rows
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"cik\":{},\"name\":{},\"shares\":{},\"value_usd\":{},\"prev_shares\":{},\"filed_on\":{},\"receipt\":{}}}",
+                r.filer_cik,
+                json_string(&r.name),
+                json_number(Some(r.shares)),
+                json_number(Some(r.value_usd)),
+                json_number(r.prev_shares),
+                json_string(&r.filed_on),
+                json_string(&f13_receipt_url(r.filer_cik, &r.accession))
+            )
+        })
+        .collect();
+    let history: Vec<String> = h
+        .history
+        .iter()
+        .map(|(p, n, s, v)| {
+            format!(
+                "{{\"period\":{},\"holders\":{n},\"shares\":{},\"value_usd\":{}}}",
+                json_string(p),
+                json_number(Some(*s)),
+                json_number(Some(*v))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"holders\":{{\"cik\":{},\"period\":{},\"prev_period\":{},\"count\":{},\"shares\":{},\"value_usd\":{},\"new_holders\":{},\"sold_out\":{},\"history\":[{}],\"rows\":[{}]}}}}",
+        h.issuer_cik,
+        json_string(&h.period),
+        opt_str(h.prev_period.as_deref()),
+        h.holders,
+        json_number(Some(h.shares)),
+        json_number(Some(h.value_usd)),
+        h.new_holders,
+        h.sold_out,
+        history.join(","),
+        rows.join(",")
+    )
 }
 
 fn status_json(s: oe_store::Status) -> String {

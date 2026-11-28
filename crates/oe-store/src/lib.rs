@@ -15,6 +15,7 @@ pub mod amend;
 pub mod company;
 pub mod db;
 pub mod events;
+pub mod f13;
 pub mod house;
 pub mod officials;
 pub mod other;
@@ -24,8 +25,8 @@ pub mod rows;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use company::{
-    company, find_companies, trade_marks, Company, CompanyInsider, CompanyTrade, TradeMark,
-    TradesOf,
+    company, find_companies, replace_sec_companies, trade_marks, Company, CompanyInsider,
+    CompanyTrade, TradeMark, TradesOf,
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,
@@ -35,6 +36,12 @@ pub use db::{
 pub use events::{
     event_counts, latest_tickers, ledger_purchases, query_events, replace_event_feed, EventFilter,
     EventPage, EventRow, LedgerPurchase, PurchasesLeftOut,
+};
+pub use f13::{
+    company_holders, f13_periods, issuer_name_index, latest_complete_period, link_holdings,
+    load_data_set, manager_holdings, rebuild_positions, relink_data_set, CompanyHolders,
+    F13BuildReport, F13LoadReport, F13RelinkReport, HolderRow, IssuerIndex, ManagerHoldings,
+    PositionRow,
 };
 pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
@@ -51,8 +58,8 @@ pub use other::{
     StoredAdoption, StoredContest, StoredNotice,
 };
 pub use people::{
-    build_people_index, lookup, ContestFiling, Holding, InsiderRole, Lookup, PeopleIndexReport,
-    PersonCard, Receipt, Trade,
+    build_people_index, lookup, ContestFiling, FundSummary, Holding, InsiderRole, Lookup,
+    PeopleIndexReport, PersonCard, Receipt, Trade,
 };
 pub use prices::{
     build_outcomes, check_series, import_prices, insider_records, outcome_summary, outcomes,

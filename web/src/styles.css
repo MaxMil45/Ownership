@@ -761,3 +761,71 @@ dl.glossary > div.picked {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+
+/* ---- 13F holdings ------------------------------------------------------ */
+.lead {
+  font-size: 15px;
+  margin: 8px 0 12px;
+}
+.chg {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.chg.buy {
+  color: var(--buy);
+}
+.chg.sell {
+  color: var(--sell);
+}
+.qbars {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 80px;
+  margin: 6px 0 14px;
+  max-width: 520px;
+}
+.qbar {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+.qbar-fill {
+  background: var(--s1);
+  border-radius: 3px 3px 0 0;
+  min-height: 2px;
+}
+.qbar-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: 3px;
+}
+h3 {
+  font-size: 14px;
+  margin: 14px 0 4px;
+}
+ul.moves {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+ul.moves li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  padding: 3px 0;
+  border-top: 1px solid var(--grid);
+}
+ul.moves li:first-child {
+  border-top: none;
+}
+.tag.kind-fund {
+  border-color: var(--s2);
+  color: var(--s2);
+}

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { getOfficialTrades, getOutcomes, getPrices, getTrades, lookup, type Candidate } from "../api";
 import { OfficialTradeTable } from "./Congress";
 import { inShort, kindLabel, oneLine } from "../describe";
+import { FundHoldings } from "../Holdings";
 import { Explain, InsightList } from "../ExplainBlocks";
 import { summarizeOfficial, summarizePerson, trackRecord } from "../insights";
 import { RangeSwitch } from "../RangeSwitch";
@@ -156,6 +157,8 @@ function CandidateCard({ c }: { c: Candidate }) {
           </ul>
         </>
       )}
+
+      {c.kinds.includes("fund") && c.key.startsWith("cik:") && <FundHoldings cik={Number(c.key.slice(4))} />}
 
       {insiderCik !== null && <Patterns cik={insiderCik} />}
 

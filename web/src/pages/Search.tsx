@@ -68,7 +68,8 @@ export function Search({ route }: { route: Route }) {
   const sorted = ticker ? [...list].sort((a, b) => Number(b.ticker === ticker) - Number(a.ticker === ticker)) : list;
   const found = people.data?.result === "found" ? people.data.candidates : [];
   const members = found.filter((c) => c.official);
-  const others = found.filter((c) => !c.official);
+  const funds = found.filter((c) => !c.official && c.kinds.includes("fund"));
+  const others = found.filter((c) => !c.official && !c.kinds.includes("fund"));
   const nothing = companies.data && people.data && sorted.length === 0 && found.length === 0;
 
   return (
@@ -107,6 +108,16 @@ export function Search({ route }: { route: Route }) {
               <h2>Members of Congress</h2>
               <ul className="result-list">
                 {members.map((c) => (
+                  <PersonRow key={c.key} c={c} q={q} />
+                ))}
+              </ul>
+            </section>
+          )}
+          {funds.length > 0 && (
+            <section>
+              <h2>Funds (13F managers)</h2>
+              <ul className="result-list">
+                {funds.map((c) => (
                   <PersonRow key={c.key} c={c} q={q} />
                 ))}
               </ul>

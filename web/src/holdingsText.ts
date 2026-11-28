@@ -1,0 +1,77 @@
+// Plain readings of 13F holdings: what changed since the previous quarter.
+// Facts from the filings only; a 13F says what a manager held at a quarter
+// end, not when or why they traded.
+
+import type { FundPosition } from "./api";
+
+export type Change =
+  | { kind: "new" }
+  | { kind: "sold" }
+  | { kind: "added"; pct: number }
+  | { kind: "cut"; pct: number }
+  | { kind: "same" }
+  | { kind: "unknown" };
+
+/** How a holding changed from `prev` (null: not held then) to `now` shares. */
+export function change(now: number, prev: number | null, hadPrev: boolean): Change {
+  if (!hadPrev) return { kind: "unknown" };
+  if (prev === null || prev === 0) return now > 0 ? { kind: "new" } : { kind: "same" };
+  if (now === 0) return { kind: "sold" };
+  const pct = ((now - prev) / prev) * 100;
+  if (Math.abs(pct) < 0.5) return { kind: "same" };
+  return pct > 0 ? { kind: "added", pct } : { kind: "cut", pct };
+}
+
+export function changeText(c: Change): string {
+  switch (c.kind) {
+    case "new":
+      return "New";
+    case "sold":
+      return "Sold out";
+    case "added":
+      return `+${c.pct >= 1000 ? Math.round(c.pct).toLocaleString("en-US") : c.pct.toFixed(c.pct < 10 ? 1 : 0)}%`;
+    case "cut":
+      return `${c.pct.toFixed(c.pct > -10 ? 1 : 0)}%`;
+    case "same":
+      return "No change";
+    default:
+      return "";
+  }
+}
+
+export interface Move {
+  row: FundPosition;
+  /** Dollars bought (positive) or sold (negative), at this quarter's price. */
+  dollars: number;
+  change: Change;
+}
+
+/**
+ * The fund's largest buys and sales since its previous quarter, valued at
+ * this quarter's price (shares changed × value per share): the shares are
+ * what the filings state; the price is an estimate. Options left out.
+ */
+export function biggestMoves(rows: FundPosition[], hadPrev: boolean, n = 8): { buys: Move[]; sells: Move[] } {
+  if (!hadPrev) return { buys: [], sells: [] };
+  const moves: Move[] = [];
+  for (const r of rows) {
+    if (r.put_call || r.share_type !== "SH") continue;
+    const prev = r.prev_shares ?? 0;
+    const delta = r.shares - prev;
+    if (delta === 0) continue;
+    // Sold out: no price this quarter, use last quarter's.
+    const price =
+      r.shares > 0 ? r.value_usd / r.shares : prev > 0 && r.prev_value_usd !== null ? r.prev_value_usd / prev : 0;
+    moves.push({ row: r, dollars: delta * price, change: change(r.shares, r.prev_shares, hadPrev) });
+  }
+  const buys = moves.filter((m) => m.dollars > 0).sort((a, b) => b.dollars - a.dollars);
+  const sells = moves.filter((m) => m.dollars < 0).sort((a, b) => a.dollars - b.dollars);
+  return { buys: buys.slice(0, n), sells: sells.slice(0, n) };
+}
+
+/** `2026-06-30` -> `Q2 2026`. */
+export function quarterName(period: string): string {
+  const [y, m] = period.split("-");
+  const q = Math.ceil(Number(m) / 3);
+  return Number.isFinite(q) && q >= 1 && q <= 4 ? `Q${q} ${y}` : period;
+}

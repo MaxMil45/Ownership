@@ -34,6 +34,10 @@ pub struct PeopleIndexReport {
     pub holders: u64,
     pub contest_filers: u64,
     pub officials: u64,
+    /// 13F managers.
+    pub funds: u64,
+    /// Holders named without a CIK joined to the CIK candidate of that name.
+    pub holders_joined: u64,
 }
 
 #[derive(Default)]
@@ -84,6 +88,34 @@ impl Building {
             }
         }
         if let Some(l) = last {
+            if self.last.as_ref().is_none_or(|x| l > *x) {
+                self.last = Some(l);
+            }
+        }
+    }
+
+    /// Takes in everything `other` holds (the same person or fund).
+    fn absorb(&mut self, other: Building) {
+        self.kinds.extend(other.kinds);
+        for (name, (n, last)) in other.names {
+            let e = self.names.entry(name).or_insert((0, String::new()));
+            e.0 += n;
+            if last > e.1 {
+                e.1 = last;
+            }
+        }
+        for t in other.tokens {
+            if !self.tokens.contains(&t) {
+                self.tokens.push(t);
+            }
+        }
+        self.filings += other.filings;
+        if let Some(f) = other.first {
+            if self.first.as_ref().is_none_or(|x| f < *x) {
+                self.first = Some(f);
+            }
+        }
+        if let Some(l) = other.last {
             if self.last.as_ref().is_none_or(|x| l > *x) {
                 self.last = Some(l);
             }
@@ -193,6 +225,56 @@ pub fn build_people_index(client: &mut Client) -> Result<PeopleIndexReport, Stor
         b.add("official", &shown, row.get(3), row.get(4), row.get(5));
         let full: String = row.get(2);
         b.add("official", &full, 0, None, None);
+    }
+
+    for row in client.query(
+        "SELECT filer_cik, filer_name, count(*), min(filed_on)::text, max(filed_on)::text
+         FROM f13_filing GROUP BY filer_cik, filer_name",
+        &[],
+    )? {
+        let cik: i64 = row.get(0);
+        report.funds += 1;
+        all.entry(format!("cik:{cik}")).or_default().add(
+            "fund",
+            row.get(1),
+            row.get(2),
+            row.get(3),
+            row.get(4),
+        );
+    }
+
+    // A 13D/G holder named without a CIK joins the one CIK candidate that
+    // filed under exactly that name ("Berkshire Hathaway Inc." without a
+    // CIK on some 13D/Gs is CIK 1067983 on others). Two or more such
+    // candidates: kept apart, never guessed.
+    let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+    for (key, b) in &all {
+        if !key.starts_with("cik:") {
+            continue;
+        }
+        for name in b.names.keys() {
+            let mut t = name_tokens(name);
+            t.sort();
+            let list = by_name.entry(t.join(" ")).or_default();
+            if !list.contains(key) {
+                list.push(key.clone());
+            }
+        }
+    }
+    let holder_keys: Vec<String> = all
+        .keys()
+        .filter(|k| k.starts_with("holder:"))
+        .cloned()
+        .collect();
+    for hk in holder_keys {
+        let tokens = &hk["holder:".len()..];
+        if let Some([target]) = by_name.get(tokens).map(Vec::as_slice) {
+            let target = target.clone();
+            if let Some(b) = all.remove(&hk) {
+                all.get_mut(&target).expect("listed above").absorb(b);
+                report.holders_joined += 1;
+            }
+        }
     }
 
     let mut tx = client.transaction()?;
@@ -353,6 +435,17 @@ pub struct PersonCard {
     pub holdings: Vec<Holding>,
     pub contests: Vec<ContestFiling>,
     pub official: Option<crate::officials::OfficialSummary>,
+    /// A 13F manager: their latest quarter.
+    pub fund: Option<FundSummary>,
+}
+
+/// A 13F manager's latest quarter, for a lookup card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FundSummary {
+    pub latest_period: String,
+    pub latest_filed_on: String,
+    pub positions: i32,
+    pub value_usd: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -430,6 +523,7 @@ fn candidates(client: &mut Client, q: &[String]) -> Result<Vec<PersonCard>, Stor
                 holdings: Vec::new(),
                 contests: Vec::new(),
                 official: None,
+                fund: None,
             })
         })
         .collect())
@@ -569,6 +663,26 @@ fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
     if let Some(id) = card.key.strip_prefix("bioguide:") {
         card.official = crate::officials::official_by_id(client, id)?;
         return Ok(());
+    }
+    if card.kinds.iter().any(|k| k == "fund") {
+        if let Some(cik) = card
+            .key
+            .strip_prefix("cik:")
+            .and_then(|c| c.parse::<i64>().ok())
+        {
+            card.fund = client
+                .query_opt(
+                    "SELECT latest_period::text, latest_filed_on::text, positions, value_usd
+                     FROM f13_manager WHERE filer_cik = $1",
+                    &[&cik],
+                )?
+                .map(|r| FundSummary {
+                    latest_period: r.get(0),
+                    latest_filed_on: r.get(1),
+                    positions: r.get(2),
+                    value_usd: r.get(3),
+                });
+        }
     }
     let has = |k: &str| card.kinds.iter().any(|x| x == k);
     let cik: Option<i64> = card.key.strip_prefix("cik:").and_then(|c| c.parse().ok());

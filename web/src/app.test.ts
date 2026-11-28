@@ -10,6 +10,7 @@ describe("format", () => {
     expect(money(56_789)).toBe("$56.8K");
     expect(money(1_250_000)).toBe("$1.25M");
     expect(money(3_100_000_000)).toBe("$3.10B");
+    expect(money(2_801_200_000_000)).toBe("$2.80T");
     expect(money(-5)).toBe("-$5");
   });
 

@@ -28,12 +28,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
   "/search": {
     title: "Search",
     intro: "Companies, members of Congress, and people or funds that appear in SEC filings, each listed apart.",
-    terms: ["insider", "holder", "cik"],
+    terms: ["insider", "holder", "fund", "cik"],
   },
   "/lookup": {
     title: "Profile",
     intro: "Everything one filer has reported: roles, trades, stakes, and the filings behind them.",
-    terms: ["insider", "open_market", "form4", "13d", "ptr"],
+    terms: ["insider", "open_market", "form4", "13d", "13f", "ptr"],
   },
   "/events": {
     title: "Latest events",
@@ -45,7 +45,7 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     title: "Companies",
     intro:
       "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events.",
-    terms: ["insider", "open_market", "form4", "ptr"],
+    terms: ["insider", "open_market", "form4", "13f", "ptr"],
   },
   "/congress": {
     title: "Members of Congress",

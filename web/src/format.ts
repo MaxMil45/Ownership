@@ -5,6 +5,7 @@
 export function money(v: number): string {
   const a = Math.abs(v);
   const sign = v < 0 ? "-" : "";
+  if (a >= 1e12) return `${sign}$${(a / 1e12).toFixed(2)}T`;
   if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`;
   if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(2)}M`;
   if (a >= 1e4) return `${sign}$${(a / 1e3).toFixed(1)}K`;
@@ -70,4 +71,14 @@ export function daysBefore(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - n);
   return d.toISOString().slice(0, 10);
+}
+
+/** `1162996939` -> `1.16B`, `32500` -> `32.5K`, `950` -> `950`. */
+export function compact(n: number): string {
+  const a = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(2)}M`;
+  if (a >= 1e4) return `${sign}${(a / 1e3).toFixed(1)}K`;
+  return `${sign}${Math.round(a).toLocaleString("en-US")}`;
 }

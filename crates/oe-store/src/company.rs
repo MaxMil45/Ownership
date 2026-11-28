@@ -66,7 +66,26 @@ pub fn company(client: &mut Client, cik: i64) -> Result<Option<Company>, StoreEr
     )?;
     let filings: i64 = head.get(2);
     if filings == 0 {
-        return Ok(None);
+        // No Forms 3/4/5 (a foreign issuer, an ETF trust): the SEC's list
+        // may still name it, so its funds' holdings have a page.
+        let listed = client.query_opt(
+            "SELECT min(name), string_agg(ticker, ' ' ORDER BY ticker) FROM sec_company WHERE cik = $1
+             HAVING count(*) > 0",
+            &[&cik],
+        )?;
+        return Ok(listed.map(|r| Company {
+            cik,
+            name: r.get(0),
+            ticker: r
+                .get::<_, Option<String>>(1)
+                .and_then(|t| t.split(' ').next().map(str::to_string)),
+            filings: 0,
+            first_on: None,
+            last_on: None,
+            insiders: Vec::new(),
+            trades: Vec::new(),
+            flow: Vec::new(),
+        }));
     }
     let insiders = client
         .query(
@@ -171,7 +190,8 @@ pub fn company(client: &mut Client, cik: i64) -> Result<Option<Company>, StoreEr
 }
 
 /// Companies whose name contains `prefix` (names starting with it first) or whose
-/// ticker is it (case ignored), most
+/// ticker is it (case ignored), from the events and from the SEC's ticker
+/// list (companies with no events too), most
 /// filed-about first: for a company search box. At most `limit`.
 pub fn find_companies(
     client: &mut Client,
@@ -198,10 +218,10 @@ pub fn find_companies(
     };
     Ok(client
         .query(
-            "SELECT issuer_cik, issuer_name, ticker FROM (
-                 SELECT DISTINCT ON (issuer_cik) issuer_cik, issuer_name, ticker, n, rank
+            "SELECT cik, name, ticker FROM (
+                 SELECT DISTINCT ON (cik) cik, name, ticker, n, rank
                  FROM (
-                     SELECT e.issuer_cik, e.issuer_name, e.ticker,
+                     SELECT e.issuer_cik AS cik, e.issuer_name AS name, e.ticker,
                             count(*) OVER (PARTITION BY e.issuer_cik) AS n,
                             CASE WHEN upper(e.ticker) = upper($2) THEN 0
                                  WHEN e.issuer_name ILIKE $1 THEN 1
@@ -209,10 +229,17 @@ pub fn find_companies(
                      FROM event_feed e
                      WHERE e.issuer_cik IS NOT NULL
                        AND (e.issuer_name ILIKE $4 OR upper(e.ticker) = upper($2))
+                     UNION ALL
+                     SELECT s.cik, s.name, s.ticker, 0,
+                            CASE WHEN upper(s.ticker) = upper($2) THEN 0
+                                 WHEN s.name ILIKE $1 THEN 1
+                                 ELSE 2 END
+                     FROM sec_company s
+                     WHERE s.name ILIKE $4 OR upper(s.ticker) = upper($2)
                  ) x
-                 ORDER BY issuer_cik, (ticker IS NULL), n DESC
+                 ORDER BY cik, rank, (ticker IS NULL), n DESC
              ) y
-             ORDER BY rank, n DESC
+             ORDER BY rank, n DESC, name
              LIMIT $3",
             &[&prefix, &p, &limit, &inside],
         )?
@@ -225,6 +252,47 @@ pub fn find_companies(
             )
         })
         .collect())
+}
+
+/// Replaces the SEC's ticker list (`company_tickers.json`), in one
+/// transaction: (CIK, ticker, name) rows. Returns the rows stored.
+pub fn replace_sec_companies(
+    client: &mut Client,
+    rows: &[(i64, String, String)],
+    source: &str,
+    sha256: &str,
+) -> Result<u64, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    tx.batch_execute("TRUNCATE sec_company")?;
+    let mut n = 0u64;
+    {
+        let mut w = tx.copy_in("COPY sec_company (cik, ticker, name) FROM STDIN")?;
+        let mut seen = std::collections::HashSet::new();
+        for (cik, ticker, name) in rows {
+            let t = ticker.trim();
+            if t.is_empty() || name.trim().is_empty() || !seen.insert((*cik, t.to_string())) {
+                continue;
+            }
+            std::io::Write::write_all(
+                &mut w,
+                format!(
+                    "{cik}\t{}\t{}\n",
+                    crate::rows::copy_field(t),
+                    crate::rows::copy_field(name.trim())
+                )
+                .as_bytes(),
+            )?;
+            n += 1;
+        }
+        w.finish()?;
+    }
+    tx.execute(
+        "INSERT INTO sec_company_load (source, rows, file_sha256) VALUES ($1, $2, $3)",
+        &[&source, &(n as i32), &sha256],
+    )?;
+    tx.commit()?;
+    Ok(n)
 }
 
 /// Whose trades [`trade_marks`] returns.

@@ -8,6 +8,7 @@ import { RangeSwitch } from "../RangeSwitch";
 import { InsiderPicker } from "../InsiderPicker";
 import { TradeChart } from "../TradeChart";
 import { EventList } from "../EventList";
+import { CompanyHolders } from "../Holdings";
 import { count, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
 import { ExternalLink, Loaded } from "../ui";
@@ -50,7 +51,7 @@ function CompanySearch() {
       {found.error && <div className="error">{found.error}</div>}
       {found.data && found.data.companies.length === 0 && (
         <div className="muted" style={{ marginTop: 8 }}>
-          No company with events matches. Companies are found by name start or exact ticker.
+          No company matches. Companies are found by any part of their name or their exact ticker, among companies with events and the SEC's list of companies with a ticker.
         </div>
       )}
       <ul>
@@ -98,7 +99,11 @@ export function Company({ route }: { route: Route }) {
                 {c.ticker ? ` (${c.ticker})` : ""}
               </h2>
               <div className="sub">
-                CIK {c.cik} · {count(c.filings)} insider filings, {c.first_on ?? "?"} to {c.last_on ?? "?"} ·{" "}
+                CIK {c.cik} ·{" "}
+                {c.filings > 0
+                  ? `${count(c.filings)} insider filings, ${c.first_on ?? "?"} to ${c.last_on ?? "?"}`
+                  : "no insider filings"}{" "}
+                ·{" "}
                 <ExternalLink url={`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c.cik}`}>
                   SEC filings
                 </ExternalLink>{" "}
@@ -106,6 +111,16 @@ export function Company({ route }: { route: Route }) {
               </div>
             </div>
 
+            {c.filings === 0 && (
+              <div className="notice">
+                No Forms 3/4/5 in the ledger for this company: foreign companies (which file 20-F or 40-F
+                reports) and funds such as ETF trusts have no insiders reporting to the SEC. What funds hold of it,
+                and its events if any, are below.
+              </div>
+            )}
+
+            {c.filings > 0 && (
+            <>
             <div className="card">
               <h2>What the filings show</h2>
               <Loaded state={trades}>
@@ -162,6 +177,11 @@ export function Company({ route }: { route: Route }) {
               <TradeExplanations />
             </div>
 
+            </>
+            )}
+
+            <CompanyHolders cik={c.cik} />
+
             {members.data && members.data.total > 0 && (
               <div className="card">
                 <h2>Members of Congress who traded it</h2>
@@ -173,6 +193,8 @@ export function Company({ route }: { route: Route }) {
               </div>
             )}
 
+            {c.filings > 0 && (
+            <>
             <div className="card">
               <h2>Buying and selling per month</h2>
               <div className="sub">Open-market purchases and sales of this company's stock, in dollars.</div>
@@ -243,6 +265,9 @@ export function Company({ route }: { route: Route }) {
                 {c.trades.length === 0 && <div className="empty">No open-market trades.</div>}
               </div>
             </div>
+
+            </>
+            )}
 
             <div className="card">
               <h2>Events</h2>

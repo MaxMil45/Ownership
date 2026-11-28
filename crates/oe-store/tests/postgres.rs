@@ -73,7 +73,9 @@ fn migrate_is_idempotent() {
             "0008_event_feed",
             "0009_lookup_indexes",
             "0010_prices",
-            "0011_house_transactions"
+            "0011_house_transactions",
+            "0012_13f",
+            "0013_sec_companies"
         ]
     );
     assert!(
@@ -1902,5 +1904,190 @@ fn house_transactions_are_replaced_whole_filtered_and_ranked() {
         .unwrap()
         .get(0);
     assert_eq!(cols, 0);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn holdings_13f_link_amend_and_answer_both_ways() {
+    let mut s = Scratch::new("f13");
+    let count = |c: &mut Client, sql: &str| -> i64 { c.query_one(sql, &[]).unwrap().get(0) };
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+    // A company from the fixtures, named as a 13F filer would write it.
+    let row = s
+        .client
+        .query_one(
+            "SELECT issuer_cik, issuer_name FROM ownership_issuer ORDER BY issuer_cik LIMIT 1",
+            &[],
+        )
+        .unwrap();
+    let cik: i64 = row.get(0);
+    let name: String = row.get::<_, String>(1).to_uppercase();
+
+    let sub = "ACCESSION_NUMBER\tFILING_DATE\tSUBMISSIONTYPE\tCIK\tPERIODOFREPORT\n\
+        0000001001-26-000001\t14-MAY-2026\t13F-HR\t1001\t31-MAR-2026\n\
+        0000001001-26-000002\t14-AUG-2026\t13F-HR\t1001\t30-JUN-2026\n\
+        0000001001-26-000003\t20-AUG-2026\t13F-HR/A\t1001\t30-JUN-2026\n\
+        0000001002-26-000001\t10-AUG-2026\t13F-HR\t1002\t30-JUN-2026\n\
+        0000001002-26-000002\t25-AUG-2026\t13F-HR/A\t1002\t30-JUN-2026\n";
+    let cover = "ACCESSION_NUMBER\tISAMENDMENT\tAMENDMENTNO\tAMENDMENTTYPE\tFILINGMANAGER_NAME\tREPORTTYPE\n\
+        0000001001-26-000001\tN\t\t\tInvented Capital LLC\t13F HOLDINGS REPORT\n\
+        0000001001-26-000002\tN\t\t\tInvented Capital LLC\t13F HOLDINGS REPORT\n\
+        0000001001-26-000003\tY\t1\tNEW HOLDINGS\tInvented Capital LLC\t13F HOLDINGS REPORT\n\
+        0000001002-26-000001\tN\t\t\tMade Up Partners LP\t13F HOLDINGS REPORT\n\
+        0000001002-26-000002\tY\t1\tRESTATEMENT\tMade Up Partners LP\t13F HOLDINGS REPORT\n";
+    let summary = "ACCESSION_NUMBER\tTABLEENTRYTOTAL\tTABLEVALUETOTAL\n";
+    let row = |acc: &str, issuer: &str, cusip: &str, value: u64, shares: u64| {
+        format!("{acc}\t{issuer}\tCOM\t{cusip}\t\t{value}\t{shares}\tSH\t\t0\t0\t0\n")
+    };
+    let mut info = String::from(
+        "ACCESSION_NUMBER\tNAMEOFISSUER\tTITLEOFCLASS\tCUSIP\tPUTCALL\tVALUE\tSSHPRNAMT\tSSHPRNAMTTYPE\tFIGI\tVOTING_AUTH_SOLE\tVOTING_AUTH_SHARED\tVOTING_AUTH_NONE\n",
+    );
+    info += &row("0000001001-26-000001", &name, "AAAAAA101", 1000, 100);
+    info += &row("0000001001-26-000002", &name, "AAAAAA101", 1500, 150);
+    info += &row(
+        "0000001001-26-000002",
+        "INVENTED ETF TRUST",
+        "ZZZZZZ109",
+        500,
+        5,
+    );
+    // The amendment adds a holding it had left out.
+    info += &row(
+        "0000001001-26-000003",
+        "SECOND THING CORP",
+        "BBBBBB102",
+        70,
+        7,
+    );
+    // The restatement replaces the first report entirely.
+    info += &row("0000001002-26-000001", &name, "AAAAAA101", 9_999, 999);
+    info += &row("0000001002-26-000002", &name, "AAAAAA101", 500, 50);
+    let read = oe_bulk::f13::read_tables(sub, cover, summary, &info).unwrap();
+    let ds = oe_bulk::f13::DataSet::parse("01jun2026-31aug2026").unwrap();
+    let index = oe_store::issuer_name_index(&mut s.client).unwrap();
+    let links = oe_store::link_holdings(&read.holdings, &index.names);
+    assert_eq!(links[0], Some(cik), "linked by name: {name}");
+    let r = oe_store::load_data_set(
+        &mut s.client,
+        &ds,
+        "https://example.invalid/x.zip",
+        &read,
+        &links,
+        &index.sec_only,
+    )
+    .unwrap();
+    assert_eq!((r.filings, r.holdings, r.linked), (5, 6, 4));
+    assert!(
+        oe_store::load_data_set(&mut s.client, &ds, "x", &read, &links, &index.sec_only)
+            .unwrap()
+            .already_loaded
+    );
+    let b = oe_store::rebuild_positions(&mut s.client).unwrap();
+    assert_eq!((b.managers, b.periods), (2, 2));
+
+    // What the fund holds, against its previous quarter.
+    let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (m.name.as_str(), m.period.as_str()),
+        ("Invented Capital LLC", "2026-06-30")
+    );
+    assert_eq!(m.prev_period.as_deref(), Some("2026-03-31"));
+    assert_eq!(
+        m.positions, 3,
+        "the original's two holdings and the amendment's one"
+    );
+    let company = m.rows.iter().find(|p| p.issuer_cik == Some(cik)).unwrap();
+    assert_eq!((company.shares, company.prev_shares), (150.0, Some(100.0)));
+
+    // Who holds the company: the restatement counts, not the report it replaced.
+    let h = oe_store::company_holders(&mut s.client, cik, None, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (h.period.as_str(), h.holders, h.shares),
+        ("2026-06-30", 2, 200.0)
+    );
+    assert_eq!((h.new_holders, h.sold_out), (1, 0));
+    assert_eq!(h.rows[0].filer_cik, 1001);
+    assert_eq!(h.rows[1].prev_shares, None);
+    assert_eq!(h.history.len(), 2);
+
+    // The SEC's ticker list names a company with no Forms 3/4/5; a trust of
+    // many funds (more than three tickers) is left out.
+    let mut listed = vec![(
+        9_000_001_i64,
+        "IETF".to_string(),
+        "Invented ETF Trust".to_string(),
+    )];
+    for t in ["AA", "BB", "CC", "DD"] {
+        listed.push((9_000_002, t.to_string(), "Second Thing Corp".to_string()));
+    }
+    assert_eq!(
+        oe_store::replace_sec_companies(&mut s.client, &listed, "test", "x").unwrap(),
+        5
+    );
+    let index = oe_store::issuer_name_index(&mut s.client).unwrap();
+    assert!(index.sec_only.contains(&9_000_001) && !index.sec_only.contains(&9_000_002));
+    let links = oe_store::link_holdings(&read.holdings, &index.names);
+    let rl = oe_store::relink_data_set(&mut s.client, &ds, &read, &links, &index.sec_only).unwrap();
+    assert_eq!((rl.holdings, rl.linked, rl.by_sec_list), (6, 5, 1));
+    oe_store::rebuild_positions(&mut s.client).unwrap();
+    let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
+        .unwrap()
+        .unwrap();
+    assert!(
+        m.rows.iter().any(|p| p.issuer_cik == Some(9_000_001)),
+        "the ETF is linked now"
+    );
+    assert!(m
+        .rows
+        .iter()
+        .any(|p| p.issuer_name == "SECOND THING CORP" && p.issuer_cik.is_none()));
+    assert_eq!(
+        m.rows
+            .iter()
+            .find(|p| p.issuer_cik == Some(cik))
+            .unwrap()
+            .prev_shares,
+        Some(100.0)
+    );
+    // It has a company page and is found by company search.
+    let c = oe_store::company(&mut s.client, 9_000_001)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (c.name.as_str(), c.ticker.as_deref(), c.filings),
+        ("Invented ETF Trust", Some("IETF"), 0)
+    );
+    assert!(oe_store::company(&mut s.client, 9_000_999)
+        .unwrap()
+        .is_none());
+    let found = oe_store::find_companies(&mut s.client, "ietf", 10).unwrap();
+    assert_eq!(found.first().map(|f| f.0), Some(9_000_001));
+    // The holdings themselves were not touched.
+    assert_eq!(
+        count(
+            &mut s.client,
+            "SELECT count(*) FROM f13_holding WHERE issuer_cik IS NOT NULL"
+        ),
+        4
+    );
+
+    // As filed: append-only, and no address or CUSIP kept anywhere.
+    assert!(s
+        .client
+        .batch_execute("UPDATE f13_holding SET shares = 0")
+        .is_err());
+    let bad = count(
+        &mut s.client,
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = current_schema() AND (table_name LIKE 'f13%' OR table_name LIKE 'sec_company%')
+           AND column_name ~ '(cusip|street|city|zip|address|phone|signature)'",
+    );
+    assert_eq!(bad, 0);
     s.finish();
 }

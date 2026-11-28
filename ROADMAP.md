@@ -44,8 +44,80 @@ The full plan lives in the "Ownership Event Intelligence Engine — Master Plan"
   - [ ] A full trading day of alert delays; CI green; tag and publish
 
 ## Phase 2: investor registry (Mar – May 2027)
+
+Plan: [`docs/plans/phase-2-investor-registry.md`](docs/plans/phase-2-investor-registry.md) (draft, 2026-11-28). One investor id over the name index's candidates, built only from evidence (tiers A, B and reviewed C), with relationships kept apart from identity.
+
+- [ ] P0 Maintainer decisions (plan, section 11) and the gold-sample design
+- [ ] P1 Issuer side: SEC company names and tickers over time, company search over every issuer, company pages without insider filings
+- [x] P2 13F relink: companies that appear only in funds' reports (2026-11-28: `oe sec-companies` + `oe bulk-13f --relink`; linked value now 92-95%, and the wrong links of the first load (Shopify to Blackstone, Vanguard funds to Coca-Cola and others) are gone; company pages and search for them). The rest of P1 (renamed companies, submissions names) is open
+- [ ] P3 Older 13F quarters: incremental position rebuild, then history back to the chosen year (2020 recommended)
+- [ ] P4 Registry schema, `oe registry-build`, tier-A rules, stable investor ids with redirects
+- [ ] P5 Tier-B link rules and relationship rules (13D/G groups, joint filers, 13F fund families and notices)
+- [ ] P6 Review queue for tier-C suggestions; decisions saved as correction lines in the repository
+- [ ] P7 App, API and extension grouped by investor, with "Why these are linked"
+- [ ] P8 Quality: hand-checked gold sample, precision and recall report
+- [ ] P9 Fund-position events and alerts (moved from Phase 3): new, added, cut and closed positions; watchlists by investor
+- [ ] P10 ADR 0013, docs, corrections guide
+- [ ] **Gate 2:** every candidate in one investor; no wrong automatic link in the gold sample; corrections applied from the repository
+
 ## Phase 3: institutions (Jun – Aug 2027)
+
+Who the large holders are, how much of each company they own, and how that changes. Builds on the 13F work already done and on Phase 2's investor ids and relationships (fund families).
+
+- [x] Form 13F holdings (started early, 2026-11-28, ADR 0012): `oe bulk-13f` loads the SEC's quarterly data sets; holdings linked to companies without storing CUSIPs (92-95% of value); positions per manager and quarter as amended; "Funds that own it" on company pages and "Holdings" on fund profiles. Loaded 2025-06 to 2026-08: 56,206 filings, 11.9 M positions of 11,556 managers.
+- Moved to Phase 2: older quarters (P3), 13F-only companies (P2), events and alerts from 13F changes (P9)
+- [ ] Share of the company: shares outstanding from the SEC's company facts (`dei:EntityCommonStockSharesOutstanding`, point in time by filing date), so holdings read as "BlackRock holds 7.1% of Apple" and the page shows the institutional share and the top-10 share per quarter
+- [ ] One holder view per company: 13D/G stakes (with their percent and intent), 13F positions and Form 3/4/5 10% owners of the same investor (Phase 2 ids) in one table, each line with its receipt and date, and which source is the most recent
+- [ ] Fund families: managers that report together (13F other-manager lists, Phase 2 P5) shown under their parent, with the family's total and each member's part, and no double counting
+- [ ] Manager pages: holdings count and value per quarter, turnover (share of value bought or sold each quarter), concentration (top 10 as a share), sector mix (SIC codes from SEC submissions), longest held positions; facts only
+- [ ] Ownership changes over time on the company page: holders and shares per quarter back to the chosen year, largest buyers and sellers each quarter, managers who opened or closed positions
+- [ ] Decide on Form N-PORT (monthly holdings of each mutual fund and ETF, SEC data sets): it shows the fund (series) level that 13F hides. Size, licence and value to be measured first
+- [ ] Not planned: short interest and positions (not in SEC filings; FINRA data has its own terms), and any data from paid vendors
+- [ ] **Gate 3:** every listed company with 13F holders has a holder view with shares, percent of the company and quarterly changes back to 2020; every number links to its filing; checked by hand on 30 companies against the filings
+
 ## Phase 4: evidence studies (Jul – Sep 2027)
+
+What happened after each kind of filing, measured the same way every time, reproducible by anyone with the ledger and their own prices. History, never predictions or advice (ADR 0003: bring-your-own prices; nothing priced is published). The History page (2026-11-25) is the start: outcomes at 1, 3, 6 and 12 months against SPY and a yardstick of ordinary months.
+
+- [ ] Study specs, versioned like rules: `studies/specs/<name>.v1.md` (question, population, entry day, horizons, comparison, exclusions), one command per study (`oe study <name>`), results stored with the spec version and the ledger date
+- [ ] Point-in-time checks: entry only from the first close after `known_on`; a test that no study reads a filing, price or link known after its entry day; Phase 2 registry links used only from their own `known_on`
+- [ ] Survivorship: count and show the cases with no price after entry (delisted, merged, renamed) instead of dropping them silently; a delisting source to be decided (prices are the user's own)
+- [ ] Better comparisons: a yardstick matched by month and company size (shares outstanding × close, Phase 3), and by sector (SIC codes), next to the market and the ordinary-month yardstick
+- [ ] Uncertainty: bootstrap ranges for medians and shares that beat, the number of cases on every figure, and a warning when many groups are compared at once
+- [ ] First studies: insider buys by role (CEO, CFO, director, 10% owner) and by size; cluster buys by number of buyers; first versus routine Form 144 sellers; plans ended within the cooling-off period; new 13Ds by stated intent (Item 4); members of Congress by whether a committee oversees the company's industry; 13F new positions by manager type
+- [ ] Study pages in the web app: method, population, figures with their ranges, caveats in plain words, the cases behind each figure with their receipts; the study's own results downloadable as CSV (no prices)
+- [ ] Rule review: where a study shows a rule's filters change little or a lot, a new rule version may follow (never a silent change); studies never produce buy or sell signals
+- [ ] **Gate 4:** each study runs from one command on a fresh ledger and the same price file with the same result; method and caveats reviewed by the maintainer; no figure without its count and range
+
 ## Phase 5: add-on modules and v1.0 launch (Sep – Nov 2027)
 
-Details for later phases are in the master plan; they are copied here as each phase starts.
+More sources where the terms allow, a way in for people without a Rust toolchain or a database, and a stable v1.0.
+
+Add-on sources (each needs its own decision and ADR first):
+
+- [ ] Senators' trade reports (eFD): only after the maintainer reads and accepts the site's terms personally and decides whether a program may fetch after acceptance (ADR 0010); electronically filed reports only
+- [ ] Scanned House reports (2,462 PDFs): OCR or leave as links; accuracy measured on a hand-checked sample before anything is shown
+- [ ] Amended House reports: de-duplicate transactions repeated by amendments
+- [ ] Form 8-K item 5.02 (directors and officers leaving or joining) as events next to the insiders' trades
+- [ ] Executive branch reports (OGE 278-T): only if OGE publishes them in bulk; today they are per request with the requester's name (not planned)
+
+For people without a database:
+
+- [ ] Published data (needs ADR 0003, the data licence): a static name and event index the extension can download whole (ADR 0010 option B), never a hosted lookup that sees what people search
+- [ ] Prebuilt `oe` binaries for Windows, macOS and Linux on GitHub releases, and one `docker compose up` for the database, the API and the web app
+- [ ] The extension in the Chrome Web Store and Edge Add-ons (the maintainer's accounts), and a Firefox version
+
+Alerts and reach:
+
+- [ ] Email alerts, a daily digest, one real Discord channel checked; watchlists by investor id (Phase 2) and by company
+
+Hardening and release:
+
+- [ ] Security review of `oe serve` and the extension (token handling, origins, cookie, CSP); fuzzing of the parsers on real and broken filings
+- [ ] Performance and size: partitions or archiving for the largest tables (13F history, insider transactions), backups and restore tested, a database size budget in the docs
+- [ ] Accessibility check of the web app (keyboard, screen reader, contrast in light and dark)
+- [ ] API documented and frozen as `/v1` (every endpoint, field and error), with a test that checks the docs against the server
+- [ ] Documentation site from `docs/` (how to run, field guide, ADRs, study methods)
+- [ ] **Gate 5 (v1.0):** a new user goes from download to a working app on real data by following the docs alone; all checks green; the API and data formats stable; the data licence decided; release tagged and published by the maintainer
+
+Each phase gets a plan document like Phase 2's ([`docs/plans/`](docs/plans/)) when it starts; the items above are the outline (2026-11-28).
