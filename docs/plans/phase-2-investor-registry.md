@@ -141,7 +141,7 @@ The same problem exists for companies, smaller and easier, and Phase 3's leftove
    `company_tickers.json`, into an `issuer_alias` table. Fixes renamed companies on company pages and in
    search ("Facebook" finds Meta Platforms).
 2. **13F holdings of companies without Forms 3/4/5** (foreign issuers, ETFs): link through
-   `company_tickers.json` and submissions names. Expected: linked value from 95-96% to about 99% (done 2026-11-28: 92-95% once wrong links were removed; the rest is mostly trusts of many funds, left out on purpose). Needs a
+   `company_tickers.json` and submissions names. Expected: linked value from 95-96% to about 99% (done 2026-11-28: 86-88% once wrong links were removed; the rest is mostly trusts of many funds, left out on purpose). Needs a
    relink step (re-read the kept zips; holdings are append-only, so links move to a derived
    `f13_holding_link` table) and a company page that works for a company with no insider filings.
 3. **Company search over every issuer,** not only those with events (today `find_companies` reads
@@ -156,7 +156,7 @@ and checking on real data). Machine time for downloads and builds is listed sepa
 | --- | --- | --- | --- | --- |
 | P0 | Decisions (section 11), gold sample design | none | maintainer | none |
 | P1 | Issuer side: `company_tickers.json` + submissions names, issuer aliases, company search over all issuers, company page without insider filings | none | 1-2 | submissions bulk: measure; tickers: seconds |
-| P2 | 13F relink and 13F-only companies (section 7.2). **Done 2026-11-28** with the ticker list part of P1: linked value now 92-95%, and the wrong links of the first load (Shopify to Blackstone, Vanguard funds to Coca-Cola and others) are gone | P1 | 1 | about 5 min per relink of 5 data sets |
+| P2 | 13F relink and 13F-only companies (section 7.2). **Done 2026-11-28** with the ticker list part of P1: linked value now 86-88%, and the wrong links of the first load (Shopify to Blackstone, Vanguard funds to Coca-Cola and others) are gone | P1 | 1 | about 5 min per relink of 5 data sets |
 | P3 | Older 13F quarters: incremental position rebuild (per changed manager-quarter instead of all), then load back to the chosen year | none | 1 | about 1 to 1.5 h for 2013 onward (see below) |
 | P4 | Registry schema, build command, tier-A rules, stable ids, redirects | P1 | 2 | build: minutes |
 | P5 | Tier-B rules (holder name, Form 144, Item 408) and relationship rules (group, joint filer, 13F families and notices; reading OTHERMANAGER2) | P4 | 2 | relink of 13F data sets |

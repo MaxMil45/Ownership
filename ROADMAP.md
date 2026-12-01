@@ -49,7 +49,7 @@ Plan: [`docs/plans/phase-2-investor-registry.md`](docs/plans/phase-2-investor-re
 
 - [ ] P0 Maintainer decisions (plan, section 11) and the gold-sample design
 - [ ] P1 Issuer side: SEC company names and tickers over time, company search over every issuer, company pages without insider filings
-- [x] P2 13F relink: companies that appear only in funds' reports (2026-11-28: `oe sec-companies` + `oe bulk-13f --relink`; linked value now 92-95%, and the wrong links of the first load (Shopify to Blackstone, Vanguard funds to Coca-Cola and others) are gone; company pages and search for them). The rest of P1 (renamed companies, submissions names) is open
+- [x] P2 13F relink: companies that appear only in funds' reports (2026-11-28: `oe sec-companies` + `oe bulk-13f --relink`; linked value now 86-88%, and the wrong links of the first load (Shopify to Blackstone, Vanguard funds to Coca-Cola and others) are gone; company pages and search for them). The rest of P1 (renamed companies, submissions names) is open
 - [ ] P3 Older 13F quarters: incremental position rebuild, then history back to the chosen year (2020 recommended)
 - [ ] P4 Registry schema, `oe registry-build`, tier-A rules, stable investor ids with redirects
 - [ ] P5 Tier-B link rules and relationship rules (13D/G groups, joint filers, 13F fund families and notices)
@@ -64,9 +64,9 @@ Plan: [`docs/plans/phase-2-investor-registry.md`](docs/plans/phase-2-investor-re
 
 Who the large holders are, how much of each company they own, and how that changes. Builds on the 13F work already done and on Phase 2's investor ids and relationships (fund families).
 
-- [x] Form 13F holdings (started early, 2026-11-28, ADR 0012): `oe bulk-13f` loads the SEC's quarterly data sets; holdings linked to companies without storing CUSIPs (92-95% of value); positions per manager and quarter as amended; "Funds that own it" on company pages and "Holdings" on fund profiles. Loaded 2025-06 to 2026-08: 56,206 filings, 11.9 M positions of 11,556 managers.
+- [x] Form 13F holdings (started early, 2026-11-28, ADR 0012): `oe bulk-13f` loads the SEC's quarterly data sets; holdings linked to companies without storing CUSIPs (86-88% of value); positions per manager and quarter as amended; "Funds that own it" on company pages and "Holdings" on fund profiles. Loaded 2025-06 to 2026-08: 56,206 filings, 11.9 M positions of 11,556 managers.
 - Moved to Phase 2: older quarters (P3), 13F-only companies (P2), events and alerts from 13F changes (P9)
-- [ ] Share of the company: shares outstanding from the SEC's company facts (`dei:EntityCommonStockSharesOutstanding`, point in time by filing date), so holdings read as "BlackRock holds 7.1% of Apple" and the page shows the institutional share and the top-10 share per quarter
+- [x] Share of the company (2026-12-01, ADR 0012 addendum 2): `oe shares-outstanding` from the SEC's XBRL frames; funds held 66.4% of Apple on 2026-06-30, BlackRock 8.0%; the counts also check 13F links and flag impossible share counts. Was: shares outstanding from the SEC's company facts (`dei:EntityCommonStockSharesOutstanding`, point in time by filing date), so holdings read as "BlackRock holds 7.1% of Apple" and the page shows the institutional share and the top-10 share per quarter
 - [ ] One holder view per company: 13D/G stakes (with their percent and intent), 13F positions and Form 3/4/5 10% owners of the same investor (Phase 2 ids) in one table, each line with its receipt and date, and which source is the most recent
 - [ ] Fund families: managers that report together (13F other-manager lists, Phase 2 P5) shown under their parent, with the family's total and each member's part, and no double counting
 - [ ] Manager pages: holdings count and value per quarter, turnover (share of value bought or sold each quarter), concentration (top 10 as a share), sector mix (SIC codes from SEC submissions), longest held positions; facts only

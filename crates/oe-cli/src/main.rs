@@ -29,6 +29,8 @@ mod periodic;
 mod seccompanies;
 #[cfg(feature = "db")]
 mod serve;
+#[cfg(feature = "db")]
+mod sharescmd;
 
 use oe_core::FilingMeta;
 use oe_events::{detect_cluster_buys, trades_from_document, ClusterBuyParams, InsiderTrade};
@@ -187,6 +189,12 @@ USAGE:
         (DATABASE_URL). Filing dates only, numbers to two decimals; see ADR 0008. Needs
         OE_USER_AGENT unless --offline.
 
+    oe shares-outstanding [--offline] [--dir data/sec/frames]
+        Each company's shares outstanding at every 13F quarter end, from the SEC's XBRL frames
+        (two requests per quarter; cover-page count first, balance-sheet count second; an
+        annual filer's latest count from up to 15 months before). Holdings then show as a
+        percent of the company. Run after `oe bulk-13f`.
+
     oe sec-companies [--offline] [--file data/sec/company_tickers.json]
         The SEC's list of companies with a ticker (one request): names companies that file no
         Forms 3/4/5 (foreign issuers, ETF trusts), so 13F holdings of them can be linked and they
@@ -341,6 +349,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
         #[cfg(feature = "db")]
+        Some("shares-outstanding") => sharescmd::shares_outstanding(&args[1..]),
+        #[cfg(feature = "db")]
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
@@ -357,7 +367,8 @@ fn main() -> ExitCode {
         | Some("prices-import")
         | Some("outcomes-build")
         | Some("bulk-13f")
-        | Some("sec-companies") => {
+        | Some("sec-companies")
+        | Some("shares-outstanding") => {
             Err("this build has no database support; rebuild with the default `db` feature".into())
         }
         Some("help") | Some("--help") | Some("-h") | None => {

@@ -254,6 +254,24 @@ pub fn find_companies(
         .collect())
 }
 
+/// Replaces the list of fund trusts: (CIK, number of fund series).
+pub fn replace_fund_trusts(client: &mut Client, rows: &[(i64, i32)]) -> Result<u64, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    tx.batch_execute("TRUNCATE sec_fund_trust")?;
+    let mut n = 0u64;
+    {
+        let mut w = tx.copy_in("COPY sec_fund_trust (cik, series) FROM STDIN")?;
+        for (cik, series) in rows {
+            std::io::Write::write_all(&mut w, format!("{cik}\t{series}\n").as_bytes())?;
+            n += 1;
+        }
+        w.finish()?;
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
 /// Replaces the SEC's ticker list (`company_tickers.json`), in one
 /// transaction: (CIK, ticker, name) rows. Returns the rows stored.
 pub fn replace_sec_companies(

@@ -128,6 +128,8 @@ try {
     Say "checking for a new Form 13F data set"
     & $oe bulk-13f | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) { Say "13F data sets: not updated (see above); the rest goes on" }
+    Say "shares outstanding for each 13F quarter (percent of the company)"
+    & $oe shares-outstanding | Select-Object -Last 1
     Say "rebuilding the name index"
     & $oe people-index
 

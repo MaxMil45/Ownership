@@ -85,6 +85,11 @@ const NOISE: &[&str] = &[
 const SHORT: &[(&str, &str)] = &[
     ("INTL", "INTERNATIONAL"),
     ("MATLS", "MATERIALS"),
+    ("TRANS", "TRANSPORT"),
+    ("TRANSN", "TRANSPORTATION"),
+    ("PPTY", "PROPERTY"),
+    ("SYSTEMS", "SYSTEMS"),
+    ("PARTNRS", "PARTNERS"),
     ("MACHS", "MACHINES"),
     ("PAC", "PACIFIC"),
     ("HLDNGS", "HOLDINGS"),
@@ -134,7 +139,7 @@ const SHORT: &[(&str, &str)] = &[
 /// joined without spaces, so `UNITEDHEALTH` and `UNITED HEALTH` meet.
 /// Empty when nothing is left.
 pub fn issuer_key(name: &str) -> String {
-    let mut words: Vec<String> = name_tokens(&name.replace('&', " AND "))
+    let mut words: Vec<String> = name_tokens(&strip_state_suffix(name).replace('&', " AND "))
         .into_iter()
         .map(|t| {
             SHORT
@@ -149,6 +154,44 @@ pub fn issuer_key(name: &str) -> String {
     words.concat()
 }
 
+/// The SEC's state or country suffix on a company name: `CITIZENS FINANCIAL
+/// GROUP INC/RI`, `BANK OF AMERICA CORP /DE/`, `Brookfield Corp /ON/` lose
+/// the `/RI`, `/DE/`, `/ON/`, `/CAN/`. Only a final one to three letters
+/// after a slash.
+pub fn strip_state_suffix(name: &str) -> &str {
+    let t = name.trim_end();
+    let t2 = t.strip_suffix('/').unwrap_or(t);
+    if let Some(at) = t2.rfind('/') {
+        let tail = &t2[at + 1..];
+        if (1..=3).contains(&tail.len()) && tail.chars().all(|c| c.is_ascii_alphabetic()) {
+            return t2[..at].trim_end();
+        }
+    }
+    t
+}
+
+/// A company in the SEC's ticker list with more tickers than
+/// [`MAX_TICKERS_PER_COMPANY`] is a trust of many funds only when its name
+/// says so; a company with several preferred shares (Brookfield, Canadian
+/// banks) is not.
+pub fn fund_trust_name(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    [
+        " TRUST",
+        " TR",
+        "FUND",
+        "FDS",
+        "ETF",
+        "SERIES",
+        "PORTFOLIO",
+        "SHARES",
+        "ISHARES",
+        "SPDR",
+    ]
+    .iter()
+    .any(|w| n.contains(w) || n.ends_with(w.trim()))
+}
+
 /// Issuer names to link 13F holdings with.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct IssuerIndex {
@@ -156,7 +199,17 @@ pub struct IssuerIndex {
     pub names: HashMap<String, Option<i64>>,
     /// Companies known only from the SEC's ticker list (no Forms 3/4/5).
     pub sec_only: HashSet<i64>,
+    /// Each company's latest shares outstanding (`issuer_shares`), for the
+    /// size check in [`link_holdings_checked`]; empty before
+    /// `oe shares-outstanding` has run.
+    pub outstanding: HashMap<i64, f64>,
 }
+
+/// The shares all managers report for one CUSIP issuer may be at most this
+/// many times the company's shares outstanding (lent shares are counted by
+/// lender and borrower, and a data set can hold a late report or a
+/// restatement too). More means it is another security.
+pub const MAX_HELD_TO_OUTSTANDING: f64 = 3.0;
 
 /// A CIK with more tickers than this in the SEC's list is a trust of many
 /// funds (iShares Trust, Vanguard funds): linking its name would add up
@@ -175,6 +228,23 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
     // key -> (cik, last filing day as days since 1970), or None = ambiguous
     let mut best: HashMap<String, Option<(i64, i64)>> = HashMap::new();
     let mut form_ciks: HashSet<i64> = HashSet::new();
+    // Trusts of many funds (iShares Trust files Forms 3/4/5 too): never a
+    // company page, whatever names they file under.
+    let trusts: HashSet<i64> = client
+        .query(
+            "SELECT cik, min(name) FROM sec_company GROUP BY cik HAVING count(*) > $1",
+            &[&(MAX_TICKERS_PER_COMPANY as i64)],
+        )?
+        .iter()
+        .filter(|r| fund_trust_name(r.get(1)))
+        .map(|r| r.get(0))
+        .chain(
+            client
+                .query("SELECT cik FROM sec_fund_trust WHERE series >= 2", &[])?
+                .iter()
+                .map(|r| r.get::<_, i64>(0)),
+        )
+        .collect();
     for row in client.query(
         "SELECT i.issuer_cik, i.issuer_name,
                 (extract(epoch FROM max(f.accepted_at)) / 86400)::bigint
@@ -184,9 +254,12 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
     )? {
         let cik: i64 = row.get(0);
         let last: i64 = row.get(2);
+        if trusts.contains(&cik) {
+            continue;
+        }
         form_ciks.insert(cik);
         let key = issuer_key(row.get(1));
-        if key.len() < 3 {
+        if key.len() < 2 {
             continue;
         }
         match best.get_mut(&key) {
@@ -212,16 +285,25 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
             .map(|(k, v)| (k, v.map(|(c, _)| c)))
             .collect(),
         sec_only: HashSet::new(),
+        outstanding: client
+            .query(
+                "SELECT DISTINCT ON (issuer_cik) issuer_cik, shares FROM issuer_shares
+                 ORDER BY issuer_cik, period DESC",
+                &[],
+            )?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect(),
     };
     // The SEC's list: one current name per company.
     let mut listed: HashMap<String, Option<i64>> = HashMap::new();
-    for row in client.query(
-        "SELECT cik, min(name) FROM sec_company GROUP BY cik HAVING count(*) <= $1",
-        &[&(MAX_TICKERS_PER_COMPANY as i64)],
-    )? {
+    for row in client.query("SELECT cik, min(name) FROM sec_company GROUP BY cik", &[])? {
         let cik: i64 = row.get(0);
+        if trusts.contains(&cik) {
+            continue;
+        }
         let key = issuer_key(row.get(1));
-        if key.len() < 3 || index.names.contains_key(&key) {
+        if key.len() < 2 || index.names.contains_key(&key) {
             continue;
         }
         listed
@@ -259,6 +341,39 @@ pub fn link_holdings(
     holdings: &[Holding],
     index: &HashMap<String, Option<i64>>,
 ) -> Vec<Option<i64>> {
+    link_holdings_checked(holdings, index, &HashMap::new())
+}
+
+/// [`link_holdings`], refusing a company whose shares outstanding
+/// (`outstanding`) are far fewer than the shares all managers report for
+/// the CUSIP issuer: a fund family's trust, an ETF or another company that
+/// a few filers named by mistake ("SPDR Series Trust" holdings, billions of
+/// shares, are not a company of 275 million).
+pub fn link_holdings_checked(
+    holdings: &[Holding],
+    index: &HashMap<String, Option<i64>>,
+    outstanding: &HashMap<i64, f64>,
+) -> Vec<Option<i64>> {
+    let mut held: HashMap<&str, Vec<f64>> = HashMap::new();
+    for h in holdings {
+        if h.cusip.len() >= 6 && h.put_call.is_none() && h.share_type == "SH" {
+            held.entry(&h.cusip[..6]).or_default().push(h.shares);
+        }
+    }
+    // A single report of more shares than the company has is a filing
+    // error (a dollar value in the shares column): left out of the sum, so
+    // a few such rows cannot hide AutoZone from its own holdings.
+    let fits = |issuer: &str, cik: i64| -> bool {
+        match outstanding.get(&cik) {
+            Some(o) if *o > 0.0 => {
+                let total: f64 = held
+                    .get(issuer)
+                    .map_or(0.0, |v| v.iter().filter(|s| **s <= *o).sum());
+                total <= MAX_HELD_TO_OUTSTANDING * o
+            }
+            _ => true,
+        }
+    };
     let mut votes: HashMap<&str, HashMap<String, usize>> = HashMap::new();
     for h in holdings {
         if h.cusip.len() < 6 {
@@ -272,8 +387,8 @@ pub fn link_holdings(
     }
     // Pass 1: a CUSIP issuer links through a name with at least a fifth of
     // the names written for it (most written first).
-    // Pass 2: one still unlinked may use a rarer name, but never a company
-    // that another CUSIP issuer already took in pass 1. Without this rule a
+    // Pass 2: one still unlinked may use a rarer name with at least 1% of
+    // the names, if it fits the company's size. Without this rule a
     // few filers' mistakes decided for everyone: Shopify's holdings went to
     // Blackstone, whose name some filers wrote against Shopify's CUSIP.
     // Without pass 2, companies whose usual 13F spelling is short
@@ -289,14 +404,13 @@ pub fn link_holdings(
         .collect();
     ranked_of.sort_by(|a, b| a.0.cmp(b.0));
     let mut chosen: HashMap<&str, Option<i64>> = HashMap::new();
-    let mut taken: HashSet<i64> = HashSet::new();
     for (issuer, total, ranked) in &ranked_of {
         let cik = ranked
             .iter()
-            .filter(|(k, n)| k.len() >= 3 && n * MIN_VOTE_SHARE_INVERSE >= *total)
-            .find_map(|(k, _)| index.get(*k).copied().flatten());
+            .filter(|(k, n)| k.len() >= 2 && n * MIN_VOTE_SHARE_INVERSE >= *total)
+            .filter_map(|(k, _)| index.get(*k).copied().flatten())
+            .find(|c| fits(issuer, *c));
         if let Some(c) = cik {
-            taken.insert(c);
             chosen.insert(issuer, Some(c));
         }
     }
@@ -304,15 +418,14 @@ pub fn link_holdings(
         if chosen.contains_key(issuer) {
             continue;
         }
-        // A company another CUSIP issuer took (its bonds, an older issuer
-        // number) is still allowed when at least 1% of the filers wrote its
-        // name here (IBM's full name: 2%; Blackstone on Shopify's CUSIP: 0.1%).
+        // A rarer name needs at least 1% of the names written here (IBM's
+        // full name: 2%; Blackstone on Shopify's CUSIP: 0.1%), and must fit
+        // the company's size.
         let cik = ranked
             .iter()
-            .filter(|(k, _)| k.len() >= 3)
-            .filter_map(|(k, n)| index.get(*k).copied().flatten().map(|c| (c, *n)))
-            .find(|(c, n)| !taken.contains(c) || n * 100 >= *total)
-            .map(|(c, _)| c);
+            .filter(|(k, n)| k.len() >= 2 && n * 100 >= *total)
+            .filter_map(|(k, _)| index.get(*k).copied().flatten())
+            .find(|c| fits(issuer, *c));
         chosen.insert(issuer, cik);
     }
     holdings
@@ -577,6 +690,9 @@ pub struct F13BuildReport {
     pub positions: u64,
     /// Values filed in the wrong unit and put right.
     pub rescaled: u64,
+    /// Positions whose share count as filed cannot be right (left out of
+    /// company totals).
+    pub suspect: u64,
     pub managers: u64,
     pub periods: u64,
 }
@@ -633,6 +749,14 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
            AND pr.median > 0
            AND ((p.value_usd / p.shares BETWEEN pr.median / 3000 AND pr.median / 300)
              OR (p.value_usd / p.shares BETWEEN pr.median * 300 AND pr.median * 3000));
+         -- After that, a value per share still over five times off the median
+         -- is a wrong share count as filed (63 million Apple shares worth $68
+         -- million): marked, and left out of company totals and rankings.
+         UPDATE f13_position p SET shares_suspect = true
+         FROM f13_price pr
+         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
+           AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
          INSERT INTO f13_period (period, managers, positions, value_usd)
          SELECT period, count(DISTINCT filer_cik), count(*), sum(value_usd)
          FROM f13_position GROUP BY period;
@@ -662,6 +786,12 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
         rescaled: tx
             .query_one(
                 "SELECT count(*) FROM f13_position WHERE value_scaled <> 0",
+                &[],
+            )?
+            .get::<_, i64>(0) as u64,
+        suspect: tx
+            .query_one(
+                "SELECT count(*) FROM f13_position WHERE shares_suspect",
                 &[],
             )?
             .get::<_, i64>(0) as u64,
@@ -710,6 +840,12 @@ pub struct PositionRow {
     /// In the manager's previous quarter; `None` = not held then.
     pub prev_shares: Option<f64>,
     pub prev_value_usd: Option<f64>,
+    /// Shares held as a percent of the company's shares outstanding at that
+    /// quarter end (shares, not options; when the count is known).
+    pub pct_of_company: Option<f64>,
+    /// The share count as filed cannot be right (value per share far off
+    /// what other managers reported).
+    pub shares_suspect: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -776,14 +912,24 @@ pub fn manager_holdings(
         value_usd: r.get(6),
         prev_shares: r.get(7),
         prev_value_usd: r.get(8),
+        shares_suspect: r.get(10),
+        pct_of_company: {
+            let out: Option<f64> = r.get::<_, Option<f64>>(9).filter(|_| !r.get::<_, bool>(10));
+            let held: f64 = r.get(5);
+            let shares_only =
+                r.get::<_, Option<String>>(3).is_none() && r.get::<_, String>(4) == "SH";
+            out.filter(|o| *o > 0.0 && shares_only && held > 0.0)
+                .map(|o| held / o * 100.0)
+        },
     };
     let mut rows: Vec<PositionRow> = client
         .query(
             "SELECT p.issuer_cik, p.issuer_name, p.class_title, p.put_call, p.share_type, p.shares, p.value_usd,
-                    q.shares, q.value_usd
+                    q.shares, q.value_usd, o.shares, p.shares_suspect
              FROM f13_position p
              LEFT JOIN f13_position q ON q.filer_cik = p.filer_cik AND q.period = $3::text::date
                                      AND q.security_key = p.security_key
+             LEFT JOIN issuer_shares o ON o.issuer_cik = p.issuer_cik AND o.period = p.period
              WHERE p.filer_cik = $1 AND p.period = $2::text::date
              ORDER BY p.value_usd DESC, p.security_key LIMIT $4",
             &[&filer_cik, &period, &prev.clone().unwrap_or_default(), &limit],
@@ -796,7 +942,7 @@ pub fn manager_holdings(
             client
                 .query(
                     "SELECT q.issuer_cik, q.issuer_name, q.class_title, q.put_call, q.share_type, 0::float8, 0::float8,
-                            q.shares, q.value_usd
+                            q.shares, q.value_usd, NULL::float8, q.shares_suspect
                      FROM f13_position q
                      WHERE q.filer_cik = $1 AND q.period = $3::text::date
                        AND NOT EXISTS (SELECT 1 FROM f13_position p WHERE p.filer_cik = q.filer_cik
@@ -841,14 +987,40 @@ pub struct CompanyHolders {
     pub holders: i64,
     pub shares: f64,
     pub value_usd: f64,
-    /// Every quarter: (period, holders, shares, value), oldest first.
-    pub history: Vec<(String, i64, f64, f64)>,
+    /// Every quarter, oldest first.
+    pub history: Vec<HolderQuarter>,
+    /// The company's shares outstanding at `period`, when known.
+    pub outstanding: Option<Outstanding>,
     /// Largest holders first (shares, not options), at most `limit`.
     pub rows: Vec<HolderRow>,
     /// Managers that held it last quarter and not now: how many.
     pub sold_out: i64,
     /// Managers that hold it now and did not last quarter: how many.
     pub new_holders: i64,
+    /// Positions left out because their share count as filed cannot be right.
+    pub left_out: i64,
+}
+
+/// One quarter of a company's 13F holders.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HolderQuarter {
+    pub period: String,
+    pub holders: i64,
+    pub shares: f64,
+    pub value_usd: f64,
+    /// Shares outstanding at that quarter end, when known.
+    pub outstanding: Option<f64>,
+}
+
+/// A company's shares outstanding, with where the count comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outstanding {
+    pub shares: f64,
+    /// The date the count is as of (a cover page is often dated weeks after
+    /// the quarter end; an annual filer's can be months before).
+    pub as_of: String,
+    pub concept: String,
+    pub accession: String,
 }
 
 /// Who held a company's shares at a quarter end (default: the latest
@@ -860,16 +1032,23 @@ pub fn company_holders(
     limit: i64,
 ) -> Result<Option<CompanyHolders>, StoreError> {
     check_schema(client)?;
-    let history: Vec<(String, i64, f64, f64)> = client
+    let history: Vec<HolderQuarter> = client
         .query(
-            "SELECT period::text, count(DISTINCT filer_cik), sum(shares), sum(value_usd)
-             FROM f13_position
-             WHERE issuer_cik = $1 AND put_call IS NULL AND share_type = 'SH'
-             GROUP BY period ORDER BY period",
+            "SELECT p.period::text, count(DISTINCT p.filer_cik), sum(p.shares), sum(p.value_usd), max(o.shares)
+             FROM f13_position p
+             LEFT JOIN issuer_shares o ON o.issuer_cik = p.issuer_cik AND o.period = p.period
+             WHERE p.issuer_cik = $1 AND p.put_call IS NULL AND p.share_type = 'SH' AND NOT p.shares_suspect
+             GROUP BY p.period ORDER BY p.period",
             &[&issuer_cik],
         )?
         .iter()
-        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .map(|r| HolderQuarter {
+            period: r.get(0),
+            holders: r.get(1),
+            shares: r.get(2),
+            value_usd: r.get(3),
+            outstanding: r.get(4),
+        })
         .collect();
     if history.is_empty() {
         return Ok(None);
@@ -877,18 +1056,30 @@ pub fn company_holders(
     let period = match period {
         Some(p) => p.to_string(),
         None => match latest_complete_period(client)? {
-            Some(p) if history.iter().any(|h| h.0 == p) => p,
-            _ => history.last().map(|h| h.0.clone()).unwrap_or_default(),
+            Some(p) if history.iter().any(|h| h.period == p) => p,
+            _ => history.last().map(|h| h.period.clone()).unwrap_or_default(),
         },
     };
-    let Some(now) = history.iter().find(|h| h.0 == period).cloned() else {
+    let Some(now) = history.iter().find(|h| h.period == period).cloned() else {
         return Ok(None);
     };
     let prev = history
         .iter()
         .rev()
-        .find(|h| h.0 < period)
-        .map(|h| h.0.clone());
+        .find(|h| h.period < period)
+        .map(|h| h.period.clone());
+    let outstanding = client
+        .query_opt(
+            "SELECT shares, as_of::text, concept, accession FROM issuer_shares
+             WHERE issuer_cik = $1 AND period = $2::text::date",
+            &[&issuer_cik, &period],
+        )?
+        .map(|r| Outstanding {
+            shares: r.get(0),
+            as_of: r.get(1),
+            concept: r.get(2),
+            accession: r.get(3),
+        });
     let p_prev = prev.clone().unwrap_or_default();
     let rows = client
         .query(
@@ -897,11 +1088,13 @@ pub fn company_holders(
                         max(p.filed_on)::text AS filed_on, min(p.accession) AS accession
                  FROM f13_position p
                  WHERE p.issuer_cik = $1 AND p.period = $2::text::date AND p.put_call IS NULL AND p.share_type = 'SH'
+                   AND NOT p.shares_suspect
                  GROUP BY p.filer_cik
              ), before AS (
                  SELECT q.filer_cik, sum(q.shares) AS shares
                  FROM f13_position q
                  WHERE q.issuer_cik = $1 AND q.period = $3::text::date AND q.put_call IS NULL AND q.share_type = 'SH'
+                   AND NOT q.shares_suspect
                  GROUP BY q.filer_cik
              )
              SELECT n.filer_cik, m.name, n.shares, n.value, b.shares, n.filed_on, n.accession
@@ -923,9 +1116,9 @@ pub fn company_holders(
     let (new_holders, sold_out) = if prev.is_some() {
         let r = client.query_one(
             "WITH a AS (SELECT DISTINCT filer_cik FROM f13_position WHERE issuer_cik = $1 AND period = $2::text::date
-                          AND put_call IS NULL AND share_type = 'SH'),
+                          AND put_call IS NULL AND share_type = 'SH' AND NOT shares_suspect),
                   b AS (SELECT DISTINCT filer_cik FROM f13_position WHERE issuer_cik = $1 AND period = $3::text::date
-                          AND put_call IS NULL AND share_type = 'SH')
+                          AND put_call IS NULL AND share_type = 'SH' AND NOT shares_suspect)
              SELECT (SELECT count(*) FROM a WHERE filer_cik NOT IN (SELECT filer_cik FROM b)),
                     (SELECT count(*) FROM b WHERE filer_cik NOT IN (SELECT filer_cik FROM a))",
             &[&issuer_cik, &period, &p_prev],
@@ -934,14 +1127,22 @@ pub fn company_holders(
     } else {
         (0, 0)
     };
+    let left_out: i64 = client
+        .query_one(
+            "SELECT count(*) FROM f13_position WHERE issuer_cik = $1 AND period = $2::text::date AND shares_suspect",
+            &[&issuer_cik, &period],
+        )?
+        .get(0);
     Ok(Some(CompanyHolders {
+        left_out,
         issuer_cik,
         period,
         prev_period: prev,
-        holders: now.1,
-        shares: now.2,
-        value_usd: now.3,
+        holders: now.holders,
+        shares: now.shares,
+        value_usd: now.value_usd,
         history,
+        outstanding,
         rows,
         sold_out,
         new_holders,
@@ -968,6 +1169,35 @@ mod tests {
             voting_none: 0.0,
             rows: 1,
         }
+    }
+
+    #[test]
+    fn state_suffixes_and_trust_names() {
+        assert_eq!(
+            strip_state_suffix("CITIZENS FINANCIAL GROUP INC/RI"),
+            "CITIZENS FINANCIAL GROUP INC"
+        );
+        assert_eq!(
+            strip_state_suffix("BANK OF AMERICA CORP /DE/"),
+            "BANK OF AMERICA CORP"
+        );
+        assert_eq!(strip_state_suffix("AC/DC HOLDINGS"), "AC/DC HOLDINGS");
+        assert_eq!(strip_state_suffix("3M CO"), "3M CO");
+        assert_eq!(
+            strip_state_suffix("THOMSON REUTERS CORP /CAN/"),
+            "THOMSON REUTERS CORP"
+        );
+        assert_eq!(
+            issuer_key("CITIZENS FINL GROUP INC"),
+            issuer_key("Citizens Financial Group Inc/RI")
+        );
+        assert_eq!(
+            issuer_key("HUNT J B TRANS SVCS INC"),
+            issuer_key("HUNT J B TRANSPORT SERVICES INC")
+        );
+        assert_eq!(issuer_key("3M CO"), "3M");
+        assert!(fund_trust_name("iShares Trust") && fund_trust_name("VANGUARD INDEX FUNDS"));
+        assert!(!fund_trust_name("Brookfield Corp") && !fund_trust_name("BANK OF MONTREAL"));
     }
 
     #[test]
@@ -1010,7 +1240,7 @@ mod tests {
         let links = link_holdings(&hs, &names);
         assert!(
             links[..502].iter().all(|l| l.is_none()),
-            "Blackstone is taken by its own CUSIP"
+            "a name 0.4% of filers wrote does not decide"
         );
         assert!(links[502..].iter().all(|l| *l == Some(1393818)));
         // A rarer full name links a company no other CUSIP took.
@@ -1031,6 +1261,41 @@ mod tests {
         assert!(link_holdings(&hs, &names)
             .iter()
             .all(|l| *l == Some(1393818)));
+    }
+
+    #[test]
+    fn a_company_far_smaller_than_the_holdings_is_refused() {
+        let names: HashMap<String, Option<i64>> = [(issuer_key("Small Thing Corp"), Some(77))]
+            .into_iter()
+            .collect();
+        let mut hs: Vec<Holding> = (0..10)
+            .map(|_| {
+                let mut h = holding("ZZZZZZ101", "SMALL THING CORP");
+                h.shares = 1_000_000.0;
+                h
+            })
+            .collect();
+        // 10 M shares held: fine for a company of 5 M (lent shares), not of 1 M.
+        let fine: HashMap<i64, f64> = [(77, 5_000_000.0)].into_iter().collect();
+        assert!(link_holdings_checked(&hs, &names, &fine)
+            .iter()
+            .all(|l| *l == Some(77)));
+        let small: HashMap<i64, f64> = [(77, 1_000_000.0)].into_iter().collect();
+        assert!(link_holdings_checked(&hs, &names, &small)
+            .iter()
+            .all(|l| l.is_none()));
+        // One report of more shares than the company has is left out of the sum.
+        let mut one_bad: Vec<Holding> = hs[..2].to_vec();
+        one_bad[1].shares = 50_000_000.0;
+        assert!(link_holdings_checked(&one_bad, &names, &small)
+            .iter()
+            .all(|l| *l == Some(77)));
+        hs.truncate(1);
+        assert_eq!(
+            link_holdings(&hs, &names),
+            [Some(77)],
+            "unknown size: no check"
+        );
     }
 
     #[test]

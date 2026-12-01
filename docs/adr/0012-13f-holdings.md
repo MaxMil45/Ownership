@@ -34,7 +34,8 @@ Measured on the 2026-06..08 set: 96 MB, 11,852 filings, 3.83 million information
    it, matched against the Form 3/4/5 issuer names in the ledger (`issuer_key`: tokens without legal forms,
    states and joining words, short forms expanded, sorted and joined). When two companies share a name,
    the one that filed last wins unless both filed within two years of each other. Only the company's CIK
-   is kept. 92-95% of each data set's value links (after the fixes in the addendum; the first load
+   is kept. 86-88% of each data set's value links (after the fixes in the addenda; trusts of many funds
+   are not companies and stay unlinked; the first load
    reported 95-96%, part of it wrong). Most of the rest is trusts of many funds (Vanguard, iShares,
    Invesco, VanEck), left out on purpose. Relinking needs the zips (kept in `data/13f/`).
 5. **As filed, then derived.** `f13_filing` and `f13_holding` are append-only. `f13_position` (each
@@ -54,7 +55,7 @@ names the Forms 3/4/5 do not have, so it cannot undo a link. A CIK with more tha
 of many funds (iShares Trust, Vanguard's fund trusts) and is left out: linking it would add up different
 funds on one company page. Links moved to a derived table, `f13_holding_link`, so `oe bulk-13f --relink`
 can link the kept zips again without touching the holdings as filed. Result on the five loaded data sets:
-92-95% of the value now links (the first load reported 95-96%, but part of that was wrong links, see below); 87,000 to 141,000 holdings per data set link through the list. Companies
+92-95% of the value linked after this addendum (the first load reported 95-96%, but part of that was wrong links, see below; 90-91% after the size check of addendum 2); 87,000 to 141,000 holdings per data set link through the list. Companies
 with no Forms 3/4/5 now have a company page (name and ticker from the list, the funds that hold them,
 their events) and are found by company search, which now also reads the list.
 
@@ -63,6 +64,60 @@ linker fell back to any rarer name that did, so a few filers' mistakes decided f
 holdings went to Blackstone, Shell's to Halliburton, Novartis's to Sysco). A name now needs at least a
 fifth of the names written for that CUSIP issuer (`MIN_VOTE_SHARE_INVERSE`). Holdings changed company on
 relink: 206,528 in the newest data set (163,336 wrong links removed, 82,762 holdings newly linked).
+
+## Addendum 2 (2026-12-01): percent of the company, and checks it made possible
+
+`oe shares-outstanding` reads each company's shares outstanding from the SEC's XBRL frames
+(`dei:EntityCommonStockSharesOutstanding`, the cover page, then `us-gaap:CommonStockSharesOutstanding`, the
+balance sheet), two requests per quarter, cached in `data/sec/frames/` (migration `0014_shares_outstanding`).
+For each 13F quarter end a company gets the count of that quarter's frame, else its latest count from up to
+15 months before (annual filers). On the five loaded quarters: 56,027 company-quarters, 6,009 from an older
+count. Holdings now read as a percent of the company: funds held 66.4% of Apple's 14.59 billion shares on
+2026-06-30 (the 10 largest 31.9%, BlackRock 8.0%); Berkshire Hathaway held 22.5% of American Express and
+26.5% of Occidental. A frame has no filing date, so the count is "as last filed", not point in time.
+
+The counts exposed two kinds of error, now handled:
+
+1. **Wrong links.** With the count known, the shares all managers report for one CUSIP issuer may be at most
+   three times the company's shares outstanding (`MAX_HELD_TO_OUTSTANDING`; lent shares are counted twice),
+   leaving out single reports of more shares than the company has. A rarer name (pass 2) now always needs 1%
+   of the names. This removed links of fund trusts to companies (Vanguard Index Funds to Ameren, SPDR Series
+   Trust to State Street, Dimensional ETF Trust, VanEck, Invesco) and kept AutoZone, TransDigm and Monolithic
+   Power. Linked value: 90-91% of each quarter, every link within the size check.
+2. **Share counts that cannot be right.** A position whose value per share is over five times off the median
+   of what other managers reported for that security (after the unit fix) is marked `shares_suspect` and left
+   out of company totals and rankings: mostly a dollar value written in the shares column (53,377,119 Apple
+   "shares" worth $53,377,000). 136,054 positions, about 1.1% a quarter. Fund pages still list them, marked.
+
+With both, 27 of 3,805 companies with 20 or more holders show funds above 150% of their shares (640 above
+100%, which happens: lent shares are reported by lender and buyer). Still unlinked by spelling: a few
+companies whose 13F name differs from the filed one beyond the known short forms ("CITIZENS FINL GROUP" vs
+"Citizens Financial Group /RI/", "HUNT J B TRANS SVCS").
+
+## Addendum 3 (2026-12-01): counts per share class, fund trusts, spellings
+
+1. **Counts per share class from cover pages.** The frames leave out counts reported per class, so Meta,
+   Berkshire, Comcast, UPS and Visa had none. `oe shares-outstanding` now reads, for each company with 10 or
+   more holders and no frame count, the rendered cover page (`R1.htm`, else the page FilingSummary.xml calls
+   the cover) of its latest 10-Q, 10-K, 20-F or 40-F for a period on or before the quarter end and at most 15
+   months earlier, and adds every `dei:EntityCommonStockSharesOutstanding` row (one per class; heading scale
+   applied). Filing lists are kept for 7 days in `data/sec/submissions/`, cover pages for good in
+   `data/sec/covers/` (`oe_edgar::cover`). First run: 1,239 companies, 2,845 counts, 905 s. Meta 2.548
+   billion (Class A and B), funds 66.9%.
+2. **Fund trusts.** `oe sec-companies` also loads the SEC's fund share-class list (`company_tickers_mf.json`):
+   748 trusts run two or more funds (iShares Trust, Vanguard's fund trusts, Schwab Strategic Trust) and are
+   never linked as one company, whatever names they filed under (migration `0015_fund_trusts`). A ticker-list
+   company with more than three tickers counts as a trust only when its name says so, so Brookfield and the
+   Canadian banks (preferred shares) are companies.
+3. **Spellings.** A final `/XX/` state or country suffix is dropped before matching (`/RI`, `/DE/`, `/CAN/`),
+   two-letter names count (3M, HP, BP), TRANS means TRANSPORT. Now linked: 3M, BP, Brookfield, Canadian
+   Pacific Kansas City, Charter, Citizens Financial, HP, J.B. Hunt, Manulife, TC Energy, Thomson Reuters.
+
+Result on the five quarters: linked value 86-88% per quarter (lower than before only because the fund trusts
+are no longer counted as companies: 94% of the value still unlinked is fund trusts and ETFs);
+4,517 companies with 20 or more holders have a count (3,805 before), 35 of them above 150%.
+Still open: names cut short in 13F (BANK MONTREAL MEDIUM, CANADIAN IMPERIAL BANK OF CO), two listed
+companies under one name (Carnival), and companies whose cover page has no count.
 
 ## Consequences
 

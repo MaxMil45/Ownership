@@ -1,6 +1,6 @@
 import { getCompanyHolders, getFundHoldings, type FundPosition } from "./api";
 import { compact, count, money } from "./format";
-import { biggestMoves, change, changeText, quarterName, type Change } from "./holdingsText";
+import { biggestMoves, change, changeText, pct, quarterName, topShare, type Change } from "./holdingsText";
 import { hashFor } from "./router";
 import { ExternalLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
@@ -51,6 +51,11 @@ export function CompanyHolders({ cik }: { cik: number }) {
   const hadPrev = d.prev_period !== null;
   // Only quarters most managers have reported: older ones hold late filers only.
   const history = d.history.filter((p) => p.period <= d.period && p.holders * 4 >= d.count);
+  const out = d.outstanding;
+  const held = out ? (d.shares / out.shares) * 100 : null;
+  const top10 = out ? topShare(d.rows, out.shares) : null;
+  // Per quarter: the share held when the count is known for every quarter shown, else managers.
+  const byShare = history.length > 1 && history.every((p) => p.outstanding);
   return (
     <div className="card">
       <h2>Funds that own it</h2>
@@ -61,7 +66,19 @@ export function CompanyHolders({ cik }: { cik: number }) {
       </div>
       <p className="lead">
         <strong>{count(d.count)}</strong> managers reported <strong>{compact(d.shares)}</strong> shares worth{" "}
-        <strong>{money(d.value_usd)}</strong>.
+        <strong>{money(d.value_usd)}</strong>
+        {out && held !== null ? (
+          <>
+            : <strong>{pct(held)}</strong> of the {compact(out.shares)} shares outstanding
+            {top10 !== null && (
+              <>
+                {" "}
+                (the 10 largest: <strong>{pct(top10)}</strong>)
+              </>
+            )}
+          </>
+        ) : null}
+        .
         {hadPrev && (
           <>
             {" "}
@@ -72,8 +89,15 @@ export function CompanyHolders({ cik }: { cik: number }) {
       </p>
       {history.length > 1 && (
         <div>
-          <div className="muted">Managers holding it, per quarter</div>
-          <QuarterBars points={history.map((p) => ({ period: p.period, v: p.holders }))} label={(v) => `${count(v)} managers`} />
+          <div className="muted">{byShare ? "Share of the company held by funds, per quarter" : "Managers holding it, per quarter"}</div>
+          {byShare ? (
+            <QuarterBars
+              points={history.map((p) => ({ period: p.period, v: (p.shares / (p.outstanding as number)) * 100 }))}
+              label={(v) => pct(v)}
+            />
+          ) : (
+            <QuarterBars points={history.map((p) => ({ period: p.period, v: p.holders }))} label={(v) => `${count(v)} managers`} />
+          )}
         </div>
       )}
       <table>
@@ -81,6 +105,7 @@ export function CompanyHolders({ cik }: { cik: number }) {
           <tr>
             <th>Manager</th>
             <th className="num">Shares</th>
+            {out && <th className="num">Of the company</th>}
             <th className="num">Value</th>
             <th className="num">vs {hadPrev ? quarterName(d.prev_period!) : "before"}</th>
             <th>Report</th>
@@ -93,6 +118,7 @@ export function CompanyHolders({ cik }: { cik: number }) {
                 <a href={fundHref(r.cik, r.name)}>{r.name}</a>
               </td>
               <td className="num">{compact(r.shares)}</td>
+              {out && <td className="num">{pct((r.shares / out.shares) * 100)}</td>}
               <td className="num">{money(r.value_usd)}</td>
               <td className="num">
                 <ChangeTag c={change(r.shares, r.prev_shares, hadPrev)} />
@@ -108,6 +134,28 @@ export function CompanyHolders({ cik }: { cik: number }) {
         Shares of every class added together; options left out. Index funds show up large because they hold
         everything: a big holder is not a bet on the company. Filings that reported values in thousands by mistake
         are put right against what other managers reported.
+        {out && (
+          <>
+            {" "}
+            Shares outstanding: {compact(out.shares)} as of {out.as_of}, from the company's{" "}
+            <ExternalLink url={out.receipt}>
+              {out.concept.startsWith("cover:")
+                ? "report cover page (all share classes)"
+                : out.concept.startsWith("dei:")
+                  ? "report cover page"
+                  : "balance sheet"}
+            </ExternalLink>
+            . Funds together can hold more than 100%: shares lent out are reported by the lender and by whoever bought
+            them from the borrower.
+          </>
+        )}
+        {d.left_out > 0 && (
+          <>
+            {" "}
+            {count(d.left_out)} report{d.left_out === 1 ? "" : "s"} left out: the share count as filed cannot be right
+            (its value per share is far from what other managers reported).
+          </>
+        )}
       </div>
     </div>
   );
@@ -121,6 +169,7 @@ function PositionTable({ rows, hadPrev }: { rows: FundPosition[]; hadPrev: boole
           <th>Company</th>
           <th>Class</th>
           <th className="num">Shares</th>
+          <th className="num">Of the company</th>
           <th className="num">Value</th>
           <th className="num">Change</th>
         </tr>
@@ -136,7 +185,16 @@ function PositionTable({ rows, hadPrev }: { rows: FundPosition[]; hadPrev: boole
               {r.put_call ? ` (${r.put_call.toLowerCase()} option)` : ""}
               {r.share_type === "PRN" ? " (bond, principal)" : ""}
             </td>
-            <td className="num">{compact(r.shares)}</td>
+            <td className="num">
+              {compact(r.shares)}
+              {r.shares_suspect && (
+                <span className="muted" title="The share count as filed cannot be right: its value per share is far from what other managers reported.">
+                  {" "}
+                  (as filed?)
+                </span>
+              )}
+            </td>
+            <td className="num">{r.pct_of_company !== null ? pct(r.pct_of_company) : ""}</td>
             <td className="num">{money(r.value_usd)}</td>
             <td className="num">
               <ChangeTag c={change(r.shares, r.prev_shares, hadPrev)} />

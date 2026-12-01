@@ -75,3 +75,17 @@ export function quarterName(period: string): string {
   const q = Math.ceil(Number(m) / 3);
   return Number.isFinite(q) && q >= 1 && q <= 4 ? `Q${q} ${y}` : period;
 }
+
+/** `7.83` -> `7.8%`, `0.042` -> `0.04%`, `112.4` -> `112%`. */
+export function pct(p: number): string {
+  if (p >= 100) return `${Math.round(p)}%`;
+  if (p >= 1) return `${p.toFixed(1)}%`;
+  if (p >= 0.01) return `${p.toFixed(2)}%`;
+  return "under 0.01%";
+}
+
+/** The share of the company the largest `n` holders have together. */
+export function topShare(rows: { shares: number }[], outstanding: number, n = 10): number | null {
+  if (!(outstanding > 0) || rows.length === 0) return null;
+  return (rows.slice(0, n).reduce((a, r) => a + r.shares, 0) / outstanding) * 100;
+}

@@ -5,9 +5,11 @@
 //! requests per second. This crate enforces both, so no other code has to
 //! remember to.
 
+pub mod cover;
 pub mod daily_index;
 pub mod feed;
 pub mod filing_summary;
+pub mod frames;
 pub mod header;
 pub mod json;
 mod markup;
@@ -16,17 +18,22 @@ mod sgml;
 pub mod submission;
 pub mod submissions;
 
+pub use cover::{parse_cover_shares, CoverShares};
 pub use daily_index::{daily_index_url, parse_form_index, FormIndex, IndexEntry};
 pub use feed::{
     latest_filings_url, parse_atom_feed, unique_accessions, FeedEntry, FeedError,
     LATEST_OWNERSHIP_FEED_URL,
 };
 pub use filing_summary::{parse_filing_summary, FilingSummary, ReportRef};
+pub use frames::{
+    frame_url, parse_frame, quarter_instant, quarter_of, Frame, FrameError, FrameFact,
+};
 pub use header::{parse_header_sgml, FilingHeader, HeaderError};
 pub use submission::{parse_full_submission, FullSubmission, SubmissionError};
 pub use submissions::{
-    find_ticker, history_page_url, parse_company_tickers, parse_history_page, parse_submissions,
-    FilingRef, HistoryFileRef, Submissions, COMPANY_TICKERS_URL,
+    find_ticker, history_page_url, parse_company_tickers, parse_fund_series, parse_history_page,
+    parse_submissions, FilingRef, HistoryFileRef, Submissions, COMPANY_TICKERS_URL,
+    FUND_TICKERS_URL,
 };
 
 #[cfg(feature = "net")]

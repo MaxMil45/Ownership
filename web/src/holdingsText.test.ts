@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FundPosition } from "./api";
 import { compact } from "./format";
-import { biggestMoves, change, changeText, quarterName } from "./holdingsText";
+import { biggestMoves, change, changeText, pct, quarterName, topShare } from "./holdingsText";
 
 const pos = (o: Partial<FundPosition>): FundPosition => ({
   issuer_cik: 1,
@@ -13,6 +13,8 @@ const pos = (o: Partial<FundPosition>): FundPosition => ({
   value_usd: 1000,
   prev_shares: 100,
   prev_value_usd: 900,
+  pct_of_company: null,
+  shares_suspect: false,
   ...o,
 });
 
@@ -47,5 +49,16 @@ describe("13F changes", () => {
     expect(quarterName("2025-12-31")).toBe("Q4 2025");
     expect(compact(1162996939)).toBe("1.16B");
     expect(compact(950)).toBe("950");
+  });
+});
+
+describe("percent of the company", () => {
+  it("is written briefly and the top holders add up", () => {
+    expect(pct(7.83)).toBe("7.8%");
+    expect(pct(0.042)).toBe("0.04%");
+    expect(pct(112.4)).toBe("112%");
+    expect(pct(0.001)).toBe("under 0.01%");
+    expect(topShare([{ shares: 30 }, { shares: 20 }, { shares: 10 }], 100, 2)).toBe(50);
+    expect(topShare([{ shares: 1 }], 0)).toBeNull();
   });
 });

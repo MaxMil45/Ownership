@@ -22,11 +22,12 @@ pub mod other;
 pub mod people;
 pub mod prices;
 pub mod rows;
+pub mod shares;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use company::{
-    company, find_companies, replace_sec_companies, trade_marks, Company, CompanyInsider,
-    CompanyTrade, TradeMark, TradesOf,
+    company, find_companies, replace_fund_trusts, replace_sec_companies, trade_marks, Company,
+    CompanyInsider, CompanyTrade, TradeMark, TradesOf,
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,
@@ -39,9 +40,9 @@ pub use events::{
 };
 pub use f13::{
     company_holders, f13_periods, issuer_name_index, latest_complete_period, link_holdings,
-    load_data_set, manager_holdings, rebuild_positions, relink_data_set, CompanyHolders,
-    F13BuildReport, F13LoadReport, F13RelinkReport, HolderRow, IssuerIndex, ManagerHoldings,
-    PositionRow,
+    link_holdings_checked, load_data_set, manager_holdings, rebuild_positions, relink_data_set,
+    CompanyHolders, F13BuildReport, F13LoadReport, F13RelinkReport, HolderQuarter, HolderRow,
+    IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
 };
 pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
@@ -69,6 +70,10 @@ pub use prices::{
 };
 pub use rows::{
     prepare, prepare_bulk, FilingRow, OwnerRole, PrepareError, Prepared, Sidecar, TransactionRow,
+};
+pub use shares::{
+    build_issuer_shares, missing_share_counts, periods_for_shares, replace_shares_frame,
+    store_cover_counts, CoverCount, COVER_CONCEPT, SHARES_CONCEPTS,
 };
 
 /// The database connection type, re-exported so callers need no driver dependency.

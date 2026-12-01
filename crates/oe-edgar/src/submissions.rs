@@ -241,6 +241,52 @@ pub fn history_page_url(name: &str) -> String {
 /// URL of the SEC's ticker-to-CIK list.
 pub const COMPANY_TICKERS_URL: &str = "https://www.sec.gov/files/company_tickers.json";
 
+/// URL of the SEC's list of mutual fund and ETF share classes: CIK of the
+/// trust, series id (one fund), class id, ticker.
+pub const FUND_TICKERS_URL: &str = "https://www.sec.gov/files/company_tickers_mf.json";
+
+/// Reads `company_tickers_mf.json` (`{"fields": ["cik", "seriesId",
+/// "classId", "symbol"], "data": [[...], ...]}`): how many funds (series)
+/// each trust CIK has. A CIK with two or more runs several funds and is not
+/// one company.
+pub fn parse_fund_series(
+    text: &str,
+) -> Result<std::collections::HashMap<u64, usize>, SubmissionsError> {
+    let root = json::parse(text)?;
+    let fields: Vec<&str> = root
+        .get("fields")
+        .and_then(Json::as_array)
+        .ok_or_else(|| shape("fund list without fields"))?
+        .iter()
+        .map(|f| f.as_str().unwrap_or(""))
+        .collect();
+    let at = |name: &str| fields.iter().position(|f| f.eq_ignore_ascii_case(name));
+    let (Some(ci), Some(si)) = (at("cik"), at("seriesId")) else {
+        return Err(shape("fund list without cik and seriesId fields"));
+    };
+    let data = root
+        .get("data")
+        .and_then(Json::as_array)
+        .ok_or_else(|| shape("fund list without data"))?;
+    let mut series: std::collections::HashMap<u64, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    for row in data {
+        let Some(cells) = row.as_array() else {
+            continue;
+        };
+        let cik = match cells.get(ci) {
+            Some(Json::Number(n)) => *n as u64,
+            Some(Json::String(s)) => s.parse().unwrap_or(0),
+            _ => 0,
+        };
+        let sid = cells.get(si).and_then(Json::as_str).unwrap_or("");
+        if cik > 0 && !sid.is_empty() {
+            series.entry(cik).or_default().insert(sid.to_string());
+        }
+    }
+    Ok(series.into_iter().map(|(c, s)| (c, s.len())).collect())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TickerEntry {
     pub cik: u64,
@@ -286,6 +332,17 @@ mod tests {
     fn fixture(name: &str) -> String {
         let path = format!("{}/../../fixtures/edgar/{name}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    #[test]
+    fn counts_the_funds_of_each_trust() {
+        let text = r#"{"fields":["cik","seriesId","classId","symbol"],"data":[
+            [1100663,"S000004310","C000012040","IVV"],[1100663,"S000004311","C000012041","IJH"],
+            [1100663,"S000004311","C000099999","IJHX"],[884394,"S000001111","C000001111","SPY"]]}"#;
+        let s = parse_fund_series(text).unwrap();
+        assert_eq!(s.get(&1100663), Some(&2));
+        assert_eq!(s.get(&884394), Some(&1));
+        assert!(parse_fund_series("{}").is_err());
     }
 
     #[test]

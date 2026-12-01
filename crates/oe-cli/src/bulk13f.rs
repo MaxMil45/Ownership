@@ -193,7 +193,8 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
                 index = Some(oe_store::issuer_name_index(c).map_err(|e| e.to_string())?);
             }
             let idx: &oe_store::IssuerIndex = index.as_ref().expect("built above");
-            let links = oe_store::link_holdings(&read.holdings, &idx.names);
+            let links =
+                oe_store::link_holdings_checked(&read.holdings, &idx.names, &idx.outstanding);
             let linked_value: f64 = read
                 .holdings
                 .iter()
@@ -238,12 +239,13 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
             let t = std::time::Instant::now();
             let b = oe_store::rebuild_positions(c).map_err(|e| e.to_string())?;
             println!(
-                "positions rebuilt in {:.0} s: {} position(s) of {} manager(s) over {} quarter(s); {} value(s) filed in the wrong unit put right",
+                "positions rebuilt in {:.0} s: {} position(s) of {} manager(s) over {} quarter(s); {} value(s) filed in the wrong unit put right, {} share count(s) that cannot be right left out of company totals",
                 t.elapsed().as_secs_f64(),
                 b.positions,
                 b.managers,
                 b.periods,
-                b.rescaled
+                b.rescaled,
+                b.suspect
             );
             println!("run `oe people-index` so the managers can be searched by name");
         }

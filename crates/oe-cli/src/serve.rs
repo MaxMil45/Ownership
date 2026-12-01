@@ -1618,7 +1618,7 @@ fn manager_holdings_json(m: &oe_store::ManagerHoldings) -> String {
         .iter()
         .map(|r| {
             format!(
-                "{{\"issuer_cik\":{},\"issuer_name\":{},\"class_title\":{},\"put_call\":{},\"share_type\":{},\"shares\":{},\"value_usd\":{},\"prev_shares\":{},\"prev_value_usd\":{}}}",
+                "{{\"issuer_cik\":{},\"issuer_name\":{},\"class_title\":{},\"put_call\":{},\"share_type\":{},\"shares\":{},\"value_usd\":{},\"prev_shares\":{},\"prev_value_usd\":{},\"pct_of_company\":{},\"shares_suspect\":{}}}",
                 r.issuer_cik.map_or_else(|| "null".to_string(), |c| c.to_string()),
                 json_string(&r.issuer_name),
                 json_string(&r.class_title),
@@ -1627,7 +1627,9 @@ fn manager_holdings_json(m: &oe_store::ManagerHoldings) -> String {
                 json_number(Some(r.shares)),
                 json_number(Some(r.value_usd)),
                 json_number(r.prev_shares),
-                json_number(r.prev_value_usd)
+                json_number(r.prev_value_usd),
+                json_number(r.pct_of_company),
+                r.shares_suspect
             )
         })
         .collect();
@@ -1677,17 +1679,19 @@ fn company_holders_json(h: &oe_store::CompanyHolders) -> String {
     let history: Vec<String> = h
         .history
         .iter()
-        .map(|(p, n, s, v)| {
+        .map(|q| {
             format!(
-                "{{\"period\":{},\"holders\":{n},\"shares\":{},\"value_usd\":{}}}",
-                json_string(p),
-                json_number(Some(*s)),
-                json_number(Some(*v))
+                "{{\"period\":{},\"holders\":{},\"shares\":{},\"value_usd\":{},\"outstanding\":{}}}",
+                json_string(&q.period),
+                q.holders,
+                json_number(Some(q.shares)),
+                json_number(Some(q.value_usd)),
+                json_number(q.outstanding)
             )
         })
         .collect();
     format!(
-        "{{\"holders\":{{\"cik\":{},\"period\":{},\"prev_period\":{},\"count\":{},\"shares\":{},\"value_usd\":{},\"new_holders\":{},\"sold_out\":{},\"history\":[{}],\"rows\":[{}]}}}}",
+        "{{\"holders\":{{\"cik\":{},\"period\":{},\"prev_period\":{},\"count\":{},\"shares\":{},\"value_usd\":{},\"new_holders\":{},\"sold_out\":{},\"left_out\":{},\"outstanding\":{},\"history\":[{}],\"rows\":[{}]}}}}",
         h.issuer_cik,
         json_string(&h.period),
         opt_str(h.prev_period.as_deref()),
@@ -1696,6 +1700,17 @@ fn company_holders_json(h: &oe_store::CompanyHolders) -> String {
         json_number(Some(h.value_usd)),
         h.new_holders,
         h.sold_out,
+        h.left_out,
+        h.outstanding.as_ref().map_or_else(
+            || "null".to_string(),
+            |o| format!(
+                "{{\"shares\":{},\"as_of\":{},\"concept\":{},\"receipt\":{}}}",
+                json_number(Some(o.shares)),
+                json_string(&o.as_of),
+                json_string(&o.concept),
+                json_string(&f13_receipt_url(h.issuer_cik, &o.accession))
+            )
+        ),
         history.join(","),
         rows.join(",")
     )

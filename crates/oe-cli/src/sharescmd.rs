@@ -1,0 +1,444 @@
+//! `oe shares-outstanding`: each company's shares outstanding at every 13F
+//! quarter end, from the SEC's XBRL frames (two requests per quarter), so
+//! holdings read as a percent of the company.
+
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_DIR: &str = "data/sec/frames";
+/// Filing lists and cover pages, for companies the frames do not have.
+pub const SUBMISSIONS_DIR: &str = "data/sec/submissions";
+pub const COVERS_DIR: &str = "data/sec/covers";
+/// Reports whose cover page carries the count.
+const PERIODIC_FORMS: &[&str] = &["10-Q", "10-K", "20-F", "40-F", "10-KT", "10-QT"];
+/// Companies with at least this many 13F holders in a quarter get a count
+/// from their cover page when the frames have none.
+const MIN_HOLDERS: i64 = 10;
+/// A filing list older than this is fetched again.
+const SUBMISSIONS_MAX_AGE_DAYS: u64 = 7;
+/// Quarters reported by at least this many managers get a count.
+const MIN_MANAGERS: i32 = 500;
+/// Earlier quarters fetched too, for companies that report once a year.
+const EARLIER_QUARTERS: u32 = 4;
+
+fn previous(y: i32, q: u32) -> (i32, u32) {
+    if q == 1 {
+        (y - 1, 4)
+    } else {
+        (y, q - 1)
+    }
+}
+
+fn quarter_end(y: i32, q: u32) -> String {
+    match q {
+        1 => format!("{y}-03-31"),
+        2 => format!("{y}-06-30"),
+        3 => format!("{y}-09-30"),
+        _ => format!("{y}-12-31"),
+    }
+}
+
+/// The quarters to fetch: every quarter end in `periods`, plus
+/// `EARLIER_QUARTERS` before the earliest, oldest first, no repeats.
+pub fn quarters_to_fetch(periods: &[String]) -> Vec<(i32, u32)> {
+    let mut out: Vec<(i32, u32)> = periods
+        .iter()
+        .filter_map(|p| oe_edgar::quarter_of(p))
+        .collect();
+    if let Some(&first) = out.iter().min() {
+        let mut q = first;
+        for _ in 0..EARLIER_QUARTERS {
+            q = previous(q.0, q.1);
+            out.push(q);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `2026-06-30` minus `months` months, same day (clamped to 28).
+fn months_before(date: &str, months: i32) -> String {
+    let y: i32 = date.get(..4).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let m: i32 = date.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let d: i32 = date.get(8..10).and_then(|v| v.parse().ok()).unwrap_or(1);
+    let total = y * 12 + (m - 1) - months;
+    format!("{:04}-{:02}-{:02}", total / 12, total % 12 + 1, d.min(28))
+}
+
+/// The report whose cover count fits the quarter end `period`: a 10-Q,
+/// 10-K, 20-F or 40-F (not an amendment) for a period on or before it and
+/// at most 15 months earlier; the latest period, then the latest filing.
+pub fn choose_report<'a>(
+    filings: &'a [oe_edgar::FilingRef],
+    period: &str,
+) -> Option<&'a oe_edgar::FilingRef> {
+    let floor = months_before(period, 15);
+    filings
+        .iter()
+        .filter(|f| PERIODIC_FORMS.contains(&f.form.as_str()))
+        .filter(|f| f.report_date.as_str() <= period && f.report_date.as_str() > floor.as_str())
+        .max_by(|a, b| {
+            a.report_date
+                .cmp(&b.report_date)
+                .then_with(|| a.filing_date.cmp(&b.filing_date))
+        })
+}
+
+pub fn shares_outstanding(argv: &[String]) -> Result<(), String> {
+    let mut offline = false;
+    let mut covers = true;
+    let mut dir = PathBuf::from(DEFAULT_DIR);
+    let mut it = argv.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--offline" => offline = true,
+            "--no-covers" => covers = false,
+            "--dir" => dir = super::args::folder(&mut it, "--dir")?,
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let periods =
+        oe_store::periods_for_shares(&mut client, MIN_MANAGERS).map_err(|e| e.to_string())?;
+    if periods.is_empty() {
+        println!("no 13F quarters loaded yet (oe bulk-13f); nothing to do");
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let now_year = 1970.0
+        + std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64())
+            / 31_557_600.0;
+    let started = std::time::Instant::now();
+    for (y, q) in quarters_to_fetch(&periods) {
+        let frame = oe_edgar::quarter_instant(y, q);
+        let end = quarter_end(y, q);
+        for (taxonomy, tag) in oe_store::SHARES_CONCEPTS {
+            let file = dir.join(format!("{taxonomy}-{tag}-{frame}.json"));
+            // A frame keeps changing while companies file for that quarter
+            // (up to about a year for annual reporters): fetched again then.
+            let settled = now_year - year_of(&end) >= 1.5;
+            if !offline && !(settled && file.exists()) {
+                download(&oe_edgar::frame_url(taxonomy, tag, "shares", &frame), &file)?;
+            }
+            if !file.exists() {
+                println!("{frame} {taxonomy}:{tag}: no file (offline), skipped");
+                continue;
+            }
+            let text =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let parsed =
+                oe_edgar::parse_frame(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+            let n = oe_store::replace_shares_frame(
+                &mut client,
+                &format!("{taxonomy}:{tag}"),
+                &frame,
+                &end,
+                &parsed.facts,
+                &oe_core::sha256_hex(text.as_bytes()),
+            )
+            .map_err(|e| e.to_string())?;
+            println!("{frame} {taxonomy}:{tag}: {n} companies");
+        }
+    }
+    let (rows, earlier) = oe_store::build_issuer_shares(&mut client).map_err(|e| e.to_string())?;
+    println!(
+        "from the frames: {rows} company-quarters ({earlier} from a count more than 3 months before the quarter end)"
+    );
+    if covers {
+        cover_counts(&mut client, offline)?;
+    }
+    let (rows, earlier) = oe_store::build_issuer_shares(&mut client).map_err(|e| e.to_string())?;
+    println!(
+        "shares outstanding picked for {rows} company-quarters ({earlier} from a count more than 3 months before the quarter end) in {:.0} s",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Counts from cover pages for the companies the frames leave out (share
+/// classes reported apart: Meta, Berkshire, Comcast, UPS).
+fn cover_counts(client: &mut oe_store::Client, offline: bool) -> Result<(), String> {
+    let missing = oe_store::missing_share_counts(client, MIN_MANAGERS, MIN_HOLDERS)
+        .map_err(|e| e.to_string())?;
+    let mut by_cik: std::collections::BTreeMap<i64, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (cik, period) in missing {
+        by_cik.entry(cik).or_default().push(period);
+    }
+    println!(
+        "cover pages: {} companies with at least {MIN_HOLDERS} holders and no count in the frames",
+        by_cik.len()
+    );
+    let fetcher = Fetcher::new(offline)?;
+    let mut found: Vec<oe_store::CoverCount> = Vec::new();
+    let (mut no_report, mut no_count, mut failed) = (0usize, 0usize, 0usize);
+    let started = std::time::Instant::now();
+    for (n, (cik, periods)) in by_cik.iter().enumerate() {
+        if n > 0 && n % 100 == 0 {
+            println!(
+                "  {n} of {} companies, {} counts so far ({:.0} s)",
+                by_cik.len(),
+                found.len(),
+                started.elapsed().as_secs_f64()
+            );
+        }
+        let subs_file = PathBuf::from(SUBMISSIONS_DIR).join(format!("CIK{cik:010}.json"));
+        let text = match fetcher.cached(
+            &oe_edgar::submissions_url(*cik as u64),
+            &subs_file,
+            Some(SUBMISSIONS_MAX_AGE_DAYS),
+        ) {
+            Ok(Some(t)) => t,
+            Ok(None) => continue,
+            Err(e) => {
+                failed += 1;
+                eprintln!("  CIK {cik}: {e}");
+                continue;
+            }
+        };
+        let Ok(subs) = oe_edgar::parse_submissions(&text) else {
+            failed += 1;
+            continue;
+        };
+        let mut done: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for period in periods {
+            let Some(report) = choose_report(&subs.recent, period) else {
+                no_report += 1;
+                continue;
+            };
+            if !done.insert(report.accession.clone()) {
+                continue;
+            }
+            match fetcher.cover(*cik as u64, &report.accession) {
+                Ok(Some(c)) => found.push(oe_store::CoverCount {
+                    cik: *cik,
+                    accession: report.accession.clone(),
+                    report_date: report.report_date.clone(),
+                    as_of: c
+                        .as_of
+                        .filter(|d| d.as_str() >= report.report_date.as_str())
+                        .unwrap_or_else(|| report.filing_date.clone()),
+                    shares: c.total,
+                }),
+                Ok(None) => no_count += 1,
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("  {}: {e}", report.accession);
+                }
+            }
+        }
+    }
+    let stored = oe_store::store_cover_counts(client, &found).map_err(|e| e.to_string())?;
+    println!(
+        "cover pages: {stored} counts stored; {no_report} quarter(s) with no fitting report, {no_count} report(s) without a count on the cover, {failed} failed ({:.0} s)",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Fetches through the SEC client and keeps a copy, or reads the copy only.
+struct Fetcher {
+    #[cfg(feature = "net")]
+    client: Option<oe_edgar::EdgarClient>,
+}
+
+impl Fetcher {
+    fn new(offline: bool) -> Result<Fetcher, String> {
+        #[cfg(feature = "net")]
+        {
+            let client = if offline {
+                None
+            } else {
+                Some(oe_edgar::EdgarClient::from_env().map_err(|e| e.to_string())?)
+            };
+            Ok(Fetcher { client })
+        }
+        #[cfg(not(feature = "net"))]
+        {
+            let _ = offline;
+            Ok(Fetcher {})
+        }
+    }
+
+    /// The text at `url`, from `file` when it is there (and younger than
+    /// `max_age_days`, if given); `None` offline without a copy.
+    fn cached(
+        &self,
+        url: &str,
+        file: &Path,
+        max_age_days: Option<u64>,
+    ) -> Result<Option<String>, String> {
+        let fresh = std::fs::metadata(file)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| {
+                max_age_days.is_none_or(|d| t.elapsed().is_ok_and(|age| age.as_secs() < d * 86_400))
+            });
+        if fresh || self.offline() {
+            return Ok(std::fs::read_to_string(file).ok());
+        }
+        let text = self.get(url)?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(Some(text))
+    }
+
+    /// The count on a report's cover page: `R1.htm` as a rule, else the page
+    /// FilingSummary.xml calls the cover. The page read is kept; a report
+    /// whose cover has no count is remembered as such.
+    fn cover(&self, cik: u64, accession: &str) -> Result<Option<oe_edgar::CoverShares>, String> {
+        let dir = PathBuf::from(COVERS_DIR).join(cik.to_string());
+        let page = dir.join(format!("{accession}.htm"));
+        let none = dir.join(format!("{accession}.none"));
+        if none.exists() {
+            return Ok(None);
+        }
+        if let Ok(text) = std::fs::read_to_string(&page) {
+            return Ok(oe_edgar::parse_cover_shares(&text));
+        }
+        if self.offline() {
+            return Ok(None);
+        }
+        let folder = oe_edgar::filing_folder_url(cik, &accession.replace('-', ""));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut tried: Vec<String> = vec!["R1.htm".into()];
+        if let Ok(text) = self.get(&format!("{folder}R1.htm")) {
+            if let Some(c) = oe_edgar::parse_cover_shares(&text) {
+                std::fs::write(&page, &text).map_err(|e| format!("{}: {e}", page.display()))?;
+                return Ok(Some(c));
+            }
+        }
+        if let Ok(summary) = self.get(&format!("{folder}FilingSummary.xml")) {
+            let s = oe_edgar::parse_filing_summary(&summary);
+            if let Some(r) = s.reports.iter().find(|r| {
+                let n = r.short_name.to_ascii_lowercase();
+                (n.contains("cover") || n.contains("document and entity"))
+                    && !tried.contains(&r.html_file)
+            }) {
+                tried.push(r.html_file.clone());
+                if let Ok(text) = self.get(&format!("{folder}{}", r.html_file)) {
+                    if let Some(c) = oe_edgar::parse_cover_shares(&text) {
+                        std::fs::write(&page, &text)
+                            .map_err(|e| format!("{}: {e}", page.display()))?;
+                        return Ok(Some(c));
+                    }
+                }
+            }
+        }
+        std::fs::write(&none, tried.join(" ")).map_err(|e| format!("{}: {e}", none.display()))?;
+        Ok(None)
+    }
+
+    fn offline(&self) -> bool {
+        #[cfg(feature = "net")]
+        {
+            self.client.is_none()
+        }
+        #[cfg(not(feature = "net"))]
+        {
+            true
+        }
+    }
+
+    #[cfg(feature = "net")]
+    fn get(&self, url: &str) -> Result<String, String> {
+        match &self.client {
+            Some(c) => c.get_text(url).map_err(|e| format!("{url}: {e}")),
+            None => Err("offline".into()),
+        }
+    }
+
+    #[cfg(not(feature = "net"))]
+    fn get(&self, _url: &str) -> Result<String, String> {
+        Err("this build has no network support".into())
+    }
+}
+
+/// `2025-06-30` -> 2025.5 (months only, enough for "a year and a half ago").
+fn year_of(d: &str) -> f64 {
+    let y: f64 = d.get(..4).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let m: f64 = d.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1.0);
+    y + m / 12.0
+}
+
+#[cfg(feature = "net")]
+fn download(url: &str, file: &Path) -> Result<(), String> {
+    let client = oe_edgar::EdgarClient::from_env().map_err(|e| e.to_string())?;
+    let text = client.get_text(url).map_err(|e| format!("{url}: {e}"))?;
+    oe_edgar::parse_frame(&text).map_err(|e| format!("{url}: the answer does not parse: {e}"))?;
+    std::fs::write(file, &text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+#[cfg(not(feature = "net"))]
+fn download(_url: &str, _file: &Path) -> Result<(), String> {
+    Err(
+        "this build has no network support; use --offline with the frames already downloaded"
+            .into(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filing(form: &str, report: &str, filed: &str) -> oe_edgar::FilingRef {
+        oe_edgar::FilingRef {
+            accession: format!("{form}-{report}"),
+            form: form.into(),
+            filing_date: filed.into(),
+            report_date: report.into(),
+            acceptance_date_time: String::new(),
+            primary_document: String::new(),
+        }
+    }
+
+    #[test]
+    fn picks_the_report_for_the_quarter() {
+        let f = vec![
+            filing("10-Q", "2026-09-30", "2026-10-22"),
+            filing("10-Q", "2026-06-30", "2026-07-25"),
+            filing("10-Q/A", "2026-06-30", "2026-08-01"),
+            filing("8-K", "2026-06-30", "2026-07-01"),
+            filing("10-K", "2025-12-31", "2026-02-01"),
+            filing("20-F", "2024-12-31", "2025-04-01"),
+        ];
+        assert_eq!(
+            choose_report(&f, "2026-06-30").unwrap().accession,
+            "10-Q-2026-06-30"
+        );
+        assert_eq!(
+            choose_report(&f, "2026-03-31").unwrap().accession,
+            "10-K-2025-12-31"
+        );
+        assert!(
+            choose_report(&f, "2024-06-30").is_none(),
+            "nothing on or before it"
+        );
+        assert_eq!(
+            choose_report(&f, "2025-09-30").unwrap().accession,
+            "20-F-2024-12-31"
+        );
+        assert_eq!(months_before("2026-06-30", 15), "2025-03-28");
+    }
+
+    #[test]
+    fn fetches_each_quarter_and_four_before() {
+        let p = vec![
+            "2026-06-30".to_string(),
+            "2025-06-30".to_string(),
+            "2025-09-30".to_string(),
+        ];
+        let q = quarters_to_fetch(&p);
+        assert_eq!(q.first(), Some(&(2024, 2)));
+        assert!(q.contains(&(2025, 2)) && q.contains(&(2026, 2)));
+        assert_eq!(q.len(), 7);
+        assert_eq!(quarter_end(2025, 4), "2025-12-31");
+        assert!((year_of("2026-12-31") - year_of("2025-06-30") - 1.5).abs() < 1e-9);
+    }
+}

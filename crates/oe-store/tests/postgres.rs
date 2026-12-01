@@ -75,7 +75,9 @@ fn migrate_is_idempotent() {
             "0010_prices",
             "0011_house_transactions",
             "0012_13f",
-            "0013_sec_companies"
+            "0013_sec_companies",
+            "0014_shares_outstanding",
+            "0015_fund_trusts"
         ]
     );
     assert!(
@@ -2016,8 +2018,9 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     assert_eq!(h.rows[1].prev_shares, None);
     assert_eq!(h.history.len(), 2);
 
-    // The SEC's ticker list names a company with no Forms 3/4/5; a trust of
-    // many funds (more than three tickers) is left out.
+    // The SEC's ticker list names companies with no Forms 3/4/5; a company
+    // with several tickers (preferred shares) counts, a trust of many funds
+    // (more than three tickers and a fund name) is left out.
     let mut listed = vec![(
         9_000_001_i64,
         "IETF".to_string(),
@@ -2026,15 +2029,27 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     for t in ["AA", "BB", "CC", "DD"] {
         listed.push((9_000_002, t.to_string(), "Second Thing Corp".to_string()));
     }
+    for t in ["EE", "FF", "GG", "HH"] {
+        listed.push((9_000_003, t.to_string(), "Invented Index Funds".to_string()));
+    }
     assert_eq!(
         oe_store::replace_sec_companies(&mut s.client, &listed, "test", "x").unwrap(),
-        5
+        9
     );
     let index = oe_store::issuer_name_index(&mut s.client).unwrap();
-    assert!(index.sec_only.contains(&9_000_001) && !index.sec_only.contains(&9_000_002));
+    assert!(index.sec_only.contains(&9_000_001) && index.sec_only.contains(&9_000_002));
+    assert!(
+        !index.sec_only.contains(&9_000_003),
+        "a trust of many funds is left out"
+    );
+    // So is one the SEC's fund list shows with two or more funds.
+    oe_store::replace_fund_trusts(&mut s.client, &[(9_000_002, 2)]).unwrap();
+    let as_trust = oe_store::issuer_name_index(&mut s.client).unwrap();
+    assert!(!as_trust.sec_only.contains(&9_000_002));
+    oe_store::replace_fund_trusts(&mut s.client, &[]).unwrap();
     let links = oe_store::link_holdings(&read.holdings, &index.names);
     let rl = oe_store::relink_data_set(&mut s.client, &ds, &read, &links, &index.sec_only).unwrap();
-    assert_eq!((rl.holdings, rl.linked, rl.by_sec_list), (6, 5, 1));
+    assert_eq!((rl.holdings, rl.linked, rl.by_sec_list), (6, 6, 2));
     oe_store::rebuild_positions(&mut s.client).unwrap();
     let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
         .unwrap()
@@ -2046,7 +2061,7 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     assert!(m
         .rows
         .iter()
-        .any(|p| p.issuer_name == "SECOND THING CORP" && p.issuer_cik.is_none()));
+        .any(|p| p.issuer_name == "SECOND THING CORP" && p.issuer_cik == Some(9_000_002)));
     assert_eq!(
         m.rows
             .iter()
@@ -2077,6 +2092,101 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
         4
     );
 
+    // Shares outstanding from frames: the quarter's own frame first; a
+    // company only in an older frame (an annual filer) gets that count.
+    let fact = |cik: u64, end: &str, value: f64| oe_edgar::FrameFact {
+        cik,
+        entity_name: "x".into(),
+        accession: "0000000009-26-000001".into(),
+        end: end.into(),
+        value,
+    };
+    let q2 = [
+        fact(cik as u64, "2026-07-20", 1000.0),
+        fact(9_000_001, "2026-07-20", 0.0),
+    ];
+    let n = oe_store::replace_shares_frame(
+        &mut s.client,
+        "dei:EntityCommonStockSharesOutstanding",
+        "CY2026Q2I",
+        "2026-06-30",
+        &q2,
+        "x",
+    )
+    .unwrap();
+    assert_eq!(n, 1, "a count of zero is left out");
+    let q4 = [
+        fact(9_000_001, "2025-12-31", 400.0),
+        fact(cik as u64, "2025-12-31", 900.0),
+    ];
+    oe_store::replace_shares_frame(
+        &mut s.client,
+        "us-gaap:CommonStockSharesOutstanding",
+        "CY2025Q4I",
+        "2025-12-31",
+        &q4,
+        "x",
+    )
+    .unwrap();
+    let (rows, earlier) = oe_store::build_issuer_shares(&mut s.client).unwrap();
+    assert_eq!(
+        (rows, earlier),
+        (4, 1),
+        "both companies at both quarters; one count from six months before"
+    );
+    let h = oe_store::company_holders(&mut s.client, cik, None, 10)
+        .unwrap()
+        .unwrap();
+    let o = h.outstanding.unwrap();
+    assert_eq!((o.shares, o.as_of.as_str()), (1000.0, "2026-07-20"));
+    assert_eq!(h.history.last().unwrap().outstanding, Some(1000.0));
+    let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
+        .unwrap()
+        .unwrap();
+    let p = m.rows.iter().find(|p| p.issuer_cik == Some(cik)).unwrap();
+    assert_eq!(p.pct_of_company, Some(15.0), "150 of 1,000 shares");
+    let etf = m
+        .rows
+        .iter()
+        .find(|p| p.issuer_cik == Some(9_000_001))
+        .unwrap();
+    assert_eq!(etf.pct_of_company, Some(5.0 / 400.0 * 100.0));
+
+    // A company the frames leave out (classes reported apart) gets its count
+    // from a cover page; it is listed as missing until then.
+    s.client
+        .batch_execute("DELETE FROM shares_outstanding_fact WHERE cik = 9000001; DELETE FROM issuer_shares WHERE issuer_cik = 9000001")
+        .unwrap();
+    let missing = oe_store::missing_share_counts(&mut s.client, 1, 1).unwrap();
+    assert!(missing
+        .iter()
+        .any(|(c, p)| *c == 9_000_001 && p == "2026-06-30"));
+    let cover = oe_store::CoverCount {
+        cik: 9_000_001,
+        accession: "0000000009-26-000099".into(),
+        report_date: "2026-06-30".into(),
+        as_of: "2026-07-25".into(),
+        shares: 250.0,
+    };
+    assert_eq!(
+        oe_store::store_cover_counts(&mut s.client, &[cover.clone(), cover]).unwrap(),
+        2
+    );
+    oe_store::build_issuer_shares(&mut s.client).unwrap();
+    let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
+        .unwrap()
+        .unwrap();
+    let etf = m
+        .rows
+        .iter()
+        .find(|p| p.issuer_cik == Some(9_000_001))
+        .unwrap();
+    assert_eq!(etf.pct_of_company, Some(2.0), "5 of 250 shares");
+    assert!(!oe_store::missing_share_counts(&mut s.client, 1, 1)
+        .unwrap()
+        .iter()
+        .any(|(c, p)| *c == 9_000_001 && p == "2026-06-30"));
+
     // As filed: append-only, and no address or CUSIP kept anywhere.
     assert!(s
         .client
@@ -2085,7 +2195,7 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     let bad = count(
         &mut s.client,
         "SELECT count(*) FROM information_schema.columns
-         WHERE table_schema = current_schema() AND (table_name LIKE 'f13%' OR table_name LIKE 'sec_company%')
+         WHERE table_schema = current_schema() AND (table_name LIKE 'f13%' OR table_name LIKE 'sec_company%' OR table_name LIKE 'shares_outstanding%' OR table_name = 'issuer_shares')
            AND column_name ~ '(cusip|street|city|zip|address|phone|signature)'",
     );
     assert_eq!(bad, 0);

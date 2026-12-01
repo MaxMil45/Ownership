@@ -446,6 +446,10 @@ export interface FundPosition {
   /** In the fund's previous quarter; null = not held then. */
   prev_shares: number | null;
   prev_value_usd: number | null;
+  /** Shares held as a percent of the company's shares outstanding, when known. */
+  pct_of_company: number | null;
+  /** The share count as filed cannot be right; left out of company totals. */
+  shares_suspect: boolean;
 }
 
 export interface FundHoldingsResponse {
@@ -473,7 +477,11 @@ export interface CompanyHoldersResponse {
     value_usd: number;
     new_holders: number;
     sold_out: number;
-    history: { period: string; holders: number; shares: number; value_usd: number }[];
+    /** Positions left out because their share count as filed cannot be right. */
+    left_out: number;
+    /** The company's shares outstanding at `period`, when known. */
+    outstanding: { shares: number; as_of: string; concept: string; receipt: string } | null;
+    history: { period: string; holders: number; shares: number; value_usd: number; outstanding: number | null }[];
     rows: {
       cik: number;
       name: string;
