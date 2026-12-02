@@ -241,13 +241,13 @@ fn cover_counts(client: &mut oe_store::Client, offline: bool) -> Result<(), Stri
 }
 
 /// Fetches through the SEC client and keeps a copy, or reads the copy only.
-struct Fetcher {
+pub(crate) struct Fetcher {
     #[cfg(feature = "net")]
     client: Option<oe_edgar::EdgarClient>,
 }
 
 impl Fetcher {
-    fn new(offline: bool) -> Result<Fetcher, String> {
+    pub(crate) fn new(offline: bool) -> Result<Fetcher, String> {
         #[cfg(feature = "net")]
         {
             let client = if offline {
@@ -266,7 +266,7 @@ impl Fetcher {
 
     /// The text at `url`, from `file` when it is there (and younger than
     /// `max_age_days`, if given); `None` offline without a copy.
-    fn cached(
+    pub(crate) fn cached(
         &self,
         url: &str,
         file: &Path,

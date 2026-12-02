@@ -130,6 +130,8 @@ try {
     if ($LASTEXITCODE -ne 0) { Say "13F data sets: not updated (see above); the rest goes on" }
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding | Select-Object -Last 1
+    Say "industry codes of held companies (fund pages)"
+    & $oe sic-codes | Select-Object -Last 1
     Say "rebuilding the name index"
     & $oe people-index
 

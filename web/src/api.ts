@@ -494,6 +494,78 @@ export interface CompanyHoldersResponse {
   } | null;
 }
 
+export interface HolderSource {
+  /** 13f, 13d, 13g or form4 */
+  kind: string;
+  as_of: string;
+  filed_on: string;
+  shares: number | null;
+  percent: number | null;
+  detail: string;
+  receipt: string;
+}
+
+export interface HolderLine {
+  name: string;
+  ciks: number[];
+  /** cik, cik+name, name or alone */
+  linked_by: string;
+  roles: string | null;
+  shares: number;
+  /** Newest first. */
+  sources: HolderSource[];
+}
+
+export interface HolderViewResponse {
+  holders: {
+    cik: number;
+    period: string | null;
+    outstanding: { shares: number; as_of: string } | null;
+    total_lines: number;
+    managers_13f: number;
+    stakes_listed: number;
+    stakes_exited: number;
+    insiders_listed: number;
+    rows: HolderLine[];
+  } | null;
+}
+
+export interface ProfileChange {
+  prev_period: string;
+  new_positions: number;
+  closed_positions: number;
+  added_to: number;
+  trimmed: number;
+  bought_usd: number;
+  sold_usd: number;
+  turnover_pct: number;
+}
+
+export interface ManagerProfileResponse {
+  profile: {
+    cik: number;
+    period: string;
+    loaded_quarters: number;
+    sic_coverage_pct: number;
+    quarters: {
+      period: string;
+      positions: number;
+      value_usd: number;
+      top1_pct: number;
+      top10_pct: number;
+      half_value_positions: number;
+      change: ProfileChange | null;
+    }[];
+    long_held: { issuer_cik: number | null; issuer_name: string; quarters: number; value_usd: number }[];
+    sectors: { division: string; name: string; value_usd: number; pct: number; prev_pct: number | null }[];
+    industries: { description: string; value_usd: number; pct: number }[];
+  } | null;
+}
+
+export const getManagerProfile = (cik: number, signal?: AbortSignal) =>
+  request<ManagerProfileResponse>(`/holdings/profile?cik=${cik}`, { signal });
+export const getHolderView = (cik: number, signal?: AbortSignal) =>
+  request<HolderViewResponse>(`/holders?cik=${cik}&limit=30`, { signal });
 export const getFundHoldings = (cik: number, signal?: AbortSignal) =>
   request<FundHoldingsResponse>(`/holdings/fund?cik=${cik}&limit=200`, { signal });
 export const getCompanyHolders = (cik: number, signal?: AbortSignal) =>

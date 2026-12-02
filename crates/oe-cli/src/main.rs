@@ -31,6 +31,8 @@ mod seccompanies;
 mod serve;
 #[cfg(feature = "db")]
 mod sharescmd;
+#[cfg(feature = "db")]
+mod siccmd;
 
 use oe_core::FilingMeta;
 use oe_events::{detect_cluster_buys, trades_from_document, ClusterBuyParams, InsiderTrade};
@@ -188,6 +190,12 @@ USAGE:
         each quarter's zip once (about 9 MB) into data/bulk/, then loads it into PostgreSQL
         (DATABASE_URL). Filing dates only, numbers to two decimals; see ADR 0008. Needs
         OE_USER_AGENT unless --offline.
+
+    oe sic-codes [--offline] [--quarters 2]
+        Each held company's SIC code (standard industry classification) and its words, from the
+        SEC's filing list of the company (one request each; the lists are kept in
+        data/sec/submissions/ and shared with `oe shares-outstanding`). Companies held in the
+        latest loaded quarters that have none yet. Used for the industry mix on a fund's page.
 
     oe shares-outstanding [--offline] [--dir data/sec/frames]
         Each company's shares outstanding at every 13F quarter end, from the SEC's XBRL frames
@@ -351,6 +359,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("shares-outstanding") => sharescmd::shares_outstanding(&args[1..]),
         #[cfg(feature = "db")]
+        Some("sic-codes") => siccmd::sic_codes(&args[1..]),
+        #[cfg(feature = "db")]
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
@@ -368,7 +378,8 @@ fn main() -> ExitCode {
         | Some("outcomes-build")
         | Some("bulk-13f")
         | Some("sec-companies")
-        | Some("shares-outstanding") => {
+        | Some("shares-outstanding")
+        | Some("sic-codes") => {
             Err("this build has no database support; rebuild with the default `db` feature".into())
         }
         Some("help") | Some("--help") | Some("-h") | None => {

@@ -77,7 +77,8 @@ fn migrate_is_idempotent() {
             "0012_13f",
             "0013_sec_companies",
             "0014_shares_outstanding",
-            "0015_fund_trusts"
+            "0015_fund_trusts",
+            "0016_issuer_sic"
         ]
     );
     assert!(
@@ -2187,6 +2188,46 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
         .iter()
         .any(|(c, p)| *c == 9_000_001 && p == "2026-06-30"));
 
+    // The manager's profile: two quarters, industry codes, no error for a
+    // manager with codes for only some companies.
+    assert!(
+        oe_store::issuers_needing_sic(&mut s.client, 2, 1)
+            .unwrap()
+            .len()
+            >= 2
+    );
+    oe_store::store_issuer_sic(
+        &mut s.client,
+        &[
+            (cik, "3571".into(), "Electronic Computers".into()),
+            (9_000_001, String::new(), String::new()),
+        ],
+    )
+    .unwrap();
+    assert!(!oe_store::issuers_needing_sic(&mut s.client, 2, 1)
+        .unwrap()
+        .contains(&cik));
+    let prof = oe_store::manager_profile(&mut s.client, 1001, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (prof.period.as_str(), prof.loaded_quarters),
+        ("2026-06-30", 2)
+    );
+    let last = prof.quarters.last().unwrap();
+    assert!(last.change.is_some() && last.positions >= 2);
+    assert_eq!(
+        prof.sectors
+            .iter()
+            .find(|x| x.division == "D")
+            .map(|x| x.name.as_str()),
+        Some("Manufacturing")
+    );
+    assert!(prof.sic_coverage_pct > 0.0 && prof.sic_coverage_pct < 100.0);
+    assert!(oe_store::manager_profile(&mut s.client, 424242, None)
+        .unwrap()
+        .is_none());
+
     // As filed: append-only, and no address or CUSIP kept anywhere.
     assert!(s
         .client
@@ -2199,5 +2240,85 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
            AND column_name ~ '(cusip|street|city|zip|address|phone|signature)'",
     );
     assert_eq!(bad, 0);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn the_holder_view_joins_stakes_filings_and_insider_holdings() {
+    let mut s = Scratch::new("holders");
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+    oe_store::load_other(&mut s.client, &other_fixtures()).unwrap();
+    let count = |c: &mut Client, sql: &str| -> i64 { c.query_one(sql, &[]).unwrap().get(0) };
+
+    // A company with a 13D/G stake of 5% or more in the fixtures.
+    let issuer: i64 = s
+        .client
+        .query_one(
+            "SELECT s.issuer_cik FROM schedule13_filing s JOIN schedule13_person p USING (accession)
+             WHERE p.percent_of_class >= 5
+             ORDER BY (p.cik IS NULL), s.issuer_cik LIMIT 1",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    let v = oe_store::holder_view(&mut s.client, issuer, 30)
+        .unwrap()
+        .unwrap();
+    assert!(v.stakes_listed >= 1);
+    assert!(v
+        .rows
+        .iter()
+        .flat_map(|l| &l.sources)
+        .any(|x| x.kind == "13d" || x.kind == "13g"));
+    assert!(v.rows.iter().all(|l| l.sources.iter().all(|x| x
+        .receipt
+        .starts_with("https://www.sec.gov/Archives/edgar/data/"))));
+    assert!(oe_store::holder_view(&mut s.client, 9_999_999, 30)
+        .unwrap()
+        .is_none());
+
+    // A 13F manager with the stake holder's own SEC number joins its line.
+    let person: Option<i64> = s
+        .client
+        .query_one(
+            "SELECT p.cik FROM schedule13_filing s JOIN schedule13_person p USING (accession)
+             WHERE s.issuer_cik = $1 AND p.cik IS NOT NULL AND p.percent_of_class >= 5 LIMIT 1",
+            &[&issuer],
+        )
+        .unwrap()
+        .get(0);
+    if let Some(cik) = person {
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO f13_period VALUES ('2026-06-30', 1000, 1, 1);
+                 INSERT INTO f13_manager VALUES ({cik}, 'Joined Manager LP', '2026-06-30', '2026-06-30', '2026-08-01', 1, 10);
+                 INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, filed_on, accession)
+                 VALUES ({cik}, '2026-06-30', 'k', {issuer}, 'X', 'COM', 'SH', 1000, 10, '2026-08-01', '0000000001-26-000001')"
+            ))
+            .unwrap();
+        let v = oe_store::holder_view(&mut s.client, issuer, 30)
+            .unwrap()
+            .unwrap();
+        let line = v
+            .rows
+            .iter()
+            .find(|l| l.ciks.contains(&cik))
+            .expect("the joined line");
+        let kinds: std::collections::BTreeSet<&str> =
+            line.sources.iter().map(|x| x.kind.as_str()).collect();
+        assert!(
+            kinds.contains("13f") && (kinds.contains("13d") || kinds.contains("13g")),
+            "{kinds:?}"
+        );
+        assert_eq!(v.period.as_deref(), Some("2026-06-30"));
+        // One quarter only: no earlier quarter to compare with, and no error.
+        let m = oe_store::manager_holdings(&mut s.client, cik, None, 10)
+            .unwrap()
+            .unwrap();
+        assert_eq!((m.prev_period.as_deref(), m.rows.len()), (None, 1));
+    }
+    assert!(count(&mut s.client, "SELECT count(*) FROM schedule13_filing") >= 14);
     s.finish();
 }

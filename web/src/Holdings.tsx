@@ -1,6 +1,7 @@
 import { getCompanyHolders, getFundHoldings, type FundPosition } from "./api";
 import { compact, count, money } from "./format";
 import { biggestMoves, change, changeText, pct, quarterName, topShare, type Change } from "./holdingsText";
+import { FundProfile } from "./FundProfile";
 import { hashFor } from "./router";
 import { ExternalLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
@@ -264,6 +265,8 @@ export function FundHoldings({ cik }: { cik: number }) {
           </div>
         </div>
       )}
+      <FundProfile cik={cik} />
+
       <h3>Largest holdings</h3>
       <PositionTable rows={held.slice(0, 25)} hadPrev={hadPrev} />
       {held.length > 25 && (

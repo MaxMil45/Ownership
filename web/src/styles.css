@@ -829,3 +829,26 @@ ul.moves li:first-child {
   border-color: var(--s2);
   color: var(--s2);
 }
+
+ul.srcs {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+ul.srcs li {
+  padding: 1px 0;
+}
+ul.srcs li.old {
+  color: var(--text-muted);
+}
+
+.hbar-simple {
+  height: 8px;
+  background: var(--wash);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.hbar-simple > div {
+  height: 100%;
+  background: var(--s1);
+}

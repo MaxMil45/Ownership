@@ -16,11 +16,13 @@ pub mod company;
 pub mod db;
 pub mod events;
 pub mod f13;
+pub mod holders;
 pub mod house;
 pub mod officials;
 pub mod other;
 pub mod people;
 pub mod prices;
+pub mod profile;
 pub mod rows;
 pub mod shares;
 
@@ -44,6 +46,7 @@ pub use f13::{
     CompanyHolders, F13BuildReport, F13LoadReport, F13RelinkReport, HolderQuarter, HolderRow,
     IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
 };
+pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
     HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
@@ -67,6 +70,10 @@ pub use prices::{
     price_status, prices_for, wanted_symbols, CheckReport, HorizonStats, ImportReport,
     InsiderRecord, OutcomeReport, OutcomeRow, OutcomeSummary, OutcomesOf, PriceSeries, PriceStatus,
     BENCHMARK, HORIZONS,
+};
+pub use profile::{
+    issuers_needing_sic, manager_profile, profile_from_rows, sic_division, store_issuer_sic,
+    Change, IndustryShare, LongHeld, ManagerProfile, PosRow, QuarterStat, SectorShare,
 };
 pub use rows::{
     prepare, prepare_bulk, FilingRow, OwnerRole, PrepareError, Prepared, Sidecar, TransactionRow,

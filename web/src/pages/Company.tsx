@@ -9,6 +9,7 @@ import { InsiderPicker } from "../InsiderPicker";
 import { TradeChart } from "../TradeChart";
 import { EventList } from "../EventList";
 import { CompanyHolders } from "../Holdings";
+import { HolderView } from "../HolderView";
 import { count, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
 import { ExternalLink, Loaded } from "../ui";
@@ -179,6 +180,8 @@ export function Company({ route }: { route: Route }) {
 
             </>
             )}
+
+            <HolderView cik={c.cik} />
 
             <CompanyHolders cik={c.cik} />
 

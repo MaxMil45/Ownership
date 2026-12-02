@@ -95,6 +95,10 @@ pub struct Submissions {
     pub cik: u64,
     pub name: String,
     pub tickers: Vec<String>,
+    /// Standard industry classification code (`3571`) and its words, as the
+    /// SEC states them; empty when it has none.
+    pub sic: String,
+    pub sic_description: String,
     pub former_names: Vec<FormerName>,
     /// Newest first, as the SEC returns them.
     pub recent: Vec<FilingRef>,
@@ -175,6 +179,8 @@ pub fn parse_submissions(text: &str) -> Result<Submissions, SubmissionsError> {
         cik,
         name: str_field(&root, "name"),
         tickers,
+        sic: str_field(&root, "sic"),
+        sic_description: str_field(&root, "sicDescription"),
         former_names,
         recent,
         older_files,

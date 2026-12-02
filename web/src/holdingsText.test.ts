@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FundPosition } from "./api";
 import { compact } from "./format";
-import { biggestMoves, change, changeText, pct, quarterName, topShare } from "./holdingsText";
+import { biggestMoves, change, changeText, dateLabel, pct, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
 
 const pos = (o: Partial<FundPosition>): FundPosition => ({
   issuer_cik: 1,
@@ -60,5 +60,19 @@ describe("percent of the company", () => {
     expect(pct(0.001)).toBe("under 0.01%");
     expect(topShare([{ shares: 30 }, { shares: 20 }, { shares: 10 }], 100, 2)).toBe(50);
     expect(topShare([{ shares: 1 }], 0)).toBeNull();
+  });
+});
+
+describe("holder sources", () => {
+  it("are named in plain words", () => {
+    expect(sourceLabel("13g")).toBe("13G (passive stake)");
+    expect(sourceLabel("form4")).toBe("Form 4 (insider)");
+    expect(dateLabel("13f")).toBe("at quarter end");
+    expect(dateLabel("13g")).toBe("as of");
+  });
+  it("counts whole years", () => {
+    expect(yearsBetween("2024-12-01", "2026-12-02")).toBe(2);
+    expect(yearsBetween("2025-12-31", "2026-12-02")).toBe(0);
+    expect(yearsBetween("2027-01-01", "2026-12-02")).toBe(0);
   });
 });

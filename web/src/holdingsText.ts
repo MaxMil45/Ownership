@@ -76,6 +76,41 @@ export function quarterName(period: string): string {
   return Number.isFinite(q) && q >= 1 && q <= 4 ? `Q${q} ${y}` : period;
 }
 
+/** What a holder source is called, in a few words. */
+export function sourceLabel(kind: string): string {
+  switch (kind) {
+    case "13f":
+      return "13F report";
+    case "13g":
+      return "13G (passive stake)";
+    case "13d":
+      return "13D (stake that may seek change)";
+    case "form4":
+      return "Form 4 (insider)";
+    default:
+      return kind;
+  }
+}
+
+/** What the date of a source means. */
+export function dateLabel(kind: string): string {
+  switch (kind) {
+    case "13f":
+      return "at quarter end";
+    case "form4":
+      return "last trade";
+    default:
+      return "as of";
+  }
+}
+
+/** Whole years from `from` to `to` (`YYYY-MM-DD`), rounded down. */
+export function yearsBetween(from: string, to: string): number {
+  const a = new Date(`${from}T00:00:00Z`).getTime();
+  const b = new Date(`${to}T00:00:00Z`).getTime();
+  return Math.max(0, Math.floor((b - a) / (365.25 * 86_400_000)));
+}
+
 /** `7.83` -> `7.8%`, `0.042` -> `0.04%`, `112.4` -> `112%`. */
 export function pct(p: number): string {
   if (p >= 100) return `${Math.round(p)}%`;

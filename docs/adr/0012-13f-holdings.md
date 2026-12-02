@@ -119,6 +119,56 @@ are no longer counted as companies: 94% of the value still unlinked is fund trus
 Still open: names cut short in 13F (BANK MONTREAL MEDIUM, CANADIAN IMPERIAL BANK OF CO), two listed
 companies under one name (Carnival), and companies whose cover page has no count.
 
+## Addendum 4 (2026-12-02): one holder view per company
+
+A company page now starts with "Who holds it": one list from every kind of filing that says who holds a
+company (`oe_store::holders`, `GET /v1/holders?cik=`, 0.7 to 1.3 s). Three sources, each taking the latest
+of its kind:
+
+- **13F**: the managers of the latest quarter most managers reported (top 100 by shares), with shares and
+  percent of the company.
+- **13D/G**: the latest filing of each reporting person (an amendment replaces the one before). A latest
+  filing under 5% is an exit: counted ("1 more fell below 5%"), not listed. An individual inside a group
+  filing with no SEC number is not listed on their own (the same rule as the name index, principle 4).
+  The date shown is the event date, else the filing date; the percent is of the class the filer named.
+- **Form 3/4/5**: for each owner and kind of ownership (direct, indirect) the shares owned after the latest
+  non-derivative trade of the last three years, with the owner's roles as filed (10% owner, officer title,
+  director). Classes of shares are not told apart (the ledger keeps no class title).
+
+Lines are joined only on evidence: the same SEC number (all three sources have one, except 13G), or, for a
+filing without a number, exactly the same name when exactly one other line has it (`join_holders`; a name two
+investors share is never used). The line says how it was joined. Each line keeps all its sources, newest
+first, each with its date, its number and a link to its filing, because the numbers differ by date and by
+rule (Berkshire on Occidental: 13F 264.9 M shares at 2026-06-30, 13G 348.9 M, 32.7% of the class, as of
+2025-06-30, Form 4 255.3 M). Lines are ranked by their largest number. Fund families and group members
+(BlackRock's 13F filers, Vanguard's two, Berkshire and its subsidiary National Indemnity, which files the same
+13G) stay separate lines until the investor registry links them (Phase 2, relationships). Sources two or more
+years old are greyed and say so.
+
+Found by the database test: `manager_holdings` and `company_holders` passed an empty date for "the previous
+quarter" when only one quarter existed (an error for any company or fund with one quarter of 13F data); they
+pass NULL now.
+
+## Addendum 5 (2026-12-02): manager profiles
+
+A fund's page (`GET /v1/holdings/profile?cik=`, `oe_store::profile`) now computes, from its own positions of
+every loaded quarter (shares only, no options or bonds, no share count marked suspect):
+
+- **Concentration** per quarter: the largest holding and the ten largest as a share of its reported value, and
+  how many holdings make half of it.
+- **Activity** per quarter against the one before (only when the quarters are consecutive): new, closed,
+  added-to and trimmed holdings (a change of at least 0.5% of the shares), what it bought and sold at this
+  quarter's price (closed positions at the previous quarter's), and **turnover** = the smaller of bought and
+  sold, as a percent of the average value of the two quarters. An estimate: a 13F shows quarter ends only.
+- **Held the longest**: quarters in a row up to the latest, among the quarters loaded (five today, so five is
+  the ceiling until older quarters are loaded).
+- **Industry mix**: the share of value by SIC division (A to J, from the major group of the company's SIC code)
+  and the ten largest industries by the SEC's own SIC description, with the previous quarter's share beside
+  each division. SIC codes come from the SEC's filing list of each company (`oe sic-codes`, table
+  `issuer_sic`, migration `0016_issuer_sic`; 7,440 companies, 523 of them with no code, mostly
+  funds and foreign companies); the page says how much of the value has one. SIC is coarse ("Manufacturing"
+  holds chips, drugs and cars), and the page says so.
+
 ## Consequences
 
 - About 1.3 GB of database per data set (holdings and positions); five data sets about 6 GB.

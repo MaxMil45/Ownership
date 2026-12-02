@@ -735,6 +735,8 @@ impl Worker {
             ("GET", "/v1/holdings/fund") => self.holdings_fund(req),
             ("GET", "/v1/holdings/company") => self.holdings_company(req),
             ("GET", "/v1/holdings/periods") => self.holdings_periods(),
+            ("GET", "/v1/holders") => self.holders(req),
+            ("GET", "/v1/holdings/profile") => self.holdings_profile(req),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
             ("GET", "/v1/events/counts") => {
@@ -767,6 +769,8 @@ impl Worker {
                 | "/v1/holdings/fund"
                 | "/v1/holdings/company"
                 | "/v1/holdings/periods"
+                | "/v1/holders"
+                | "/v1/holdings/profile"
                 | "/v1/officials/trades"
                 | "/v1/officials/active",
             ) => Response::error(405, "method not allowed"),
@@ -1092,6 +1096,54 @@ impl Worker {
         };
         match oe_store::company_holders(client, cik, period.as_deref(), limit) {
             Ok(Some(h)) => Response::json(200, company_holders_json(&h)),
+            Ok(None) => Response::json(200, "{\"holders\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the manager), optional `period=YYYY-MM-DD`.
+    fn holdings_profile(&mut self, req: &Request) -> Response {
+        let (cik, period, _) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::manager_profile(client, cik, period.as_deref()) {
+            Ok(Some(p)) => Response::json(200, manager_profile_json(&p)),
+            Ok(None) => Response::json(200, "{\"profile\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the company), `limit=1..100` (default 30).
+    fn holders(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(cik) = p
+            .get("cik")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0)
+        else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        let limit = match p.get("limit") {
+            None => 30,
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if (1..=100).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 100"),
+            },
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::holder_view(client, cik, limit) {
+            Ok(Some(v)) => Response::json(200, holder_view_json(&v)),
             Ok(None) => Response::json(200, "{\"holders\":null}".into()),
             Err(e) => self.store_error(e),
         }
@@ -1712,6 +1764,146 @@ fn company_holders_json(h: &oe_store::CompanyHolders) -> String {
             )
         ),
         history.join(","),
+        rows.join(",")
+    )
+}
+
+fn manager_profile_json(p: &oe_store::ManagerProfile) -> String {
+    let quarters: Vec<String> = p
+        .quarters
+        .iter()
+        .map(|q| {
+            let change = q.change.as_ref().map_or_else(
+                || "null".to_string(),
+                |c| {
+                    format!(
+                        "{{\"prev_period\":{},\"new_positions\":{},\"closed_positions\":{},\"added_to\":{},\"trimmed\":{},\"bought_usd\":{},\"sold_usd\":{},\"turnover_pct\":{}}}",
+                        json_string(&c.prev_period),
+                        c.new_positions,
+                        c.closed_positions,
+                        c.added_to,
+                        c.trimmed,
+                        json_number(Some(c.bought_usd)),
+                        json_number(Some(c.sold_usd)),
+                        json_number(Some(c.turnover_pct))
+                    )
+                },
+            );
+            format!(
+                "{{\"period\":{},\"positions\":{},\"value_usd\":{},\"top1_pct\":{},\"top10_pct\":{},\"half_value_positions\":{},\"change\":{}}}",
+                json_string(&q.period),
+                q.positions,
+                json_number(Some(q.value_usd)),
+                json_number(Some(q.top1_pct)),
+                json_number(Some(q.top10_pct)),
+                q.half_value_positions,
+                change
+            )
+        })
+        .collect();
+    let long_held: Vec<String> = p
+        .long_held
+        .iter()
+        .map(|l| {
+            format!(
+                "{{\"issuer_cik\":{},\"issuer_name\":{},\"quarters\":{},\"value_usd\":{}}}",
+                l.issuer_cik
+                    .map_or_else(|| "null".to_string(), |c| c.to_string()),
+                json_string(&l.issuer_name),
+                l.quarters,
+                json_number(Some(l.value_usd))
+            )
+        })
+        .collect();
+    let sectors: Vec<String> = p
+        .sectors
+        .iter()
+        .map(|s| {
+            format!(
+                "{{\"division\":{},\"name\":{},\"value_usd\":{},\"pct\":{},\"prev_pct\":{}}}",
+                json_string(&s.division),
+                json_string(&s.name),
+                json_number(Some(s.value_usd)),
+                json_number(Some(s.pct)),
+                json_number(s.prev_pct)
+            )
+        })
+        .collect();
+    let industries: Vec<String> = p
+        .industries
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"description\":{},\"value_usd\":{},\"pct\":{}}}",
+                json_string(&i.description),
+                json_number(Some(i.value_usd)),
+                json_number(Some(i.pct))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"profile\":{{\"cik\":{},\"period\":{},\"loaded_quarters\":{},\"sic_coverage_pct\":{},\"quarters\":[{}],\"long_held\":[{}],\"sectors\":[{}],\"industries\":[{}]}}}}",
+        p.filer_cik,
+        json_string(&p.period),
+        p.loaded_quarters,
+        json_number(Some(p.sic_coverage_pct)),
+        quarters.join(","),
+        long_held.join(","),
+        sectors.join(","),
+        industries.join(",")
+    )
+}
+
+fn holder_view_json(v: &oe_store::HolderView) -> String {
+    let rows: Vec<String> = v
+        .rows
+        .iter()
+        .map(|l| {
+            let sources: Vec<String> = l
+                .sources
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{{\"kind\":{},\"as_of\":{},\"filed_on\":{},\"shares\":{},\"percent\":{},\"detail\":{},\"receipt\":{}}}",
+                        json_string(&s.kind),
+                        json_string(&s.as_of),
+                        json_string(&s.filed_on),
+                        json_number(s.shares),
+                        json_number(s.percent),
+                        json_string(&s.detail),
+                        json_string(&s.receipt)
+                    )
+                })
+                .collect();
+            let ciks: Vec<String> = l.ciks.iter().map(|c| c.to_string()).collect();
+            format!(
+                "{{\"name\":{},\"ciks\":[{}],\"linked_by\":{},\"roles\":{},\"shares\":{},\"sources\":[{}]}}",
+                json_string(&l.name),
+                ciks.join(","),
+                json_string(&l.linked_by),
+                opt_str(l.roles.as_deref()),
+                json_number(Some(l.shares)),
+                sources.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"holders\":{{\"cik\":{},\"period\":{},\"outstanding\":{},\"total_lines\":{},\"managers_13f\":{},\"stakes_listed\":{},\"stakes_exited\":{},\"insiders_listed\":{},\"rows\":[{}]}}}}",
+        v.issuer_cik,
+        opt_str(v.period.as_deref()),
+        v.outstanding.as_ref().map_or_else(
+            || "null".to_string(),
+            |o| format!(
+                "{{\"shares\":{},\"as_of\":{}}}",
+                json_number(Some(o.shares)),
+                json_string(&o.as_of)
+            )
+        ),
+        v.total_lines,
+        v.managers_13f,
+        v.stakes_listed,
+        v.stakes_exited,
+        v.insiders_listed,
         rows.join(",")
     )
 }

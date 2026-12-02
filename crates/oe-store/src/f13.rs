@@ -932,7 +932,7 @@ pub fn manager_holdings(
              LEFT JOIN issuer_shares o ON o.issuer_cik = p.issuer_cik AND o.period = p.period
              WHERE p.filer_cik = $1 AND p.period = $2::text::date
              ORDER BY p.value_usd DESC, p.security_key LIMIT $4",
-            &[&filer_cik, &period, &prev.clone().unwrap_or_default(), &limit],
+            &[&filer_cik, &period, &prev, &limit],
         )?
         .iter()
         .map(row)
@@ -1080,7 +1080,8 @@ pub fn company_holders(
             concept: r.get(2),
             accession: r.get(3),
         });
-    let p_prev = prev.clone().unwrap_or_default();
+    // None: no earlier quarter (NULL, not an empty date).
+    let p_prev = prev.clone();
     let rows = client
         .query(
             "WITH now AS (
