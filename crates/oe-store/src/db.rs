@@ -81,6 +81,26 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0016_issuer_sic",
         include_str!("../../../migrations/0016_issuer_sic.sql"),
     ),
+    (
+        "0017_issuer_alias",
+        include_str!("../../../migrations/0017_issuer_alias.sql"),
+    ),
+    (
+        "0018_registry",
+        include_str!("../../../migrations/0018_registry.sql"),
+    ),
+    (
+        "0019_relationships",
+        include_str!("../../../migrations/0019_relationships.sql"),
+    ),
+    (
+        "0020_f13_other_manager",
+        include_str!("../../../migrations/0020_f13_other_manager.sql"),
+    ),
+    (
+        "0021_review_evidence",
+        include_str!("../../../migrations/0021_review_evidence.sql"),
+    ),
 ];
 
 #[derive(Debug)]

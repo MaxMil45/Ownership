@@ -32,11 +32,21 @@ pub struct CompanyTrade {
     pub receipt: Receipt,
 }
 
+/// A name the company had before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormerNameRow {
+    pub name: String,
+    pub from_on: Option<String>,
+    pub to_on: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Company {
     pub cik: i64,
     pub name: String,
     pub ticker: Option<String>,
+    /// Earlier names, newest first.
+    pub former_names: Vec<FormerNameRow>,
     pub filings: i64,
     pub first_on: Option<String>,
     pub last_on: Option<String>,
@@ -73,12 +83,14 @@ pub fn company(client: &mut Client, cik: i64) -> Result<Option<Company>, StoreEr
              HAVING count(*) > 0",
             &[&cik],
         )?;
+        let former = former_names(client, cik)?;
         return Ok(listed.map(|r| Company {
             cik,
             name: r.get(0),
             ticker: r
                 .get::<_, Option<String>>(1)
                 .and_then(|t| t.split(' ').next().map(str::to_string)),
+            former_names: former,
             filings: 0,
             first_on: None,
             last_on: None,
@@ -180,6 +192,7 @@ pub fn company(client: &mut Client, cik: i64) -> Result<Option<Company>, StoreEr
         cik,
         name: head.get(0),
         ticker: head.get(1),
+        former_names: former_names(client, cik)?,
         filings,
         first_on: head.get(3),
         last_on: head.get(4),
@@ -187,6 +200,103 @@ pub fn company(client: &mut Client, cik: i64) -> Result<Option<Company>, StoreEr
         trades,
         flow,
     }))
+}
+
+/// The names a company had before, newest first.
+pub fn former_names(client: &mut Client, cik: i64) -> Result<Vec<FormerNameRow>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query(
+            "SELECT name, from_on::text, to_on::text FROM issuer_alias WHERE cik = $1
+             ORDER BY to_on DESC NULLS LAST, name",
+            &[&cik],
+        )?
+        .iter()
+        .map(|r| FormerNameRow {
+            name: r.get(0),
+            from_on: r.get(1),
+            to_on: r.get(2),
+        })
+        .collect())
+}
+
+/// Companies found by a name they once had: (CIK, current name, ticker,
+/// the former name that matched), at most `limit`, one per company. The
+/// current name and ticker come from the SEC's ticker list or the events.
+pub type FormerNameHit = (i64, String, Option<String>, String);
+
+pub fn find_companies_by_former_name(
+    client: &mut Client,
+    text: &str,
+    limit: i64,
+) -> Result<Vec<FormerNameHit>, StoreError> {
+    check_schema(client)?;
+    let t = text.trim();
+    if t.chars().count() < 3 {
+        return Ok(Vec::new());
+    }
+    let pattern = format!(
+        "%{}%",
+        t.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    Ok(client
+        .query(
+            "SELECT cik, coalesce(cur, name) AS shown, ticker, name FROM (
+                 SELECT DISTINCT ON (a.cik) a.cik, a.name,
+                        (SELECT min(s.name) FROM sec_company s WHERE s.cik = a.cik) AS cur0,
+                        coalesce((SELECT min(s.name) FROM sec_company s WHERE s.cik = a.cik),
+                                 (SELECT min(e.issuer_name) FROM event_feed e WHERE e.issuer_cik = a.cik)) AS cur,
+                        (SELECT min(s.ticker) FROM sec_company s WHERE s.cik = a.cik) AS ticker,
+                        a.to_on
+                 FROM issuer_alias a WHERE a.name ILIKE $1
+                 ORDER BY a.cik, a.to_on DESC NULLS LAST
+             ) x
+             ORDER BY (cur0 IS NULL), shown LIMIT $2",
+            &[&pattern, &limit],
+        )?
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect())
+}
+
+/// Replaces the former names: (CIK, name, from, to), dates `YYYY-MM-DD`.
+pub fn replace_issuer_aliases(
+    client: &mut Client,
+    rows: &[(i64, String, Option<String>, Option<String>)],
+) -> Result<u64, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    tx.batch_execute("TRUNCATE issuer_alias")?;
+    let mut n = 0u64;
+    for (cik, name, from, to) in rows {
+        if name.trim().is_empty() {
+            continue;
+        }
+        n += tx.execute(
+            "INSERT INTO issuer_alias (cik, name, from_on, to_on) VALUES ($1, $2, $3::text::date, $4::text::date)
+             ON CONFLICT (cik, name) DO NOTHING",
+            &[cik, name, from, to],
+        )?;
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
+/// Companies to read former names for: every company of the SEC's ticker
+/// list, the events and the industry codes.
+pub fn issuers_for_aliases(client: &mut Client) -> Result<Vec<i64>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query(
+            "SELECT cik FROM sec_company UNION SELECT cik FROM issuer_sic
+             UNION SELECT issuer_cik FROM event_feed WHERE issuer_cik IS NOT NULL ORDER BY 1",
+            &[],
+        )?
+        .iter()
+        .map(|r| r.get(0))
+        .collect())
 }
 
 /// Companies whose name contains `prefix` (names starting with it first) or whose

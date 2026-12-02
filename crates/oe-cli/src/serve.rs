@@ -736,7 +736,11 @@ impl Worker {
             ("GET", "/v1/holdings/company") => self.holdings_company(req),
             ("GET", "/v1/holdings/periods") => self.holdings_periods(),
             ("GET", "/v1/holders") => self.holders(req),
+            ("GET", "/v1/investor") => self.investor(req),
+            ("GET", "/v1/investor/notices") => self.investor_notices(req),
+            ("GET", "/v1/review") => self.review(req),
             ("GET", "/v1/holdings/profile") => self.holdings_profile(req),
+            ("GET", "/v1/holdings/changes") => self.holdings_changes(req),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
             ("GET", "/v1/events/counts") => {
@@ -770,7 +774,11 @@ impl Worker {
                 | "/v1/holdings/company"
                 | "/v1/holdings/periods"
                 | "/v1/holders"
+                | "/v1/investor"
+                | "/v1/investor/notices"
+                | "/v1/review"
                 | "/v1/holdings/profile"
+                | "/v1/holdings/changes"
                 | "/v1/officials/trades"
                 | "/v1/officials/active",
             ) => Response::error(405, "method not allowed"),
@@ -1101,7 +1109,113 @@ impl Worker {
         }
     }
 
+    /// `?cik=` (the company): its ownership changes, quarter by quarter.
+    fn holdings_changes(&mut self, req: &Request) -> Response {
+        let (cik, _, _) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_changes(client, cik, 500, oe_store::TOP_MOVERS) {
+            Ok(q) if q.is_empty() => Response::json(200, "{\"changes\":null}".into()),
+            Ok(q) => Response::json(200, changes_json(cik, &q)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
     /// `?cik=` (the manager), optional `period=YYYY-MM-DD`.
+    /// The review queue: `?rule=` (optional), `limit` (1 to 50, default 20), `offset`.
+    /// Read only: decisions are lines the maintainer writes in
+    /// `registry/corrections.tsv`.
+    fn review(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let rule = match p.get("rule").map(|v| v.trim()) {
+            None | Some("") => None,
+            Some(v) if v.len() <= 60 && v.starts_with("registry.") => Some(v.to_string()),
+            Some(_) => return Response::error(400, "rule must be a registry rule id"),
+        };
+        let number = |name: &str, default: i64, max: i64| -> Result<i64, Response> {
+            match p.get(name) {
+                None => Ok(default),
+                Some(v) => match v.trim().parse::<i64>() {
+                    Ok(n) if (0..=max).contains(&n) => Ok(n),
+                    _ => Err(Response::error(400, "limit or offset out of range")),
+                },
+            }
+        };
+        let limit = match number("limit", 20, oe_store::REVIEW_PAGE) {
+            Ok(n) if n >= 1 => n,
+            Ok(_) => return Response::error(400, "limit must be 1 to 50"),
+            Err(r) => return r,
+        };
+        let offset = match number("offset", 0, 10_000_000) {
+            Ok(n) => n,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::review_queue(client, rule.as_deref(), limit, offset) {
+            Ok(page) => Response::json(200, review_json(&page)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id or an identity key: their Form 144 notices and
+    /// trading plans.
+    fn investor_notices(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p
+            .get("id")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && v.len() <= 200)
+        else {
+            return Response::error(400, "expected ?id=<investor id or identity key>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::investor_notices(client, &id) {
+            Ok(n) => Response::json(200, notices_json(&n)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id, an old id or an identity key.
+    fn investor(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p
+            .get("id")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && v.len() <= 200)
+        else {
+            return Response::error(400, "expected ?id=<investor id or identity key>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::investor_view(client, &id) {
+            Ok(Some(v)) => Response::json(200, investor_json(&v)),
+            Ok(None) => Response::json(200, "{\"investor\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
     fn holdings_profile(&mut self, req: &Request) -> Response {
         let (cik, period, _) = match Self::holdings_args(req) {
             Ok(a) => a,
@@ -1194,22 +1308,46 @@ impl Worker {
             Ok(c) => c,
             Err(r) => return r,
         };
-        match oe_store::find_companies(client, &q, 10) {
-            Ok(rows) => {
-                let items: Vec<String> = rows
-                    .iter()
-                    .map(|(cik, name, ticker)| {
-                        format!(
-                            "{{\"cik\":{cik},\"name\":{},\"ticker\":{}}}",
-                            json_string(name),
-                            opt_str(ticker.as_deref())
-                        )
-                    })
-                    .collect();
-                Response::json(200, format!("{{\"companies\":[{}]}}", items.join(",")))
+        let rows = match oe_store::find_companies(client, &q, 10) {
+            Ok(r) => r,
+            Err(e) => return self.store_error(e),
+        };
+        // Then companies found by a name they once had.
+        let seen: std::collections::HashSet<i64> = rows.iter().map(|r| r.0).collect();
+        let former = match oe_store::find_companies_by_former_name(client, &q, 10) {
+            Ok(r) => r,
+            Err(e) => return self.store_error(e),
+        };
+        // Up to three places in the ten are kept for companies found by an
+        // old name: a common word would otherwise fill the list (Square).
+        let reserved = former
+            .iter()
+            .filter(|f| !seen.contains(&f.0))
+            .count()
+            .min(3);
+        let mut items: Vec<String> = rows
+            .iter()
+            .take(10 - reserved)
+            .map(|(cik, name, ticker)| {
+                format!(
+                    "{{\"cik\":{cik},\"name\":{},\"ticker\":{},\"former_name\":null}}",
+                    json_string(name),
+                    opt_str(ticker.as_deref())
+                )
+            })
+            .collect();
+        for (cik, name, ticker, old) in former.iter().filter(|f| !seen.contains(&f.0)) {
+            if items.len() >= 10 {
+                break;
             }
-            Err(e) => self.store_error(e),
+            items.push(format!(
+                "{{\"cik\":{cik},\"name\":{},\"ticker\":{},\"former_name\":{}}}",
+                json_string(name),
+                opt_str(ticker.as_deref()),
+                json_string(old)
+            ));
         }
+        Response::json(200, format!("{{\"companies\":[{}]}}", items.join(",")))
     }
 
     fn lookup(&mut self, req: &Request) -> Response {
@@ -1452,6 +1590,189 @@ fn open_browser(url: &str) {
 
 fn opt_str(v: Option<&str>) -> String {
     v.map_or_else(|| "null".to_string(), json_string)
+}
+
+fn review_json(page: &oe_store::ReviewPage) -> String {
+    let rules: Vec<String> = page
+        .by_rule
+        .iter()
+        .map(|(r, n)| format!("{{\"rule\":{},\"open\":{n}}}", json_string(r)))
+        .collect();
+    let items: Vec<String> = page
+        .items
+        .iter()
+        .map(|i| {
+            let candidates: Vec<String> = i
+                .candidates
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{{\"investor_id\":{},\"anchor\":{},\"name\":{},\"kind\":{},\"filings\":{},\"first_on\":{},\"last_on\":{}}}",
+                        json_string(&c.investor_id),
+                        json_string(&c.anchor),
+                        json_string(&c.display_name),
+                        json_string(&c.kind),
+                        c.filings,
+                        opt_str(c.first_on.as_deref()),
+                        opt_str(c.last_on.as_deref())
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"id\":{},\"rule\":{},\"identity\":{},\"subject\":{},\"context\":{},\"note\":{},\"accession\":{},\"url\":{},\"candidates\":[{}]}}",
+                i.item_id,
+                json_string(&i.rule_id),
+                json_string(&i.identity_key),
+                json_string(&i.subject),
+                json_string(&i.context),
+                json_string(&i.note),
+                opt_str(i.evidence_accession.as_deref()),
+                opt_str(i.evidence_url.as_deref()),
+                candidates.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"total\":{},\"rules\":[{}],\"built_at\":{},\"corrections_applied\":{},\"items\":[{}]}}",
+        page.total,
+        rules.join(","),
+        opt_str(page.built_at.as_deref()),
+        page.corrections_applied,
+        items.join(",")
+    )
+}
+
+fn notices_json(n: &oe_store::InvestorNotices) -> String {
+    let f144: Vec<String> = n
+        .form144
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"accession\":{},\"url\":{},\"company_cik\":{},\"company\":{},\"ticker\":{},\"notice_date\":{},\"filed_on\":{},\"class_title\":{},\"units\":{},\"market_value\":{},\"plan_adoption_dates\":{},\"relationships\":{}}}",
+                json_string(&i.accession),
+                json_string(&i.url),
+                i.company_cik,
+                json_string(&i.company_name),
+                opt_str(i.ticker.as_deref()),
+                opt_str(i.notice_date.as_deref()),
+                opt_str(i.filed_on.as_deref()),
+                opt_str(i.class_title.as_deref()),
+                json_number(i.units),
+                json_number(i.market_value),
+                str_array(&i.plan_adoption_dates),
+                str_array(&i.relationships)
+            )
+        })
+        .collect();
+    let plans: Vec<String> = n
+        .plans
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"accession\":{},\"url\":{},\"company_cik\":{},\"company\":{},\"ticker\":{},\"report_type\":{},\"period_end\":{},\"filed_on\":{},\"title\":{},\"adopted\":{},\"terminated\":{},\"rule_10b5_1\":{},\"adoption_date\":{},\"termination_date\":{},\"securities_amount\":{},\"duration_days\":{}}}",
+                json_string(&i.accession),
+                json_string(&i.url),
+                i.company_cik,
+                json_string(&i.company_name),
+                opt_str(i.ticker.as_deref()),
+                opt_str(i.report_type.as_deref()),
+                opt_str(i.period_end.as_deref()),
+                opt_str(i.filed_on.as_deref()),
+                opt_str(i.title.as_deref()),
+                i.adopted,
+                i.terminated,
+                i.rule_10b5_1,
+                opt_str(i.adoption_date.as_deref()),
+                opt_str(i.termination_date.as_deref()),
+                json_number(i.securities_amount),
+                i.duration_days.map_or("null".to_string(), |d| d.to_string())
+            )
+        })
+        .collect();
+    format!(
+        "{{\"form144_total\":{},\"form144\":[{}],\"plans_total\":{},\"plans\":[{}]}}",
+        n.form144_total,
+        f144.join(","),
+        n.plans_total,
+        plans.join(",")
+    )
+}
+
+fn investor_json(v: &oe_store::InvestorView) -> String {
+    let links: Vec<String> = v
+        .links
+        .iter()
+        .map(|l| {
+            format!(
+                "{{\"identity\":{},\"rule\":{},\"tier\":{},\"evidence_url\":{},\"evidence_accession\":{},\"known_on\":{},\"note\":{}}}",
+                json_string(&l.identity_key),
+                json_string(&l.rule_id),
+                json_string(&l.tier),
+                opt_str(l.evidence_url.as_deref()),
+                opt_str(l.evidence_accession.as_deref()),
+                opt_str(l.known_on.as_deref()),
+                json_string(&l.note)
+            )
+        })
+        .collect();
+    let ids: Vec<String> = v
+        .identities
+        .iter()
+        .map(|(k, kinds)| {
+            format!(
+                "{{\"key\":{},\"kinds\":{}}}",
+                json_string(k),
+                json_string(kinds)
+            )
+        })
+        .collect();
+    let names: Vec<String> = v
+        .aliases
+        .iter()
+        .map(|(n, s, f, t)| {
+            format!(
+                "{{\"name\":{},\"source\":{},\"from\":{},\"to\":{}}}",
+                json_string(n),
+                json_string(s),
+                opt_str(f.as_deref()),
+                opt_str(t.as_deref())
+            )
+        })
+        .collect();
+    let rels: Vec<String> = v
+        .relationships
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"id\":{},\"name\":{},\"kind\":{},\"rule\":{},\"evidence_accession\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"other_is_parent\":{}}}",
+                json_string(&r.other_id),
+                json_string(&r.other_name),
+                json_string(&r.kind),
+                json_string(&r.rule_id),
+                json_string(&r.evidence_accession),
+                r.filings,
+                opt_str(r.first_on.as_deref()),
+                opt_str(r.last_on.as_deref()),
+                r.other_is_parent
+                    .map_or("null".to_string(), |b| b.to_string())
+            )
+        })
+        .collect();
+    format!(
+        "{{\"investor\":{{\"id\":{},\"redirected_from\":{},\"kind\":{},\"kind_by\":{},\"name\":{},\"first_on\":{},\"last_on\":{},\"filings\":{},\"identities\":[{}],\"links\":[{}],\"aliases\":[{}],\"relationships\":[{}]}}}}",
+        json_string(&v.investor_id),
+        opt_str(v.redirected_from.as_deref()),
+        json_string(&v.kind),
+        json_string(&v.kind_by),
+        json_string(&v.display_name),
+        opt_str(v.first_on.as_deref()),
+        opt_str(v.last_on.as_deref()),
+        v.filings,
+        ids.join(","),
+        links.join(","),
+        names.join(","),
+        rels.join(",")
+    )
 }
 
 fn str_array(v: &[String]) -> String {
@@ -1765,6 +2086,49 @@ fn company_holders_json(h: &oe_store::CompanyHolders) -> String {
         ),
         history.join(","),
         rows.join(",")
+    )
+}
+
+fn changes_json(cik: i64, quarters: &[oe_store::QuarterChange]) -> String {
+    let movers = |v: &[oe_store::Mover]| -> String {
+        let items: Vec<String> = v
+            .iter()
+            .map(|m| {
+                format!(
+                    "{{\"cik\":{},\"name\":{},\"before\":{},\"after\":{}}}",
+                    m.filer_cik,
+                    json_string(&m.name),
+                    json_number(Some(m.shares_before)),
+                    json_number(Some(m.shares_after))
+                )
+            })
+            .collect();
+        items.join(",")
+    };
+    let items: Vec<String> = quarters
+        .iter()
+        .map(|q| {
+            format!(
+                "{{\"period\":{},\"holders\":{},\"shares\":{},\"outstanding\":{},\"prev_period\":{},\"new_holders\":{},\"closed_holders\":{},\"increased\":{},\"decreased\":{},\"bought_shares\":{},\"sold_shares\":{},\"top_buyers\":[{}],\"top_sellers\":[{}]}}",
+                json_string(&q.period),
+                q.holders,
+                json_number(Some(q.shares)),
+                json_number(q.outstanding),
+                opt_str(q.prev_period.as_deref()),
+                q.new_holders,
+                q.closed_holders,
+                q.increased,
+                q.decreased,
+                json_number(Some(q.bought_shares)),
+                json_number(Some(q.sold_shares)),
+                movers(&q.top_buyers),
+                movers(&q.top_sellers)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"changes\":{{\"cik\":{cik},\"quarters\":[{}]}}}}",
+        items.join(",")
     )
 }
 
@@ -2159,10 +2523,20 @@ fn company_json(c: &oe_store::Company) -> String {
         })
         .collect();
     format!(
-        "{{\"cik\":{},\"name\":{},\"ticker\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"insiders\":[{}],\"trades\":[{}],\"flow\":{{\"days\":[{}],\"implausible_rows_left_out\":0}}}}",
+        "{{\"cik\":{},\"name\":{},\"ticker\":{},\"former_names\":[{}],\"filings\":{},\"first_on\":{},\"last_on\":{},\"insiders\":[{}],\"trades\":[{}],\"flow\":{{\"days\":[{}],\"implausible_rows_left_out\":0}}}}",
         c.cik,
         json_string(&c.name),
         opt_str(c.ticker.as_deref()),
+        c.former_names
+            .iter()
+            .map(|f| format!(
+                "{{\"name\":{},\"from\":{},\"to\":{}}}",
+                json_string(&f.name),
+                opt_str(f.from_on.as_deref()),
+                opt_str(f.to_on.as_deref())
+            ))
+            .collect::<Vec<_>>()
+            .join(","),
         c.filings,
         opt_str(c.first_on.as_deref()),
         opt_str(c.last_on.as_deref()),

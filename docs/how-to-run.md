@@ -262,6 +262,30 @@ Shares only (options and bonds are left out) and without share counts marked as 
 
 API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` (both take `period=YYYY-MM-DD` and `limit`), `GET /v1/holdings/periods`.
 
+### Investor registry
+
+```powershell
+& $oe people-index           # first: the registry is built over its candidates
+& $oe registry-build         # about 20 seconds; one investor id per SEC number, every link explained
+& $oe investor cik:1067983   # one investor: links with rule, tier and proof, names
+```
+
+```powershell
+& $oe f13-families           # after bulk-13f: who reports whose holdings, read from the kept 13F zips (a minute or two; safe to repeat)
+```
+
+`oe registry-build` also ties Form 144 sellers and Item 408 plan holders to the insider they are (by the filer's SEC number, or by exact name among the company's Form 3/4/5 owners) and prints how many it matched, left for review or could not match.
+
+`oe investor` also lists the investors named together with it in filings (joint filers, 13D/G group members and co-reporters). That says they reported together, not that one is the other.
+
+### Review page
+
+`oe serve`, then open the **Review** page (`#/review`). It lists the names the registry would not place by itself (a 13D/G name without an SEC number that fits several investors, a Form 144 seller or trading-plan person whose name fits several insiders of the company), each with the filing that shows the name. For each candidate choose "This is the one" or "Not this one", check the proof (the filing is prefilled), add your name and a note, and copy the line it writes. Paste it as a new line at the end of `registry/corrections.tsv`, then run `oe registry-build` (after a "Not this one" on a 13D/G name run `oe people-index` first). The page never changes anything itself; the line in the file is the decision and shows in `git diff`.
+
+`oe aliases` reads the former names of companies (so "Facebook" finds Meta Platforms); `scripts\update.ps1` runs it.
+
+Reviewed fixes go in `registry/corrections.tsv` (`link` or `split`, two identity keys, a proof that is an accession number or an https://www.sec.gov/ address, reviewer, date, note) and apply at the next build. `scripts/update.ps1` rebuilds it after the name index.
+
 ### What happened after? (prices and the History page)
 
 The History page shows what a company's shares did 1, 3, 6 and 12 months after each insider buy or sale and each kind of event became public, against the market (SPY, an S&P 500 fund), and which insiders' buys were followed by the best and worst years. It needs daily market prices, which do not come with the project (ADR 0003):

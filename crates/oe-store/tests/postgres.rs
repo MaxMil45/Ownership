@@ -78,7 +78,12 @@ fn migrate_is_idempotent() {
             "0013_sec_companies",
             "0014_shares_outstanding",
             "0015_fund_trusts",
-            "0016_issuer_sic"
+            "0016_issuer_sic",
+            "0017_issuer_alias",
+            "0018_registry",
+            "0019_relationships",
+            "0020_f13_other_manager",
+            "0021_review_evidence"
         ]
     );
     assert!(
@@ -1084,8 +1089,8 @@ fn names_and_roles_are_stored_and_the_name_index_finds_them() {
     .unwrap();
     oe_store::load_members(&mut s.client, &people, &[], &[], "2026-11-24").unwrap();
 
-    let first = oe_store::build_people_index(&mut s.client).unwrap();
-    let again = oe_store::build_people_index(&mut s.client).unwrap();
+    let first = oe_store::build_people_index(&mut s.client, &Default::default()).unwrap();
+    let again = oe_store::build_people_index(&mut s.client, &Default::default()).unwrap();
     assert_eq!(first, again, "a rebuild gives the same index");
     assert_eq!(first.officials, 1);
     let distinct_owners = count(
@@ -2019,6 +2024,49 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     assert_eq!(h.rows[1].prev_shares, None);
     assert_eq!(h.history.len(), 2);
 
+    // Quarter by quarter: fund 1001 added 50 shares, fund 1002 opened a position.
+    let ch = oe_store::company_changes(&mut s.client, cik, 1, 5).unwrap();
+    assert_eq!(ch.len(), 2);
+    let q2 = &ch[1];
+    assert_eq!(q2.prev_period.as_deref(), Some("2026-03-31"));
+    assert_eq!(
+        (q2.holders, q2.new_holders, q2.increased, q2.closed_holders),
+        (2, 1, 1, 0)
+    );
+    assert_eq!((q2.bought_shares, q2.sold_shares), (50.0 + 50.0, 0.0));
+    assert!(!q2.top_buyers[0].name.is_empty());
+    assert!(oe_store::company_changes(&mut s.client, 9_999_999, 1, 5)
+        .unwrap()
+        .is_empty());
+    assert!(
+        oe_store::company_changes(&mut s.client, cik, 5000, 5)
+            .unwrap()
+            .is_empty(),
+        "quarters with too few managers are left out"
+    );
+    // A quarter still being filed (far fewer managers than the best one)
+    // would make every manager that has not reported look like a seller.
+    s.client
+        .batch_execute(&format!(
+            "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, filed_on, accession)
+             VALUES (1001, '2026-09-30', 'partial', {cik}, 'X', 'COM', 'SH', 1, 1, '2026-10-01', 'partial-1');
+             INSERT INTO f13_period (period, managers, positions, value_usd) VALUES ('2026-09-30', 0, 1, 1);"
+        ))
+        .unwrap();
+    assert_eq!(
+        oe_store::company_changes(&mut s.client, cik, 0, 5)
+            .unwrap()
+            .len(),
+        2,
+        "the unfinished quarter is not shown"
+    );
+    s.client
+        .batch_execute(
+            "DELETE FROM f13_position WHERE accession = 'partial-1';
+             DELETE FROM f13_period WHERE period = '2026-09-30';",
+        )
+        .unwrap();
+
     // The SEC's ticker list names companies with no Forms 3/4/5; a company
     // with several tickers (preferred shares) counts, a trust of many funds
     // (more than three tickers and a fund name) is left out.
@@ -2082,6 +2130,47 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     assert!(oe_store::company(&mut s.client, 9_000_999)
         .unwrap()
         .is_none());
+    // A former name finds the company and shows on its page.
+    assert_eq!(
+        oe_store::replace_issuer_aliases(
+            &mut s.client,
+            &[
+                (
+                    9_000_001,
+                    "Old Invented Trust".into(),
+                    Some("2015-01-01".into()),
+                    Some("2020-05-05".into())
+                ),
+                (9_000_001, "Old Invented Trust".into(), None, None),
+                (9_000_001, "  ".into(), None, None),
+            ],
+        )
+        .unwrap(),
+        1,
+        "one stored: the duplicate and the empty name are skipped"
+    );
+    assert_eq!(
+        oe_store::find_companies_by_former_name(&mut s.client, "old inv", 10).unwrap(),
+        vec![(
+            9_000_001,
+            "Invented ETF Trust".to_string(),
+            Some("IETF".to_string()),
+            "Old Invented Trust".to_string()
+        )]
+    );
+    assert!(
+        oe_store::find_companies_by_former_name(&mut s.client, "ol", 10)
+            .unwrap()
+            .is_empty()
+    );
+    let c = oe_store::company(&mut s.client, 9_000_001)
+        .unwrap()
+        .unwrap();
+    assert_eq!(c.former_names.len(), 1);
+    assert_eq!(c.former_names[0].to_on.as_deref(), Some("2020-05-05"));
+    assert!(oe_store::issuers_for_aliases(&mut s.client)
+        .unwrap()
+        .contains(&9_000_001));
     let found = oe_store::find_companies(&mut s.client, "ietf", 10).unwrap();
     assert_eq!(found.first().map(|f| f.0), Some(9_000_001));
     // The holdings themselves were not touched.
@@ -2228,6 +2317,40 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
         .unwrap()
         .is_none());
 
+    // An incremental rebuild of this data set gives the same positions as the
+    // full rebuild, and leaves other managers' quarters alone.
+    let snapshot = |c: &mut Client| -> Vec<String> {
+        c.query(
+            "SELECT filer_cik || '|' || period || '|' || security_key || '|' || shares || '|' || round(value_usd::numeric, 2) || '|' || shares_suspect
+             FROM f13_position ORDER BY 1",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect()
+    };
+    let full = snapshot(&mut s.client);
+    let inc = oe_store::rebuild_positions_for(&mut s.client, &["01jun2026-31aug2026".to_string()])
+        .unwrap();
+    assert_eq!((inc.managers, inc.periods), (2, 2));
+    assert_eq!(
+        snapshot(&mut s.client),
+        full,
+        "same positions as the full rebuild"
+    );
+    let none =
+        oe_store::rebuild_positions_for(&mut s.client, &["no-such-set".to_string()]).unwrap();
+    assert_eq!((none.positions, none.managers), (0, 0));
+    assert_eq!(
+        snapshot(&mut s.client),
+        full,
+        "nothing touched, nothing changed"
+    );
+    assert_eq!(oe_store::f13_periods(&mut s.client).unwrap().len(), 2);
+    let mgr = count(&mut s.client, "SELECT count(*) FROM f13_manager");
+    assert_eq!(mgr, 2);
+
     // As filed: append-only, and no address or CUSIP kept anywhere.
     assert!(s
         .client
@@ -2320,5 +2443,238 @@ fn the_holder_view_joins_stakes_filings_and_insider_holdings() {
         assert_eq!((m.prev_period.as_deref(), m.rows.len()), (None, 1));
     }
     assert!(count(&mut s.client, "SELECT count(*) FROM schedule13_filing") >= 14);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn the_registry_is_stable_explained_and_corrected_by_review() {
+    let mut s = Scratch::new("registry");
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+    oe_store::load_other(&mut s.client, &other_fixtures()).unwrap();
+    oe_store::build_people_index(&mut s.client, &Default::default()).unwrap();
+
+    let first = oe_store::build_registry(&mut s.client, &[]).unwrap();
+    assert!(first.investors > 0 && first.links >= first.investors);
+    let ids = |c: &mut Client| -> Vec<String> {
+        c.query("SELECT investor_id FROM investor ORDER BY 1", &[])
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect()
+    };
+    let before = ids(&mut s.client);
+    let again = oe_store::build_registry(&mut s.client, &[]).unwrap();
+    assert_eq!(again.investors, first.investors);
+    assert_eq!(ids(&mut s.client), before, "a rebuild keeps every id");
+
+    // Every identity belongs to a listed investor and every link says why.
+    let orphans: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM identity i LEFT JOIN investor v USING (investor_id) WHERE v.investor_id IS NULL",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(orphans, 0);
+    let unexplained: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM investor_link WHERE rule_id = '' OR note = ''",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(unexplained, 0);
+
+    // The review queue reads what the build left, with candidates named.
+    let q = oe_store::review_queue(&mut s.client, None, 20, 0).unwrap();
+    assert_eq!(
+        q.total as usize,
+        q.by_rule.iter().map(|r| r.1 as usize).sum()
+    );
+    assert!(q.built_at.is_some());
+    for item in &q.items {
+        assert!(!item.subject.is_empty() && !item.candidates.is_empty());
+        assert!(item.candidates.iter().all(|c| !c.anchor.is_empty()));
+    }
+    assert!(
+        oe_store::review_queue(&mut s.client, Some("registry.none@1"), 20, 0)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    // Relationships: pairs of different investors, each pointing at a filing.
+    let rel = oe_store::build_relationships(&mut s.client).unwrap();
+    let broken: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM investor_relationship r
+             LEFT JOIN investor a ON a.investor_id = r.from_investor
+             LEFT JOIN investor b ON b.investor_id = r.to_investor
+             WHERE a.investor_id IS NULL OR b.investor_id IS NULL OR r.evidence_accession = ''",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(broken, 0);
+    let stored: i64 = s
+        .client
+        .query_one("SELECT count(*) FROM investor_relationship", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(stored as usize, rel.relationships);
+    if let Some(r) = s
+        .client
+        .query_opt(
+            "SELECT from_investor FROM investor_relationship LIMIT 1",
+            &[],
+        )
+        .unwrap()
+    {
+        let id: String = r.get(0);
+        let v = oe_store::investor_view(&mut s.client, &id)
+            .unwrap()
+            .unwrap();
+        assert!(!v.relationships.is_empty());
+    }
+
+    // Form 144 / Item 408 identities lead to the filings behind them.
+    for src in ["f144", "i408"] {
+        if let Some(r) = s
+            .client
+            .query_opt(
+                "SELECT i.identity_key, i.investor_id FROM identity i WHERE i.identity_key LIKE $1 LIMIT 1",
+                &[&format!("{src}:%")],
+            )
+            .unwrap()
+        {
+            let investor: String = r.get(1);
+            let n = oe_store::investor_notices(&mut s.client, &investor).unwrap();
+            if src == "f144" {
+                assert!(n.form144_total > 0, "an f144 identity points at notices");
+            } else {
+                assert!(n.plans_total > 0, "an i408 identity points at plans");
+            }
+        }
+    }
+
+    // A reviewed link joins two investors: the older keeps its id.
+    if before.len() >= 2 {
+        let a = before[0].strip_prefix("inv:").unwrap().to_string();
+        let b = before[1].strip_prefix("inv:").unwrap().to_string();
+        let fix = vec![oe_store::Correction::Link {
+            a: a.clone(),
+            b: b.clone(),
+            proof: "0001193125-24-012345".into(),
+        }];
+        let r = oe_store::build_registry(&mut s.client, &fix).unwrap();
+        assert_eq!(r.corrections, 1);
+        assert_eq!(r.investors, first.investors - 1);
+        let gone: Vec<String> = s
+            .client
+            .query("SELECT old_id FROM investor_redirect", &[])
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        assert_eq!(gone.len(), 1);
+        let v = oe_store::investor_view(&mut s.client, &gone[0])
+            .unwrap()
+            .unwrap();
+        assert_eq!(v.redirected_from.as_deref(), Some(gone[0].as_str()));
+        assert!(v.links.iter().any(|l| l.tier == "R"));
+    }
+
+    let bad: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = current_schema()
+               AND (table_name LIKE 'investor%' OR table_name IN ('identity', 'review_item', 'registry_build'))
+               AND column_name ~ '(cusip|street|city|zip|address|phone|birth|signature)'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(bad, 0);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn fund_families_come_from_the_other_managers_a_13f_names() {
+    use oe_bulk::f13::{OtherKind, OtherManager};
+    let mut s = Scratch::new("families");
+    migrate(&mut s.client).unwrap();
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+               VALUES ('2026q1', 'x', '2026-01-01', '2026-03-31', 2, 0, 0);
+             INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type,
+                    report_type, is_amendment, data_set)
+               VALUES ('0000000001-26-000001', 1001, 'Invented Parent Inc', '2025-12-31', '2026-02-10', '13F-HR',
+                       '13F HOLDINGS REPORT', false, '2026q1'),
+                      ('0000000002-26-000002', 1002, 'Invented Notice LLC', '2025-12-31', '2026-02-11', '13F-NT',
+                       '13F NOTICE', false, '2026q1');
+             INSERT INTO people_candidate (candidate_key, display_name, kinds, tokens, display_tokens, filings, first_on, last_on)
+               VALUES ('cik:1001', 'Invented Parent Inc', 'fund', 'INVENTED PARENT', 'INVENTED PARENT', 1, '2026-02-10', '2026-02-10'),
+                      ('cik:1002', 'Invented Notice LLC', 'fund', 'INVENTED NOTICE', 'INVENTED NOTICE', 1, '2026-02-11', '2026-02-11');",
+        )
+        .unwrap();
+    let rows = vec![
+        OtherManager {
+            accession: "0000000001-26-000001".into(),
+            kind: OtherKind::Included,
+            sequence: 1,
+            cik: Some(2001),
+            name: "Invented Adviser Ltd".into(),
+        },
+        OtherManager {
+            accession: "0000000002-26-000002".into(),
+            kind: OtherKind::ReportedBy,
+            sequence: 1,
+            cik: Some(1001),
+            name: "Invented Parent Inc".into(),
+        },
+        OtherManager {
+            accession: "0000000003-26-000003".into(),
+            kind: OtherKind::Included,
+            sequence: 1,
+            cik: Some(3001),
+            name: "Unknown Filing".into(),
+        },
+    ];
+    assert_eq!(
+        oe_store::load_other_managers(&mut s.client, &rows).unwrap(),
+        (3, 2)
+    );
+    assert_eq!(
+        oe_store::load_other_managers(&mut s.client, &rows).unwrap(),
+        (3, 0),
+        "a repeat adds nothing"
+    );
+
+    oe_store::build_registry(&mut s.client, &[]).unwrap();
+    let rel = oe_store::build_relationships(&mut s.client).unwrap();
+    assert_eq!(rel.reports_for, 2);
+    // The adviser the filing names is an investor now, with its parent.
+    let v = oe_store::investor_view(&mut s.client, "cik:2001")
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.kind, "organisation");
+    assert_eq!(v.kind_by, "13f_named_manager");
+    assert_eq!(v.relationships.len(), 1);
+    assert_eq!(v.relationships[0].other_id, "inv:cik:1001");
+    assert_eq!(v.relationships[0].other_is_parent, Some(true));
+    assert_eq!(v.relationships[0].kind, "reports_for");
+    // A notice filer is reported by the manager its cover names.
+    let n = oe_store::investor_view(&mut s.client, "cik:1002")
+        .unwrap()
+        .unwrap();
+    assert_eq!(n.relationships[0].other_is_parent, Some(true));
     s.finish();
 }

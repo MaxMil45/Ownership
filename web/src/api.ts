@@ -175,6 +175,8 @@ export interface CompanyResponse {
   cik: number;
   name: string;
   ticker: string | null;
+  /** Earlier names, newest first. */
+  former_names?: { name: string; from: string | null; to: string | null }[];
   filings: number;
   first_on: string | null;
   last_on: string | null;
@@ -203,7 +205,8 @@ export interface CompanyResponse {
 }
 
 export interface CompaniesResponse {
-  companies: { cik: number; name: string; ticker: string | null }[];
+  /** `former_name`: set when the company was found by a name it once had. */
+  companies: { cik: number; name: string; ticker: string | null; former_name?: string | null }[];
 }
 
 export interface EventFilter {
@@ -564,9 +567,123 @@ export interface ManagerProfileResponse {
 
 export const getManagerProfile = (cik: number, signal?: AbortSignal) =>
   request<ManagerProfileResponse>(`/holdings/profile?cik=${cik}`, { signal });
+export interface QuarterMover {
+  cik: number;
+  name: string;
+  before: number;
+  after: number;
+}
+
+export interface QuarterChange {
+  period: string;
+  holders: number;
+  shares: number;
+  outstanding: number | null;
+  prev_period: string | null;
+  new_holders: number;
+  closed_holders: number;
+  increased: number;
+  decreased: number;
+  bought_shares: number;
+  sold_shares: number;
+  top_buyers: QuarterMover[];
+  top_sellers: QuarterMover[];
+}
+
+export interface OwnershipChangesResponse {
+  changes: { cik: number; quarters: QuarterChange[] } | null;
+}
+
+export const getOwnershipChanges = (cik: number, signal?: AbortSignal) =>
+  request<OwnershipChangesResponse>(`/holdings/changes?cik=${cik}`, { signal });
 export const getHolderView = (cik: number, signal?: AbortSignal) =>
   request<HolderViewResponse>(`/holders?cik=${cik}&limit=30`, { signal });
 export const getFundHoldings = (cik: number, signal?: AbortSignal) =>
   request<FundHoldingsResponse>(`/holdings/fund?cik=${cik}&limit=200`, { signal });
 export const getCompanyHolders = (cik: number, signal?: AbortSignal) =>
   request<CompanyHoldersResponse>(`/holdings/company?cik=${cik}&limit=25`, { signal });
+
+export interface Form144Notice {
+  accession: string;
+  url: string;
+  company_cik: number;
+  company: string;
+  ticker: string | null;
+  notice_date: string | null;
+  filed_on: string | null;
+  class_title: string | null;
+  units: number | null;
+  market_value: number | null;
+  plan_adoption_dates: string[];
+  relationships: string[];
+}
+
+export interface PlanDisclosure {
+  accession: string;
+  url: string;
+  company_cik: number;
+  company: string;
+  ticker: string | null;
+  report_type: string | null;
+  period_end: string | null;
+  filed_on: string | null;
+  title: string | null;
+  adopted: boolean;
+  terminated: boolean;
+  rule_10b5_1: boolean;
+  adoption_date: string | null;
+  termination_date: string | null;
+  securities_amount: number | null;
+  duration_days: number | null;
+}
+
+export interface InvestorNoticesResponse {
+  form144_total: number;
+  form144: Form144Notice[];
+  plans_total: number;
+  plans: PlanDisclosure[];
+}
+
+/** Form 144 notices and trading plans of the investor behind an identity key (`cik:123`). */
+export const getInvestorNotices = (key: string, signal?: AbortSignal) =>
+  request<InvestorNoticesResponse>(`/investor/notices?id=${encodeURIComponent(key)}`, { signal });
+
+export interface ReviewCandidate {
+  investor_id: string;
+  /** The identity key to write in a correction line (`cik:1234`). */
+  anchor: string;
+  name: string;
+  kind: string;
+  filings: number;
+  first_on: string | null;
+  last_on: string | null;
+}
+
+export interface ReviewItem {
+  id: number;
+  rule: string;
+  /** The identity the question is about (`holder:ACME FUND`, `f144:<company>:<name>`). */
+  identity: string;
+  subject: string;
+  context: string;
+  note: string;
+  /** The filing that shows the name, to start a proof from. */
+  accession: string | null;
+  url: string | null;
+  candidates: ReviewCandidate[];
+}
+
+export interface ReviewResponse {
+  total: number;
+  rules: { rule: string; open: number }[];
+  built_at: string | null;
+  corrections_applied: number;
+  items: ReviewItem[];
+}
+
+/** Open questions of the investor registry. Read only: decisions are lines in `registry/corrections.tsv`. */
+export const getReview = (rule: string, limit: number, offset: number, signal?: AbortSignal) => {
+  const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (rule) q.set("rule", rule);
+  return request<ReviewResponse>(`/review?${q.toString()}`, { signal });
+};

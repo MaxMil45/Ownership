@@ -474,6 +474,32 @@ fn optn<T: ToString>(v: Option<T>) -> String {
 
 /// Loads one data set in one transaction. Filings already in the ledger
 /// (from an overlapping data set) are skipped with their holdings.
+/// Stores the other managers of filings already loaded (rows of unknown
+/// filings are skipped); safe to repeat. Returns (rows read, new rows).
+pub fn load_other_managers(
+    client: &mut Client,
+    rows: &[oe_bulk::f13::OtherManager],
+) -> Result<(usize, usize), StoreError> {
+    check_schema(client)?;
+    let mut added = 0usize;
+    for chunk in rows.chunks(5000) {
+        let acc: Vec<&str> = chunk.iter().map(|r| r.accession.as_str()).collect();
+        let kind: Vec<&str> = chunk.iter().map(|r| r.kind.as_str()).collect();
+        let seq: Vec<i32> = chunk.iter().map(|r| r.sequence).collect();
+        let cik: Vec<Option<i64>> = chunk.iter().map(|r| r.cik.map(|c| c as i64)).collect();
+        let name: Vec<&str> = chunk.iter().map(|r| r.name.as_str()).collect();
+        added += client.execute(
+            "INSERT INTO f13_other_manager (accession, kind, sequence, other_cik, other_name)
+             SELECT u.a, u.k, u.s, u.c, u.n
+             FROM unnest($1::text[], $2::text[], $3::int[], $4::bigint[], $5::text[]) AS u(a, k, s, c, n)
+             JOIN f13_filing f ON f.accession = u.a
+             ON CONFLICT DO NOTHING",
+            &[&acc, &kind, &seq, &cik, &name],
+        )? as usize;
+    }
+    Ok((rows.len(), added))
+}
+
 pub fn load_data_set(
     client: &mut Client,
     ds: &DataSet,
@@ -797,6 +823,131 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
             .get::<_, i64>(0) as u64,
         managers: count(&mut tx, "f13_manager")?,
         periods: count(&mut tx, "f13_period")?,
+    };
+    tx.commit()?;
+    Ok(report)
+}
+
+/// Rebuilds the derived positions, managers and periods only for the
+/// filings of `data_sets` (names as in `f13_data_set`): every manager and
+/// quarter they touch, amendments of older quarters included. What other
+/// managers filed is left as it is.
+///
+/// The unit fix and the suspect flag judge a position against the median
+/// value per share of everyone who reported that security that quarter, so
+/// the medians are worked out over all positions of the touched quarters
+/// (earlier ones already put right), and only the touched positions are
+/// changed. The result can differ slightly from a full rebuild (a median
+/// over partly corrected values); `rebuild_positions` is the reference.
+pub fn rebuild_positions_for(
+    client: &mut Client,
+    data_sets: &[String],
+) -> Result<F13BuildReport, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    tx.execute(
+        "CREATE TEMP TABLE f13_touched ON COMMIT DROP AS
+         SELECT DISTINCT filer_cik, period FROM f13_filing WHERE data_set = ANY($1)",
+        &[&data_sets],
+    )?;
+    tx.batch_execute(
+        "CREATE INDEX ON f13_touched (filer_cik, period);
+         ANALYZE f13_touched;
+         DELETE FROM f13_position p USING f13_touched t
+         WHERE p.filer_cik = t.filer_cik AND p.period = t.period;
+         CREATE TEMP TABLE f13_effective ON COMMIT DROP AS
+         WITH reports AS (
+             SELECT f.accession, f.filer_cik, f.period, f.filed_on, f.is_amendment, f.amendment_type
+             FROM f13_filing f JOIN f13_touched t USING (filer_cik, period)
+             WHERE f.report_type <> '13F NOTICE'
+         ), base AS (
+             SELECT DISTINCT ON (filer_cik, period) accession, filer_cik, period, filed_on
+             FROM reports
+             WHERE NOT is_amendment OR coalesce(amendment_type, '') <> 'NEW HOLDINGS'
+             ORDER BY filer_cik, period, filed_on DESC, accession DESC
+         )
+         SELECT b.accession, b.filer_cik, b.period, b.filed_on, b.accession AS base FROM base b
+         UNION ALL
+         SELECT r.accession, r.filer_cik, r.period, r.filed_on, b.accession
+         FROM reports r JOIN base b USING (filer_cik, period)
+         WHERE r.is_amendment AND r.amendment_type = 'NEW HOLDINGS'
+           AND (r.filed_on, r.accession) > (b.filed_on, b.accession);",
+    )?;
+    let positions = tx.execute(
+        "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title,
+                                   put_call, share_type, shares, value_usd, filed_on, accession)
+         SELECT e.filer_cik, e.period, l.security_key, max(l.issuer_cik), min(h.issuer_name),
+                min(h.class_title), min(h.put_call), min(h.share_type), sum(h.shares), sum(h.value_usd),
+                max(e.filed_on), min(e.base)
+         FROM f13_effective e
+         JOIN f13_holding h USING (accession)
+         JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
+         GROUP BY e.filer_cik, e.period, l.security_key",
+        &[],
+    )?;
+    tx.batch_execute(
+        "CREATE TEMP TABLE f13_price ON COMMIT DROP AS
+         SELECT split_part(p.security_key, '|', 1) AS issuer, p.period,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY p.value_usd / p.shares) AS median
+         FROM f13_position p
+         WHERE p.period IN (SELECT DISTINCT period FROM f13_touched)
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+         GROUP BY 1, 2 HAVING count(*) >= 5;
+         ALTER TABLE f13_price ADD PRIMARY KEY (issuer, period);
+         ANALYZE f13_price;
+         UPDATE f13_position p
+         SET value_usd = p.value_usd * CASE WHEN p.value_usd / p.shares < pr.median THEN 1000 ELSE 0.001 END,
+             value_scaled = CASE WHEN p.value_usd / p.shares < pr.median THEN 3 ELSE -3 END
+         FROM f13_price pr, f13_touched t
+         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
+           AND p.filer_cik = t.filer_cik AND p.period = t.period
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+           AND pr.median > 0
+           AND ((p.value_usd / p.shares BETWEEN pr.median / 3000 AND pr.median / 300)
+             OR (p.value_usd / p.shares BETWEEN pr.median * 300 AND pr.median * 3000));
+         UPDATE f13_position p SET shares_suspect = true
+         FROM f13_price pr, f13_touched t
+         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
+           AND p.filer_cik = t.filer_cik AND p.period = t.period
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
+           AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
+         DELETE FROM f13_period WHERE period IN (SELECT DISTINCT period FROM f13_touched);
+         INSERT INTO f13_period (period, managers, positions, value_usd)
+         SELECT period, count(DISTINCT filer_cik), count(*), sum(value_usd)
+         FROM f13_position WHERE period IN (SELECT DISTINCT period FROM f13_touched)
+         GROUP BY period;
+         DELETE FROM f13_manager WHERE filer_cik IN (SELECT DISTINCT filer_cik FROM f13_touched);
+         INSERT INTO f13_manager (filer_cik, name, first_period, latest_period, latest_filed_on, positions, value_usd)
+         WITH who AS (SELECT DISTINCT filer_cik FROM f13_touched),
+         per AS (
+             SELECT p.filer_cik, p.period, count(*) AS n, sum(p.value_usd) AS v
+             FROM f13_position p JOIN who USING (filer_cik) GROUP BY p.filer_cik, p.period
+         ), latest AS (
+             SELECT DISTINCT ON (filer_cik) filer_cik, period, n, v FROM per ORDER BY filer_cik, period DESC
+         ), names AS (
+             SELECT f.filer_cik, (array_agg(f.filer_name ORDER BY f.filed_on DESC, f.accession DESC))[1] AS name,
+                    min(f.period) AS first_period, max(f.period) AS last_period, max(f.filed_on) AS filed_on
+             FROM f13_filing f JOIN who USING (filer_cik) GROUP BY f.filer_cik
+         )
+         SELECT n.filer_cik, n.name, n.first_period, coalesce(l.period, n.last_period), n.filed_on,
+                coalesce(l.n, 0), coalesce(l.v, 0)
+         FROM names n LEFT JOIN latest l USING (filer_cik);",
+    )?;
+    let count = |tx: &mut postgres::Transaction, sql: &str| -> Result<u64, StoreError> {
+        Ok(tx.query_one(sql, &[])?.get::<_, i64>(0) as u64)
+    };
+    let report = F13BuildReport {
+        positions,
+        managers: count(&mut tx, "SELECT count(DISTINCT filer_cik) FROM f13_touched")?,
+        periods: count(&mut tx, "SELECT count(DISTINCT period) FROM f13_touched")?,
+        rescaled: count(
+            &mut tx,
+            "SELECT count(*) FROM f13_position p JOIN f13_touched t USING (filer_cik, period) WHERE p.value_scaled <> 0",
+        )?,
+        suspect: count(
+            &mut tx,
+            "SELECT count(*) FROM f13_position p JOIN f13_touched t USING (filer_cik, period) WHERE p.shares_suspect",
+        )?,
     };
     tx.commit()?;
     Ok(report)

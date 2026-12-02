@@ -33,7 +33,17 @@ function PersonRow({ c, q }: { c: Candidate; q: string }) {
   );
 }
 
-function CompanyRow({ cik, name, ticker }: { cik: number; name: string; ticker: string | null }) {
+function CompanyRow({
+  cik,
+  name,
+  ticker,
+  former_name,
+}: {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  former_name?: string | null;
+}) {
   // The two latest events, to show at a glance what happened there.
   const ev = useAsync((s) => getEvents({ cik: String(cik), limit: 2 }, s), [cik]);
   return (
@@ -43,6 +53,7 @@ function CompanyRow({ cik, name, ticker }: { cik: number; name: string; ticker: 
         {ticker ? ` (${ticker})` : ""}
       </a>
       <span className="result-line">
+        {former_name && <span className="muted">Formerly {former_name}. </span>}
         {ev.data
           ? ev.data.total === 0
             ? "No events found by the rules."

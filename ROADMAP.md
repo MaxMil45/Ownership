@@ -48,12 +48,12 @@ The full plan lives in the "Ownership Event Intelligence Engine — Master Plan"
 Plan: [`docs/plans/phase-2-investor-registry.md`](docs/plans/phase-2-investor-registry.md) (draft, 2026-11-28). One investor id over the name index's candidates, built only from evidence (tiers A, B and reviewed C), with relationships kept apart from identity.
 
 - [ ] P0 Maintainer decisions (plan, section 11) and the gold-sample design
-- [ ] P1 Issuer side: SEC company names and tickers over time, company search over every issuer, company pages without insider filings
+- [ ] P1 Issuer side (former names DONE 2026-12-02: `oe aliases`): SEC company names and tickers over time, company search over every issuer, company pages without insider filings
 - [x] P2 13F relink: companies that appear only in funds' reports (2026-11-28: `oe sec-companies` + `oe bulk-13f --relink`; linked value now 86-88%, and the wrong links of the first load (Shopify to Blackstone, Vanguard funds to Coca-Cola and others) are gone; company pages and search for them). The rest of P1 (renamed companies, submissions names) is open
-- [ ] P3 Older 13F quarters: incremental position rebuild, then history back to the chosen year (2020 recommended)
-- [ ] P4 Registry schema, `oe registry-build`, tier-A rules, stable investor ids with redirects
-- [ ] P5 Tier-B link rules and relationship rules (13D/G groups, joint filers, 13F fund families and notices)
-- [ ] P6 Review queue for tier-C suggestions; decisions saved as correction lines in the repository
+- [ ] P3 Older 13F quarters (incremental position rebuild and `bulk-13f --since` DONE 2026-12-02; the older data sets are not loaded yet): history back to the chosen year (2020 recommended)
+- [x] P4 Registry schema, `oe registry-build`, tier-A rules, stable investor ids with redirects (2026-12-02, ADR 0013)
+- [ ] P5 Tier-B link rules and relationship rules (13D/G groups, joint filers: done 2026-12-02, ADR 0013 addendum 1; 13F fund families and notices: done 2026-12-02, ADR 0013 addendum 2; Form 144 and Item 408 links to insiders: done 2026-12-02, ADR 0013 addendum 3)
+- [ ] P6 Review queue for tier-C suggestions; decisions saved as correction lines in the repository (review page DONE 2026-12-02, ADR 0013 addendum 4: exact-name questions, decisions as lines to copy; tier-C suggestions beyond exact names and a decision history are open)
 - [ ] P7 App, API and extension grouped by investor, with "Why these are linked"
 - [ ] P8 Quality: hand-checked gold sample, precision and recall report
 - [ ] P9 Fund-position events and alerts (moved from Phase 3): new, added, cut and closed positions; watchlists by investor
@@ -71,7 +71,7 @@ Who the large holders are, how much of each company they own, and how that chang
 - [ ] Fund families: managers that report together (13F other-manager lists, Phase 2 P5) shown under their parent, with the family's total and each member's part, and no double counting
 - [x] Manager pages (2026-12-02, ADR 0012 addendum 5; longest-held is limited to the quarters loaded until Phase 2 P3 adds history): holdings count and value per quarter, turnover (share of value bought or sold each quarter), concentration (top 10 as a share), sector mix (SIC codes from SEC submissions), longest held positions; facts only
 - [ ] Ownership changes over time on the company page: holders and shares per quarter back to the chosen year, largest buyers and sellers each quarter, managers who opened or closed positions
-- [ ] Decide on Form N-PORT (monthly holdings of each mutual fund and ETF, SEC data sets): it shows the fund (series) level that 13F hides. Size, licence and value to be measured first
+- [ ] Form N-PORT (holdings of each mutual fund and ETF, SEC data sets): measured 2026-12-02, recommendation written in [`docs/plans/phase-3-n-port-decision.md`](docs/plans/phase-3-n-port-decision.md): stocks only, last 8 quarters, about 8 GB, after fund families; awaiting the maintainer's decision
 - [ ] Not planned: short interest and positions (not in SEC filings; FINRA data has its own terms), and any data from paid vendors
 - [ ] **Gate 3:** every listed company with 13F holders has a holder view with shares, percent of the company and quarterly changes back to 2020; every number links to its filing; checked by hand on 30 companies against the filings
 

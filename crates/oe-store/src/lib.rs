@@ -12,24 +12,32 @@
 //! which keeps the core crates dependency-free (ADR 0001, ADR 0004).
 
 pub mod amend;
+pub mod changes;
 pub mod company;
 pub mod db;
 pub mod events;
 pub mod f13;
 pub mod holders;
 pub mod house;
+pub mod mentions;
+pub mod notices;
 pub mod officials;
 pub mod other;
 pub mod people;
 pub mod prices;
 pub mod profile;
+pub mod registry;
+pub mod relationships;
+pub mod review;
 pub mod rows;
 pub mod shares;
 
 pub use amend::{compare, RowShape, Verdict};
+pub use changes::{changes_from_rows, company_changes, Mover, QuarterChange, TOP_MOVERS};
 pub use company::{
-    company, find_companies, replace_fund_trusts, replace_sec_companies, trade_marks, Company,
-    CompanyInsider, CompanyTrade, TradeMark, TradesOf,
+    company, find_companies, find_companies_by_former_name, former_names, issuers_for_aliases,
+    replace_fund_trusts, replace_issuer_aliases, replace_sec_companies, trade_marks, Company,
+    CompanyInsider, CompanyTrade, FormerNameRow, TradeMark, TradesOf,
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,
@@ -42,15 +50,17 @@ pub use events::{
 };
 pub use f13::{
     company_holders, f13_periods, issuer_name_index, latest_complete_period, link_holdings,
-    link_holdings_checked, load_data_set, manager_holdings, rebuild_positions, relink_data_set,
-    CompanyHolders, F13BuildReport, F13LoadReport, F13RelinkReport, HolderQuarter, HolderRow,
-    IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
+    link_holdings_checked, load_data_set, load_other_managers, manager_holdings, rebuild_positions,
+    rebuild_positions_for, relink_data_set, CompanyHolders, F13BuildReport, F13LoadReport,
+    F13RelinkReport, HolderQuarter, HolderRow, IssuerIndex, ManagerHoldings, Outstanding,
+    PositionRow,
 };
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
     HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
 };
+pub use notices::{investor_notices, Form144Item, InvestorNotices, PlanItem};
 pub use oe_core::sha256_hex;
 pub use officials::{
     find_officials, load_house_reports, load_members, official_by_id, HouseReportRow,
@@ -74,6 +84,15 @@ pub use prices::{
 pub use profile::{
     issuers_needing_sic, manager_profile, profile_from_rows, sic_division, store_issuer_sic,
     Change, IndustryShare, LongHeld, ManagerProfile, PosRow, QuarterStat, SectorShare,
+};
+pub use registry::{
+    assemble as assemble_registry, build_registry, investor_view, parse_corrections, split_pairs,
+    Correction, InvestorView, RegistryReport,
+};
+pub use relationships::{build_relationships, RelationshipReport};
+pub use review::{
+    describe_identity, review_queue, ReviewCandidate, ReviewEntry, ReviewPage,
+    MAX_PAGE as REVIEW_PAGE,
 };
 pub use rows::{
     prepare, prepare_bulk, FilingRow, OwnerRole, PrepareError, Prepared, Sidecar, TransactionRow,

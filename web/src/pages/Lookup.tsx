@@ -3,6 +3,7 @@ import { getOfficialTrades, getOutcomes, getPrices, getTrades, lookup, type Cand
 import { OfficialTradeTable } from "./Congress";
 import { inShort, kindLabel, oneLine } from "../describe";
 import { FundHoldings } from "../Holdings";
+import { InvestorNotices } from "../InvestorNotices";
 import { Explain, InsightList } from "../ExplainBlocks";
 import { summarizeOfficial, summarizePerson, trackRecord } from "../insights";
 import { RangeSwitch } from "../RangeSwitch";
@@ -161,6 +162,7 @@ function CandidateCard({ c }: { c: Candidate }) {
       {c.kinds.includes("fund") && c.key.startsWith("cik:") && <FundHoldings cik={Number(c.key.slice(4))} />}
 
       {insiderCik !== null && <Patterns cik={insiderCik} />}
+      {insiderCik !== null && <InvestorNotices cik={insiderCik} />}
 
       {c.trades.length > 0 && (
         <>

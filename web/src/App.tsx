@@ -7,6 +7,7 @@ import { Guide } from "./pages/Guide";
 import { History } from "./pages/History";
 import { Lookup } from "./pages/Lookup";
 import { Overview } from "./pages/Overview";
+import { Review } from "./pages/Review";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
 import { useRoute } from "./router";
@@ -20,6 +21,7 @@ const NAV = [
   { path: "/company", label: "Companies" },
   { path: "/congress", label: "Congress" },
   { path: "/history", label: "What happened after" },
+  { path: "/review", label: "Review" },
   { path: "/guide", label: "Guide" },
 ];
 
@@ -57,6 +59,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "How stocks did after each kind of filing, from the first close after it became public, against the S&P 500. Compare each row with the yardstick, not with zero. History, not advice.",
     terms: ["vs_market", "yardstick", "known_on"],
+  },
+  "/review": {
+    title: "Review",
+    intro:
+      "Names the registry could not place on its own, each with the filing that shows it. Nothing is merged by guessing: you pick the right investor or rule one out, copy the line, and the next registry build applies it.",
+    terms: ["cik"],
   },
   "/guide": {
     title: "Guide",
@@ -121,6 +129,7 @@ export function App() {
       {path === "/congress" && <Congress route={route} />}
       {path === "/lookup" && <Lookup route={route} />}
       {path === "/history" && <History />}
+      {path === "/review" && <Review route={route} />}
       {path === "/guide" && <Guide route={route} />}
       {path === "/settings" && <Settings />}
       {!known && <div className="notice">No such page.</div>}

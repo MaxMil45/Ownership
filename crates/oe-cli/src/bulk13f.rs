@@ -15,6 +15,8 @@ pub const DEFAULT_LAST: usize = 5;
 pub struct Args13f {
     /// The newest this many data sets; `None` with `all`.
     pub last: Option<usize>,
+    /// Only data sets that end in this year or later (`--since 2020`).
+    pub since: Option<i32>,
     pub dir: PathBuf,
     pub no_load: bool,
     pub dry_run: bool,
@@ -29,6 +31,7 @@ pub struct Args13f {
 pub fn parse_args(args: &[String]) -> Result<Args13f, String> {
     let mut a = Args13f {
         last: Some(DEFAULT_LAST),
+        since: None,
         dir: PathBuf::from(DEFAULT_DIR),
         no_load: false,
         dry_run: false,
@@ -48,6 +51,15 @@ pub fn parse_args(args: &[String]) -> Result<Args13f, String> {
                 a.last = Some(n);
             }
             "--all" => a.last = None,
+            "--since" => {
+                let y: i32 = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|y| (2013..=2100).contains(y))
+                    .ok_or("--since needs a year such as 2020")?;
+                a.since = Some(y);
+                a.last = None;
+            }
             "--dir" => a.dir = super::args::folder(&mut it, "--dir")?,
             "--no-load" => a.no_load = true,
             "--dry-run" => a.dry_run = true,
@@ -80,6 +92,9 @@ fn plan(a: &Args13f) -> Result<Vec<(DataSet, String)>, String> {
     } else {
         list_online()?
     };
+    if let Some(y) = a.since {
+        listed.retain(|(ds, _)| ds.end.ymd().0 >= y);
+    }
     if let Some(n) = a.last {
         let skip = listed.len().saturating_sub(n);
         listed.drain(..skip);
@@ -124,6 +139,31 @@ fn download(_url: &str, _path: &std::path::Path) -> Result<u64, String> {
     Err("this build has no network support".into())
 }
 
+/// Data sets loaded before the positions are rebuilt for them: one
+/// database transaction per batch keeps each rebuild a manageable size.
+const REBUILD_EVERY: usize = 6;
+
+fn rebuild(c: &mut oe_store::Client, touched: &[String], full: bool) -> Result<(), String> {
+    let t = std::time::Instant::now();
+    let b = if full {
+        oe_store::rebuild_positions(c)
+    } else {
+        oe_store::rebuild_positions_for(c, touched)
+    }
+    .map_err(|e| e.to_string())?;
+    println!(
+        "positions rebuilt{} in {:.0} s: {} position(s) of {} manager(s) over {} quarter(s); {} value(s) filed in the wrong unit put right, {} share count(s) that cannot be right left out of company totals",
+        if full { "" } else { " for the managers and quarters of these data sets" },
+        t.elapsed().as_secs_f64(),
+        b.positions,
+        b.managers,
+        b.periods,
+        b.rescaled,
+        b.suspect
+    );
+    Ok(())
+}
+
 pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
     let a = parse_args(argv)?;
     let sets = plan(&a)?;
@@ -156,6 +196,8 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
     };
     let mut index = None;
     let mut loaded_any = false;
+    // The data sets whose positions need rebuilding.
+    let mut touched: Vec<String> = Vec::new();
     for (ds, url) in &sets {
         let path = a.dir.join(ds.file_name());
         if !path.exists() {
@@ -205,6 +247,9 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
             let value: f64 = read.holdings.iter().map(|h| h.value).sum();
             let r = oe_store::load_data_set(c, ds, &source, &read, &links, &idx.sec_only)
                 .map_err(|e| e.to_string())?;
+            if !r.already_loaded || a.relink {
+                touched.push(ds.name.clone());
+            }
             if r.already_loaded && a.relink {
                 let rl = oe_store::relink_data_set(c, ds, &read, &links, &idx.sec_only)
                     .map_err(|e| e.to_string())?;
@@ -230,26 +275,77 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
             }
         }
         println!("{line} ({:.0} s)", t.elapsed().as_secs_f64());
+        // Positions exist already (an empty database is built once at the end).
+        if touched.len() >= REBUILD_EVERY && !a.rebuild {
+            if let Some(c) = client.as_mut() {
+                let built = !oe_store::f13_periods(c)
+                    .map_err(|e| e.to_string())?
+                    .is_empty();
+                if built {
+                    rebuild(c, &touched, false)?;
+                    touched.clear();
+                }
+            }
+        }
     }
     if let Some(c) = client.as_mut() {
         let empty = oe_store::f13_periods(c)
             .map_err(|e| e.to_string())?
             .is_empty();
+        // What is left of the last batch; or everything, when asked or
+        // when nothing is built yet (the full rebuild redoes every quarter,
+        // half an hour with years of history).
+        if !touched.is_empty() || a.rebuild || empty {
+            rebuild(c, &touched, a.rebuild || empty)?;
+        }
         if loaded_any || a.rebuild || empty {
-            let t = std::time::Instant::now();
-            let b = oe_store::rebuild_positions(c).map_err(|e| e.to_string())?;
-            println!(
-                "positions rebuilt in {:.0} s: {} position(s) of {} manager(s) over {} quarter(s); {} value(s) filed in the wrong unit put right, {} share count(s) that cannot be right left out of company totals",
-                t.elapsed().as_secs_f64(),
-                b.positions,
-                b.managers,
-                b.periods,
-                b.rescaled,
-                b.suspect
-            );
             println!("run `oe people-index` so the managers can be searched by name");
         }
     }
+    Ok(())
+}
+
+/// `oe f13-families [--dir data/13f]`: reads the other managers (who reports
+/// whose holdings) from the kept 13F data-set zips into the ledger. Needs the
+/// data sets loaded first; safe to repeat. Run `oe registry-build` after.
+pub fn f13_families(argv: &[String]) -> Result<(), String> {
+    let mut dir = PathBuf::from(DEFAULT_DIR);
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => dir = PathBuf::from(it.next().ok_or("--dir needs a folder")?),
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let mut zips: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "zip"))
+        .collect();
+    zips.sort();
+    let (mut read, mut added) = (0usize, 0usize);
+    for z in &zips {
+        let bytes = std::fs::read(z).map_err(|e| format!("{}: {e}", z.display()))?;
+        let rows = oe_bulk::f13::read_other_managers(&bytes)
+            .map_err(|e| format!("{}: {e}", z.display()))?;
+        let (r, a) =
+            oe_store::load_other_managers(&mut client, &rows).map_err(|e| e.to_string())?;
+        println!(
+            "{}: {r} other managers, {a} new",
+            z.file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default()
+        );
+        read += r;
+        added += a;
+    }
+    println!(
+        "{} data sets: {read} other managers read, {added} new",
+        zips.len()
+    );
     Ok(())
 }
 
@@ -272,6 +368,9 @@ mod tests {
         assert_eq!(p.last, Some(2));
         assert!(p.offline && p.dry_run && !p.no_load);
         assert_eq!(parse_args(&a(&["--all"])).unwrap().last, None);
+        let y = parse_args(&a(&["--since", "2020"])).unwrap();
+        assert_eq!((y.since, y.last), (Some(2020), None));
+        assert!(parse_args(&a(&["--since", "1999"])).is_err());
         let r = parse_args(&a(&["--relink"])).unwrap();
         assert!(r.relink && r.offline, "relinking reads the zips on disk");
         assert!(parse_args(&a(&["--last", "0"])).is_err());

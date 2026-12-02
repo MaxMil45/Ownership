@@ -195,6 +195,99 @@ pub fn read_data_set(zip_bytes: &[u8]) -> Result<Read13f, BulkError> {
     read_tables(&sub, &cover, &summary, &info)
 }
 
+// ---------------------------------------------------------------------------
+// Other managers (fund families)
+
+/// How another manager is named in a filing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtherKind {
+    /// Cover page (`OTHERMANAGER`): this manager's holdings are reported by
+    /// that other manager (13F notice or combination report).
+    ReportedBy,
+    /// Summary page (`OTHERMANAGER2`): that other manager's holdings are
+    /// included in this filing.
+    Included,
+}
+
+impl OtherKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OtherKind::ReportedBy => "reported_by",
+            OtherKind::Included => "included",
+        }
+    }
+}
+
+/// One other manager a 13F names. Name and SEC number only (never the file
+/// numbers' owners' addresses; the tables have none).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OtherManager {
+    pub accession: String,
+    pub kind: OtherKind,
+    /// The order in the filing, from 1.
+    pub sequence: i32,
+    pub cik: Option<u64>,
+    pub name: String,
+}
+
+/// The two tables' texts (`OTHERMANAGER.tsv`, `OTHERMANAGER2.tsv`; either may
+/// be empty) into other managers.
+pub fn read_other_manager_tables(
+    reported_by: &str,
+    included: &str,
+) -> Result<Vec<OtherManager>, BulkError> {
+    let mut out = Vec::new();
+    for (text, name, kind) in [
+        (reported_by, "OTHERMANAGER", OtherKind::ReportedBy),
+        (included, "OTHERMANAGER2", OtherKind::Included),
+    ] {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let t = Tsv::new(text, name)?;
+        let (acc, cik, nm, seq) = (
+            t.col("ACCESSION_NUMBER", name)?,
+            t.col("CIK", name)?,
+            t.col("NAME", name)?,
+            t.opt("SEQUENCENUMBER"),
+        );
+        let mut counter: HashMap<String, i32> = HashMap::new();
+        for row in t.flatten() {
+            let a = field(&row, Some(acc)).to_string();
+            if a.is_empty() {
+                continue;
+            }
+            let n = counter.entry(a.clone()).or_insert(0);
+            *n += 1;
+            let sequence = field(&row, seq).parse::<i32>().unwrap_or(*n);
+            out.push(OtherManager {
+                accession: a,
+                kind,
+                sequence,
+                cik: field(&row, Some(cik))
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|c| *c > 0),
+                name: field(&row, Some(nm)).to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The other managers of one data-set zip. A zip without the tables gives
+/// none.
+pub fn read_other_managers(zip_bytes: &[u8]) -> Result<Vec<OtherManager>, BulkError> {
+    let a = zip::Archive::open(zip_bytes)?;
+    let text = |name: &str| -> Result<String, BulkError> {
+        match a.find(name) {
+            Some(e) => Ok(String::from_utf8_lossy(&a.read(e)?).into_owned()),
+            None => Ok(String::new()),
+        }
+    };
+    read_other_manager_tables(&text("OTHERMANAGER.tsv")?, &text("OTHERMANAGER2.tsv")?)
+}
+
 /// A header-indexed view of one tab-separated text, read line by line (the
 /// information table has millions of rows; nothing is copied up front).
 struct Tsv<'a> {
@@ -471,6 +564,28 @@ mod tests {
         0000000001-22-000001\t4\tOLD CO\tCOM\t000000BB2\tBBG000000001\t7\t100\tSH\t\tSOLE\t\t100\t0\t0\n\
         0000000002-26-000002\t5\tOTHER INC\tCL A\t000000CC3\t\tx\t1\tSH\t\tSOLE\t\t1\t0\t0\n\
         0000000009-26-000009\t6\tNO FILING\tCOM\t000000DD4\t\t1\t1\tSH\t\tSOLE\t\t1\t0\t0\n";
+
+    #[test]
+    fn other_managers_come_from_both_tables() {
+        let cover = "ACCESSION_NUMBER\tOTHERMANAGER_SK\tCIK\tFORM13FFILENUMBER\tCRDNUMBER\tSECFILENUMBER\tNAME\n\
+            0000000001-26-000001\t9\t0000001234\t028-1\t\t\tReporter Capital\n\
+            0000000001-26-000001\t10\t\t028-2\t\t\tNo Number LLC\n\
+            \tbad\n";
+        let incl = "ACCESSION_NUMBER\tSEQUENCENUMBER\tCIK\tFORM13FFILENUMBER\tCRDNUMBER\tSECFILENUMBER\tNAME\n\
+            0000000002-26-000002\t4\t0000005678\t028-3\t\t\tIncluded Adviser Inc\n";
+        let r = read_other_manager_tables(cover, incl).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(
+            (r[0].kind, r[0].cik, r[0].sequence),
+            (OtherKind::ReportedBy, Some(1234), 1)
+        );
+        assert_eq!((r[1].cik, r[1].sequence), (None, 2));
+        assert_eq!(
+            (r[2].kind, r[2].cik, r[2].sequence),
+            (OtherKind::Included, Some(5678), 4)
+        );
+        assert!(read_other_manager_tables("", "").unwrap().is_empty());
+    }
 
     #[test]
     fn data_set_names_and_links() {

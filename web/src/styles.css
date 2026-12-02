@@ -852,3 +852,16 @@ ul.srcs li.old {
   height: 100%;
   background: var(--s1);
 }
+
+/* Review page */
+.review-item h3 { margin: 0 0 0.25rem; }
+.candidates { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.candidate { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #d0d7de); border-radius: 6px; flex-wrap: wrap; }
+.candidate.chosen-link { border-color: var(--accent, #1f6feb); }
+.candidate.chosen-split { border-style: dashed; }
+.candidate .actions { display: flex; gap: 0.5rem; }
+.candidate button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+.decision { margin-top: 0.75rem; display: grid; gap: 0.5rem; }
+.decision label { display: grid; gap: 0.25rem; font-size: 0.9em; }
+.decision input { font: inherit; padding: 0.35rem 0.5rem; }
+pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pre; border: 1px solid var(--border, #d0d7de); border-radius: 6px; }

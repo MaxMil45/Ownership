@@ -10,6 +10,7 @@ import { TradeChart } from "../TradeChart";
 import { EventList } from "../EventList";
 import { CompanyHolders } from "../Holdings";
 import { HolderView } from "../HolderView";
+import { OwnershipOverTime } from "../OwnershipOverTime";
 import { count, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
 import { ExternalLink, Loaded } from "../ui";
@@ -60,6 +61,7 @@ function CompanySearch() {
           <li key={c.cik}>
             <a href={hashFor("/company", { cik: String(c.cik) })}>{c.name}</a>
             {c.ticker ? ` (${c.ticker})` : ""} <span className="muted">CIK {c.cik}</span>
+            {c.former_name && <span className="muted"> · formerly {c.former_name}</span>}
           </li>
         ))}
       </ul>
@@ -99,6 +101,15 @@ export function Company({ route }: { route: Route }) {
                 {c.name}
                 {c.ticker ? ` (${c.ticker})` : ""}
               </h2>
+              {c.former_names && c.former_names.length > 0 && (
+                <div className="sub">
+                  Formerly{" "}
+                  {c.former_names
+                    .slice(0, 4)
+                    .map((f) => `${f.name}${f.to ? ` (until ${f.to.slice(0, 7)})` : ""}`)
+                    .join("; ")}
+                </div>
+              )}
               <div className="sub">
                 CIK {c.cik} ·{" "}
                 {c.filings > 0
@@ -184,6 +195,8 @@ export function Company({ route }: { route: Route }) {
             <HolderView cik={c.cik} />
 
             <CompanyHolders cik={c.cik} />
+
+            <OwnershipOverTime cik={c.cik} />
 
             {members.data && members.data.total > 0 && (
               <div className="card">

@@ -141,7 +141,14 @@ impl Building {
 const EASTERN_DAY: &str = "(f.accepted_at AT TIME ZONE 'America/New_York')::date::text";
 
 /// Empties and rebuilds the name index from the ledger, in one transaction.
-pub fn build_people_index(client: &mut Client) -> Result<PeopleIndexReport, StoreError> {
+///
+/// `splits` are reviewed `split` corrections (`registry/corrections.tsv`),
+/// pairs of identity keys in either order: a `holder:` name is not joined to
+/// a CIK it is split from.
+pub fn build_people_index(
+    client: &mut Client,
+    splits: &std::collections::HashSet<(String, String)>,
+) -> Result<PeopleIndexReport, StoreError> {
     crate::db::check_schema(client)?;
     let mut report = PeopleIndexReport::default();
     let mut all: HashMap<String, Building> = HashMap::new();
@@ -268,8 +275,17 @@ pub fn build_people_index(client: &mut Client) -> Result<PeopleIndexReport, Stor
         .collect();
     for hk in holder_keys {
         let tokens = &hk["holder:".len()..];
-        if let Some([target]) = by_name.get(tokens).map(Vec::as_slice) {
-            let target = target.clone();
+        // A reviewed split removes that CIK from the candidates for this name.
+        let open: Vec<&String> = by_name
+            .get(tokens)
+            .map(|v| {
+                v.iter()
+                    .filter(|t| !splits.contains(&(hk.clone(), (*t).clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let [target] = open.as_slice() {
+            let target = (*target).clone();
             if let Some(b) = all.remove(&hk) {
                 all.get_mut(&target).expect("listed above").absorb(b);
                 report.holders_joined += 1;

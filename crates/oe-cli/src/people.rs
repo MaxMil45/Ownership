@@ -13,12 +13,18 @@ fn connect() -> Result<oe_store::Client, String> {
 }
 
 pub fn people_index(argv: &[String]) -> Result<(), String> {
-    if let Some(a) = argv.first() {
-        return Err(format!("unexpected argument {a:?}"));
+    let mut file = crate::registrycmd::CORRECTIONS.to_string();
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--corrections" => file = it.next().ok_or("--corrections needs a file")?.clone(),
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
     }
+    let splits = oe_store::split_pairs(&crate::registrycmd::load_corrections(&file)?);
     let mut client = connect()?;
     let started = std::time::Instant::now();
-    let r = oe_store::build_people_index(&mut client).map_err(|e| e.to_string())?;
+    let r = oe_store::build_people_index(&mut client, &splits).map_err(|e| e.to_string())?;
     println!(
         "name index rebuilt in {:.0} s: {} candidates, {} tokens, {} names \
          (from {} insider, {} 13D/G holder and {} contest-filer name rows, {} members of Congress, {} 13F manager names; {} holders without a CIK joined to their CIK by name)",

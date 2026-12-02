@@ -1,0 +1,130 @@
+# ADR 0013: The investor registry
+
+Status: accepted (2026-12-02), first slice (plan P4). Plan: `docs/plans/phase-2-investor-registry.md`.
+
+## Decision
+
+One investor id over the name index's candidates (`people_candidate`), built only from evidence, with every link
+explained. All derived: `oe registry-build` empties and fills the tables in one transaction (migration
+`0018_registry`; the plan called it `0013`, the number was taken). Run `oe people-index` first.
+
+- **Id** = `inv:` + the anchor identity (`inv:cik:1067983`, `inv:bioguide:P000197`, `inv:holder:<name tokens>`), so a
+  rebuild never changes an id. A person's or company's SEC number is the anchor because the SEC states it.
+- **Rules** (versioned in the link row): `registry.same_cik@1` (tier A: one SEC number is one investor across
+  Forms 3/4/5, 13D/G, 13F, contests), `registry.bioguide@1` (A), `registry.holder_name@1` (tier B: a 13D/G
+  reporting person that is not an individual and gave no number joins the one investor whose filed names equal its
+  name tokens; two or more: not joined, one `review_item`), `registry.correction@1` (tier R), and tier S for an
+  identity that stands alone. Never linked by rule: individuals in a 13D/G group, similar names, relatives, text in
+  footnotes. The aliases come from the filed names and the SEC's former names (`registry.sec_former_name@1`).
+- **Kind** (person or organisation) with the signal that decided it (`kind_by`): official, 13F manager, 13D/G
+  person type, entity words in the name, contest filer, else insider default.
+- **Corrections** are a reviewed file, `registry/corrections.tsv` (`link` / `split`, two identities, a proof that is
+  an accession number or an https://www.sec.gov/ address, reviewer, date, note); a line without a proof fails the
+  build. A `link` keeps the older investor's id and records a redirect (`investor_redirect`), so old ids still
+  resolve; a `split` stops a name join. Corrections naming an identity the registry lacks are reported, not applied.
+- Surfaces: `oe investor <id|key>`, `GET /v1/investor?id=`. No address, CUSIP or birth data in any table (database
+  test).
+
+## Measured (2026-12-02, full history)
+
+204,004 investors from 209,497 identities in 17 s: 184,281 same-CIK, 12,770 Bioguide, 5,493 name joins at tier B,
+6,953 standing alone; 222,015 aliases (1,546 SEC former names); 1 item for review; kinds: 148,478 insiders default
+to person (a trust filing as an insider may still be an organisation), 17,429 organisations by name words.
+
+## Addendum 1 (2026-12-02): relationships (plan P5, first part)
+
+Migration `0019_relationships`, table `investor_relationship` (derived, rebuilt by `oe registry-build` after the
+investors; pairs stored once, `from_investor < to_investor` in byte order, tier B = stated in a filing, the
+latest filing as proof, filing count, first and last day). A relationship is never identity: the two stay two
+investors. Rules: `registry.joint_filer@1` (owners of one Form 3/4/5; filings with more than 12 owners left out),
+`registry.group_member@1` (13D/G persons that tick box a, "member of a group"; box b disclaims a group and is not
+read as one), `registry.co_reporter@1` (persons of one 13D/G; more than 30 persons left out). A 13D/G person is
+resolved by its SEC number or by its name tokens; individuals without a number are not in the name index and stay
+unresolved. Shown in `oe investor` and `GET /v1/investor` (up to 100, most filings first).
+
+Measured: 126,156 relationships (70,353 joint filer, 6,593 group member, 49,210 co-reporter), 62 filings left out
+for size, 19,524 13D/G persons without an identity. Berkshire Hathaway: Warren Buffett (190 joint filings), National
+Indemnity, GEICO, and its insurance and pension-trust subsidiaries as co-reporters.
+
+## Addendum 2 (2026-12-02): 13F fund families
+
+`oe f13-families` reads the two other-manager tables of every kept 13F data-set zip (`OTHERMANAGER` = cover page,
+`OTHERMANAGER2` = summary page; name and SEC number only; `oe_bulk::f13::read_other_managers`) into the
+append-only `f13_other_manager` (migration `0020_f13_other_manager`; rows of filings not loaded are skipped; safe to
+repeat). Relationship kind `reports_for`, tier B, with a direction (`investor_relationship.parent`: the investor
+whose 13F reports contain the other's holdings): `registry.f13_included_manager@1` (the summary page lists the
+other managers whose holdings the filing includes: the filer is the parent) and `registry.f13_notice@1` (the
+cover page lists the managers that report this filer's holdings, on a 13F notice or combination report: the
+listed manager is the parent). A manager named by SEC number that the name index does not know becomes an
+investor too (`kind_by` `13f_named_manager`, tier A same-number link), since the family is the point; managers
+named without a number stay unlinked (matching them by name is a tier-C suggestion, not done). Direction shows in
+`oe investor` ("13F: reports for ..." / "reported by ...") and `GET /v1/investor` (`other_is_parent`).
+
+Measured (23 data sets, 2020 Q1 to 2024): 168,109 other-manager rows (68,204 filings), 104,342 with a number;
+9,465 fund-family pairs; 823 new investors; 63,615 rows without a number (5,217 names) unlinked. JPMorgan Chase
+reports for its asset-management, securities and trust subsidiaries in 29 filings.
+
+## Addendum 3 (2026-12-02): Form 144 sellers and Item 408 people
+
+`oe_store::mentions` (run inside `oe registry-build`, before the registry is written) ties the name a filing gives
+next to a company to the insider the SEC already knows. Identities `f144:<company CIK>:<name tokens>` and
+`i408:<company CIK>:<name tokens>`, links tier B with the filing as proof: `registry.f144_filer_cik@1` (the Form 144's
+filer number is a Form 3/4/5 owner of the same company: the SEC states the number, spelling does not matter),
+`registry.f144_insider@1` and `registry.i408_insider@1` (the name tokens equal those of exactly one Form 3/4/5 owner of the
+same company). Two filer numbers or two owners with the name: a `review_item`, no link. Names of more than 8 words
+(a title, a sentence) are not names. Nothing is matched across companies or by similar spelling.
+
+Measured (2026-12-02): of 33,389 distinct Form 144 seller names per company, 27,527 tie to an insider by the filer's
+number and 9 more by name (the number settles nearly all); of the Item 408 people, 4,751 tie by name; 43 + 3
+for review, 6,152 not matched (people who never filed a Form 3/4/5 for that company, and trusts). A spot check of 14
+links read right. The identities make "Form 144 notices and plan adoptions on the insider's profile" possible; the
+pages do not show them yet.
+
+Shown (2026-12-02): `oe_store::investor_notices` finds an investor's Form 144 notices and Item 408 plans through
+the `f144:` / `i408:` identities (newest first, 50 of each), `GET /v1/investor/notices?id=`, and the profile page's
+"Planned sales (Form 144)" and "Trading plans named in reports (Item 408)" sections (`web/src/InvestorNotices.tsx`),
+each line with the SEC filing as proof and a note that the match is by the filer's number or an exact name at the
+same company. A tagged termination date after the report was filed is shown as the plan's planned end ("set the plan
+to end on"), not as an ending. Amounts are as filed (one 2023 plan states 576,047,000 securities: shown as filed).
+
+Still open in P5: tier-B links of Form 144 sellers and Item 408 plan
+holders to insiders (`registry.f144_insider@1`, `registry.i408_insider@1`).
+
+## Addendum 4 (2026-12-02): the review page (plan P6, first part) and fixes found in review
+
+**Questions, not guesses.** Everything the rules would not decide on their own is a `review_item`, now with the filing
+that shows the name (`evidence_accession`, migration `0021_review_evidence`): a 13D/G name without an SEC number that
+fits several investors, a Form 144 seller or an Item 408 person whose name fits several Form 3/4/5 owners of the company,
+and Form 144 notices under one name with two different owner filer numbers. Before this change the first kind never
+reached the queue (the name index had already kept those names apart and the registry skipped them): 1 item became
+571 on the real data (528 13D/G names, 40 filer-number conflicts, 3 Item 408 names).
+
+**Decisions stay lines in the repository.** The page (`#/review`, `GET /v1/review`, read only) shows each question with
+its candidates (name, kind, filings, years, a link to the profile) and the filing. The reviewer picks "This is the one"
+(`link`) or "Not this one" (`split`); the page writes the exact line for `registry/corrections.tsv` to copy (proof
+prefilled with the filing, reviewer remembered in the browser, a line without a proof is never offered). The server
+never writes the file: a web request that edits a repository file is a larger risk than one copy and paste, and the
+diff of the file is the review. The next build applies the line and the question disappears: a `link` closes it, a
+`split` removes one candidate (one left is still shown until it is accepted or ruled out; none left closes it).
+
+**What a correction can do now.**
+* `link` of a notice or report identity (`f144:...`, `i408:...`) to an insider (`cik:N`) attaches it as
+  `registry.correction@1`, tier R, with the proof (it does not merge investors).
+* `split` works in either order, also for the Form 144 / Item 408 rules, and for a 13D/G name that the name index would
+  join to a CIK by name: `oe people-index` reads the corrections file too (`--corrections`), so a split also keeps the
+  name apart in `oe lookup`. Run `oe people-index` and then `oe registry-build` after a split of a 13D/G name.
+
+**Fixes from the code review of the same day.** Company ownership over time stops at the newest complete quarter (a
+quarter still being filed made every manager that had not reported look like a seller); `registry-build` empties
+`investor_relationship` in the same transaction as the registry (a failed relationship build leaves none rather than
+ids that no longer exist); `TRUSTEE` no longer makes a name an organisation; the notices of a merged investor id
+resolve; `update.ps1` no longer cuts `registry-build` short with `Select-Object -First 1`; numbers in the new JSON are
+finite or `null`.
+
+Still open for P6: tier-C suggestions beyond exact names (middle initials: 6,152 Form 144 / Item 408 names found
+nobody), a decision history on the page, House members linked to officers.
+
+## Not in this slice
+
+House members linked to officers (reviewed, tier C only), tier-C suggestions beyond the exact-name ambiguity, registry use in the study (links only from
+their own `known_on`).

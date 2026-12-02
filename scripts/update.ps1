@@ -128,12 +128,18 @@ try {
     Say "checking for a new Form 13F data set"
     & $oe bulk-13f | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) { Say "13F data sets: not updated (see above); the rest goes on" }
+    Say "13F fund families (other managers)"
+    & $oe f13-families | Select-Object -Last 1
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding | Select-Object -Last 1
     Say "industry codes of held companies (fund pages)"
     & $oe sic-codes | Select-Object -Last 1
+    Say "former company names (search and company pages)"
+    & $oe aliases | Select-Object -Last 1
     Say "rebuilding the name index"
     & $oe people-index
+    Say "investor registry"
+    & $oe registry-build | Select-Object -Last 40
 
     if ($failed.Count -eq 0) {
         Set-Content $stateFile $b

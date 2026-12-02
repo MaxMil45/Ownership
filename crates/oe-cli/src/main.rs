@@ -1,6 +1,8 @@
 //! `oe`: command-line tool for the ownership engine.
 
 mod alerts;
+#[cfg(feature = "db")]
+mod aliascmd;
 mod args;
 #[cfg(feature = "db")]
 mod bulk13f;
@@ -25,6 +27,8 @@ mod officials_db;
 mod people;
 #[cfg(feature = "net")]
 mod periodic;
+#[cfg(feature = "db")]
+mod registrycmd;
 #[cfg(feature = "db")]
 mod seccompanies;
 #[cfg(feature = "db")]
@@ -113,10 +117,23 @@ USAGE:
         A member of Congress by name: terms, committees, and the House periodic
         transaction reports they filed, with links (DATABASE_URL).
 
-    oe people-index
+    oe people-index [--corrections registry/corrections.tsv]
         Rebuild the name index from the ledger (Form 3/4/5 owners, 13D/G holders,
         contested-proxy filers, members of Congress; ADR 0010). Run after loading new
-        filings. The index is derived, not part of the ledger.
+        filings. A reviewed `split` in the corrections file keeps a name from joining a CIK.
+        The index is derived, not part of the ledger.
+
+    oe f13-families [--dir data/13f]
+        Read who reports whose holdings from the kept 13F zips (fund families). Run after
+        `oe bulk-13f`; safe to repeat.
+
+    oe registry-build [--corrections registry/corrections.tsv]
+        One investor id over the name index, with every link explained (ADR 0013). Run after
+        `oe people-index`.
+
+    oe investor <inv:cik:N | cik:N | bioguide:ID>
+        What the registry knows about one investor: links with rule, tier and proof, names,
+        relationships.
 
     oe lookup <name>
         Who is this name in the ledger: candidates (never merged), each with its identifier,
@@ -191,6 +208,11 @@ USAGE:
         (DATABASE_URL). Filing dates only, numbers to two decimals; see ADR 0008. Needs
         OE_USER_AGENT unless --offline.
 
+    oe aliases [--offline]
+        The former names of companies (formerNames of the SEC's filing list of each company,
+        shared with `oe sic-codes`), so an old name finds the company in search (Facebook finds
+        Meta Platforms) and company pages say what it was called.
+
     oe sic-codes [--offline] [--quarters 2]
         Each held company's SIC code (standard industry classification) and its words, from the
         SEC's filing list of the company (one request each; the lists are kept in
@@ -208,12 +230,13 @@ USAGE:
         Forms 3/4/5 (foreign issuers, ETF trusts), so 13F holdings of them can be linked and they
         get a company page and appear in company search. Run `oe bulk-13f --relink` after it.
 
-    oe bulk-13f [--last 5 | --all] [--dir data/13f] [--no-load] [--dry-run] [--offline] [--rebuild] [--relink]
+    oe bulk-13f [--last 5 | --since 2020 | --all] [--dir data/13f] [--no-load] [--dry-run] [--offline] [--rebuild] [--relink]
         Institutional managers' quarterly holdings from the SEC's Form 13F Data Sets: downloads
         each data set once (about 90 MB) into data/13f/, links holdings to companies by issuer
         name (CUSIPs are used in memory only, never stored), loads them into PostgreSQL and
-        rebuilds each manager's positions per quarter. Default: the newest 5 data sets. Run
-        `oe people-index` afterwards. --relink links the holdings of data sets already loaded
+        rebuilds the positions of the managers and quarters of the data sets loaded (--rebuild redoes
+        every quarter). Default: the newest 5 data sets; --since 2020: every data set ending in 2020
+        or later; --all: back to 2013. Run `oe people-index` afterwards. --relink links the holdings of data sets already loaded
         again from the kept zips (after `oe sec-companies`). Needs OE_USER_AGENT unless --offline.
         See ADR 0012.
 
@@ -361,6 +384,14 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("sic-codes") => siccmd::sic_codes(&args[1..]),
         #[cfg(feature = "db")]
+        Some("aliases") => aliascmd::aliases(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("f13-families") => bulk13f::f13_families(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("registry-build") => registrycmd::registry_build(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("investor") => registrycmd::investor(&args[1..]),
+        #[cfg(feature = "db")]
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
@@ -379,7 +410,11 @@ fn main() -> ExitCode {
         | Some("bulk-13f")
         | Some("sec-companies")
         | Some("shares-outstanding")
-        | Some("sic-codes") => {
+        | Some("sic-codes")
+        | Some("aliases")
+        | Some("f13-families")
+        | Some("registry-build")
+        | Some("investor") => {
             Err("this build has no database support; rebuild with the default `db` feature".into())
         }
         Some("help") | Some("--help") | Some("-h") | None => {
