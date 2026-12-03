@@ -62,7 +62,7 @@ export interface EventItem {
   ticker: string | null;
   headline: string;
   details: string[];
-  people: { cik: number | null; name: string }[];
+  people: { cik: number | null; name: string; investor_id?: string | null }[];
   receipts: { accession: string; form: string | null; url: string }[];
   text: string;
   amount_usd: number | null;
@@ -107,8 +107,23 @@ export interface Receipt {
   filing_date_only: boolean;
 }
 
+export interface RelationshipSummary {
+  total: number;
+  reports_for: number;
+  reported_by: number;
+  group_member: number;
+  joint_filer: number;
+  co_reporter: number;
+  parent_name: string | null;
+}
+
 export interface Candidate {
   key: string;
+  investor_id?: string | null;
+  investor_kind?: string | null;
+  redirected_from?: string | null;
+  linked_keys?: string[];
+  linked_total?: number;
   display_name: string;
   kinds: string[];
   other_names: string[];
@@ -161,7 +176,14 @@ export interface Candidate {
     use_limits: string;
   } | null;
   /** A 13F fund manager: their latest quarter. */
-  fund?: { latest_period: string; latest_filed_on: string; positions: number; value_usd: number } | null;
+  fund?: {
+    cik?: number;
+    latest_period: string;
+    latest_filed_on: string;
+    positions: number;
+    value_usd: number;
+  } | null;
+  relationships?: RelationshipSummary | null;
 }
 
 export interface LookupResponse {
@@ -215,6 +237,7 @@ export interface EventFilter {
   rule?: string;
   ticker?: string;
   cik?: string;
+  investor?: string;
   min_amount?: string;
   q?: string;
   limit?: number;
@@ -644,7 +667,60 @@ export interface InvestorNoticesResponse {
   plans: PlanDisclosure[];
 }
 
-/** Form 144 notices and trading plans of the investor behind an identity key (`cik:123`). */
+export interface InvestorLink {
+  identity: string;
+  rule: string;
+  tier: string;
+  evidence_url: string | null;
+  evidence_accession: string | null;
+  known_on: string | null;
+  note: string;
+}
+
+export interface InvestorRelation {
+  id: string;
+  name: string;
+  kind: string;
+  rule: string;
+  evidence_accession: string;
+  evidence_url: string | null;
+  filings: number;
+  first_on: string | null;
+  last_on: string | null;
+  other_is_parent: boolean | null;
+}
+
+export interface InvestorAlias {
+  name: string;
+  source: string;
+  from: string | null;
+  to: string | null;
+}
+
+export interface InvestorView {
+  id: string;
+  redirected_from: string | null;
+  kind: string;
+  kind_by: string;
+  name: string;
+  first_on: string | null;
+  last_on: string | null;
+  filings: number;
+  identities: { key: string; kinds: string }[];
+  links: InvestorLink[];
+  aliases: InvestorAlias[];
+  relationships: InvestorRelation[];
+}
+
+/** One investor's links, aliases and relationships from the registry. */
+export const getInvestor = (id: string, signal?: AbortSignal) =>
+  request<{ investor: InvestorView | null }>(`/investor?id=${encodeURIComponent(id)}`, { signal });
+
+/** Full profile card directly by investor id (`inv:...`, including redirects) or identity key. */
+export const getInvestorCard = (id: string, signal?: AbortSignal) =>
+  request<{ card: Candidate | null }>(`/investor/card?id=${encodeURIComponent(id)}`, { signal });
+
+/** Form 144 notices and trading plans of the investor behind an identity key (`cik:123` or `inv:...`). */
 export const getInvestorNotices = (key: string, signal?: AbortSignal) =>
   request<InvestorNoticesResponse>(`/investor/notices?id=${encodeURIComponent(key)}`, { signal });
 

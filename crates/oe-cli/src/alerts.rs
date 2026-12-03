@@ -24,6 +24,9 @@ pub struct Sources {
     pub sched13: Option<PathBuf>,
     pub proxy: Option<PathBuf>,
     pub periodic: Option<PathBuf>,
+    /// Include Form 13F fund-position events from PostgreSQL (`--f13`, or
+    /// automatically on `oe alerts --db` when no source flags were named).
+    pub f13: bool,
     /// When set, only these files are read (and the folders are not walked):
     /// `oe follow --alert` passes the filings of the last days, so an alert
     /// pass does not reread every filing ever downloaded.
@@ -40,6 +43,7 @@ impl Sources {
             sched13: existing("data/sched13"),
             proxy: existing("data/proxy"),
             periodic: existing("data/periodic"),
+            f13: false,
             only: None,
         }
     }
@@ -56,6 +60,9 @@ pub struct AlertArgs {
     pub today: Option<Date>,
     /// Give the routine-trader filter the ledger's history (`--db`).
     pub db_history: bool,
+    /// True when `--max-age` or `--today` was explicitly passed (disables
+    /// `loaded_at` freshness anchoring on 13F alerts so replays use `known_on`).
+    pub explicit_age_or_today: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<AlertArgs, String> {
@@ -67,6 +74,7 @@ pub fn parse_args(args: &[String]) -> Result<AlertArgs, String> {
         dry_run: false,
         today: None,
         db_history: false,
+        explicit_age_or_today: false,
     };
     let mut only: Option<Sources> = None;
     let mut it = args.iter();
@@ -79,33 +87,45 @@ pub fn parse_args(args: &[String]) -> Result<AlertArgs, String> {
             "--state" => parsed.state = super::args::file(&mut it, "--state")?,
             "--max-age" => {
                 parsed.selection.max_age_days =
-                    super::args::value(&mut it, "--max-age", "a number of days", |_| true)?
+                    super::args::value(&mut it, "--max-age", "a number of days", |_| true)?;
+                parsed.explicit_age_or_today = true;
             }
             "--include-undated" => parsed.selection.include_undated = true,
             "--dry-run" => parsed.dry_run = true,
             "--db" => parsed.db_history = true,
             "--today" => {
                 let text = it.next().ok_or("--today needs a date such as 2026-11-20")?;
-                parsed.today = Some(super::args::date(text, "2026-11-20")?)
+                parsed.today = Some(super::args::date(text, "2026-11-20")?);
+                parsed.explicit_age_or_today = true;
             }
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
-    // Naming any folder means: only the folders named.
+    // Naming any source means: only the sources named. With `--db` and no
+    // explicit source flags, also include Form 13F fund-position events.
     if let Some(only) = only {
+        if only.f13 {
+            parsed.db_history = true;
+        }
         parsed.sources = only;
+    } else if parsed.db_history {
+        parsed.sources.f13 = true;
     }
     Ok(parsed)
 }
 
-/// Reads one `--form4 <dir>`-style flag into `only` (the folders named so
-/// far). Returns false if `arg` is not a folder flag. Shared by `oe alerts`
-/// and `oe dashboard`.
+/// Reads one `--form4 <dir>`-style flag (or `--f13`) into `only` (the sources
+/// named so far). Returns false if `arg` is not a source flag. Shared by
+/// `oe alerts`, `oe events-build` and `oe dashboard`.
 pub fn source_flag(
     arg: &str,
     it: &mut super::args::Args,
     only: &mut Option<Sources>,
 ) -> Result<bool, String> {
+    if arg == "--f13" {
+        only.get_or_insert_with(Sources::default).f13 = true;
+        return Ok(true);
+    }
     let field: fn(&mut Sources) -> &mut Option<PathBuf> = match arg {
         "--form4" => |s| &mut s.form4,
         "--form144" => |s| &mut s.form144,
@@ -455,6 +475,49 @@ fn ledger_history(
     Err("this build has no database support; leave out --db".into())
 }
 
+#[cfg(feature = "db")]
+fn f13_alerts_from_db(
+    today: Date,
+    max_age_days: i32,
+    use_loaded_freshness: bool,
+) -> Result<(Vec<Alert>, String), String> {
+    super::fund_events::alerts_from_db(today, max_age_days, use_loaded_freshness)
+}
+
+#[cfg(not(feature = "db"))]
+fn f13_alerts_from_db(
+    _today: Date,
+    _max_age_days: i32,
+    _use_loaded_freshness: bool,
+) -> Result<(Vec<Alert>, String), String> {
+    Err("this build has no database support; leave out --f13 and --db".into())
+}
+
+#[cfg(feature = "db")]
+fn enrich_with_registry(
+    alerts: &mut [Alert],
+    watchlist: Option<&mut Watchlist>,
+) -> Result<(), String> {
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "--db needs DATABASE_URL (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    super::fund_events::enrich_alert_investors(&mut client, alerts)?;
+    if let Some(w) = watchlist {
+        if !w.investors.is_empty() {
+            super::fund_events::resolve_watchlist_investors(&mut client, w)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "db"))]
+fn enrich_with_registry(
+    _alerts: &mut [Alert],
+    _watchlist: Option<&mut Watchlist>,
+) -> Result<(), String> {
+    Err("this build has no database support; leave out --db".into())
+}
+
 fn read_watchlist(path: &Path) -> Result<Watchlist, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let w = Watchlist::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -478,14 +541,34 @@ pub struct RunReport {
 /// (`OE_DISCORD_WEBHOOK_URL`, `OE_ALERT_WEBHOOK_URL`); with none, alerts are
 /// printed and recorded as delivered to `console`.
 pub fn run(args: &AlertArgs) -> Result<RunReport, String> {
-    let watchlist = args.watchlist.as_deref().map(read_watchlist).transpose()?;
-    let (alerts, summary) = build_alerts(&args.sources, args.db_history)?;
-    for line in &summary {
-        println!("{line}");
-    }
+    let mut watchlist = args.watchlist.as_deref().map(read_watchlist).transpose()?;
     let today = args
         .today
         .unwrap_or_else(|| eastern_date_from_unix(now_unix()));
+    let (mut alerts, mut summary) = build_alerts(&args.sources, args.db_history)?;
+    if args.sources.f13 {
+        let (f13_alerts, note) = f13_alerts_from_db(
+            today,
+            args.selection.max_age_days,
+            !args.explicit_age_or_today,
+        )?;
+        summary.push(note);
+        alerts.extend(f13_alerts);
+    }
+    if args.db_history {
+        enrich_with_registry(&mut alerts, watchlist.as_mut())?;
+    } else if let Some(w) = &watchlist {
+        for inv in &w.investors {
+            if !inv.starts_with("inv:cik:") {
+                eprintln!(
+                    "watchlist warning: investor {inv:?} needs `--db` to resolve against the registry"
+                );
+            }
+        }
+    }
+    for line in &summary {
+        println!("{line}");
+    }
     let mut log = if args.dry_run {
         SentLog::in_memory()
     } else {

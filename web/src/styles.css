@@ -876,3 +876,22 @@ pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pr
 .tag.action-link { border-color: var(--buy); color: var(--buy); }
 .tag.action-split { border-style: dashed; }
 .tag.warn { border-color: var(--sell); color: var(--sell); }
+
+/* Investor registry panel (relationships + why these are linked) */
+.investor-panel { margin-top: 1.25rem; padding-top: 0.75rem; border-top: 1px solid var(--grid); }
+.investor-meta { font-size: 0.9em; margin-bottom: 0.35rem; }
+.investor-section { margin-top: 0.75rem; }
+.rel-group { margin-bottom: 0.75rem; }
+.rel-group h3 { margin: 0.6rem 0 0.15rem; }
+.rel-blurb { margin: 0 0 0.35rem; font-size: 0.9em; }
+.rel-list { margin: 0.25rem 0 0.35rem; padding-left: 18px; }
+.link-btn { background: none; border: 0; padding: 2px 0; color: var(--accent, var(--s1)); cursor: pointer; font: inherit; font-size: 0.9em; text-decoration: underline; }
+.why-linked { margin-top: 0.75rem; }
+.why-linked summary { cursor: pointer; font-weight: 600; font-size: 0.95em; }
+.link-evidence { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.5rem; }
+.link-evidence li { padding-top: 0.4rem; border-top: 1px solid var(--grid); }
+.link-evidence li:first-child { padding-top: 0; border-top: none; }
+.tag.tier-A { border-color: var(--s1); color: var(--s1); }
+.tag.tier-B { border-color: var(--s2); color: var(--s2); }
+.tag.tier-R { border-color: var(--buy); color: var(--buy); }
+.tag.tier-S { border-style: dashed; }

@@ -1,5 +1,5 @@
 import type { EventItem } from "./api";
-import { money, percent, ruleColor, ruleLabel } from "./format";
+import { money, percent, ruleColor, ruleLabel, ruleRound } from "./format";
 import { explainRule } from "./explain";
 import { hashFor } from "./router";
 import { ExternalLink } from "./ui";
@@ -14,7 +14,13 @@ export function EventList({ events }: { events: EventItem[] }) {
           <summary>
             <span className="muted">{e.known_on ?? "?"}</span>
             <span className="rule">
-              <i className="sw" style={{ background: ruleColor(e.rule_id) }} />
+              <i
+                className="sw"
+                style={{
+                  background: ruleColor(e.rule_id),
+                  borderRadius: ruleRound(e.rule_id) ? "50%" : undefined,
+                }}
+              />
               {ruleLabel(e.rule_id)}
             </span>
             <span>{e.headline}</span>
@@ -37,7 +43,15 @@ export function EventList({ events }: { events: EventItem[] }) {
                 {e.people.slice(0, 8).map((p, i) => (
                   <span key={`${p.name}-${i}`}>
                     {i > 0 ? ", " : "Who: "}
-                    <a href={hashFor("/lookup", { name: p.name })}>{p.name}</a>
+                    <a
+                      href={
+                        p.investor_id
+                          ? hashFor("/lookup", { id: p.investor_id })
+                          : hashFor("/lookup", { name: p.name })
+                      }
+                    >
+                      {p.name}
+                    </a>
                   </span>
                 ))}
                 {e.people.length > 8 ? ` and ${e.people.length - 8} more` : ""}

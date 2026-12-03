@@ -1,0 +1,4 @@
+identity_a	identity_b	verdict	rule_hint	proof	note
+# Hand-checked gold sample for Phase 2 quality checks (oe registry-score).
+# verdict: same | different | unsure. proof (optional): SEC accession number or SEC / House Clerk / Bioguide URL.
+# Keep notes free of addresses, CUSIPs, or personal details. Draw a local worksheet with `oe registry-sample`.

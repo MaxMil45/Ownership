@@ -6,6 +6,7 @@ import {
   appPath,
   asTicker,
   count,
+  investorNote,
   kindLabel,
   lastLine,
   officialTradeLine,
@@ -69,12 +70,15 @@ function memberTradeList(bioguide: string): HTMLElement {
 
 function personRow(c: Candidate, q: string, onError: (m: string) => void): HTMLElement {
   const last = lastLine(c);
+  const note = investorNote(c);
   const trade = c.trades[0];
+  const openTo = c.investor_id ? { id: c.investor_id, name: q } : { name: q, key: c.key };
   return h(
     "li",
     { class: "row" },
     h("div", { class: "name" }, c.display_name),
     h("div", { class: "who" }, whoLine(c)),
+    note ? h("div", { class: "muted" }, note) : null,
     last ? h("div", { class: "last" }, last, " ", trade ? sourceLink(trade.receipt.url, "filing") : null) : null,
     c.official ? memberTradeList(c.official.bioguide) : null,
     h(
@@ -85,7 +89,7 @@ function personRow(c: Candidate, q: string, onError: (m: string) => void): HTMLE
       c.first_on && c.last_on ? `, ${c.first_on.slice(0, 4)}–${c.last_on.slice(0, 4)}` : "",
       c.exact ? "" : " · partial match",
     ),
-    openButton("Open profile", { name: q, key: c.key }, onError),
+    openButton("Open profile", openTo, onError),
   );
 }
 

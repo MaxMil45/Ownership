@@ -17,6 +17,7 @@ pub mod company;
 pub mod db;
 pub mod events;
 pub mod f13;
+pub mod f13_events;
 pub mod holders;
 pub mod house;
 pub mod mentions;
@@ -26,6 +27,7 @@ pub mod other;
 pub mod people;
 pub mod prices;
 pub mod profile;
+pub mod quality;
 pub mod registry;
 pub mod relationships;
 pub mod review;
@@ -55,6 +57,7 @@ pub use f13::{
     F13RelinkReport, HolderQuarter, HolderRow, IssuerIndex, ManagerHoldings, Outstanding,
     PositionRow,
 };
+pub use f13_events::{f13_position_changes, F13ChangeRow, F13EventScope};
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
@@ -72,8 +75,8 @@ pub use other::{
     StoredAdoption, StoredContest, StoredNotice,
 };
 pub use people::{
-    build_people_index, lookup, ContestFiling, FundSummary, Holding, InsiderRole, Lookup,
-    PeopleIndexReport, PersonCard, Receipt, Trade,
+    build_people_index, lookup, lookup_by_id, ContestFiling, FundSummary, Holding, InsiderRole,
+    Lookup, PeopleIndexReport, PersonCard, Receipt, RelationshipSummary, Trade, MAX_LINKED_KEYS,
 };
 pub use prices::{
     build_outcomes, check_series, import_prices, insider_records, outcome_summary, outcomes,
@@ -85,10 +88,17 @@ pub use profile::{
     issuers_needing_sic, manager_profile, profile_from_rows, sic_division, store_issuer_sic,
     Change, IndustryShare, LongHeld, ManagerProfile, PosRow, QuarterStat, SectorShare,
 };
+pub use quality::{
+    check_build_drift, draw_gold_sample, pair_key, parse_gold, score_gold, score_gold_db,
+    DriftWarning, GoldEntry, GoldVerdict, PairState, QualityReport, RulePrecision, SamplePair,
+    SuggestionStats, WrongLink, DRIFT_MAX_FACTOR, DRIFT_MIN_BASE,
+};
 pub use registry::{
-    assemble as assemble_registry, build_registry, evaluate_corrections, investor_view,
-    parse_correction_lines, parse_corrections, split_pairs, suggest_official_insiders, valid_proof,
-    Correction, CorrectionLine, InvestorView, RecordedCorrection, RegistryReport,
+    assemble as assemble_registry, build_registry, build_registry_checked, evaluate_corrections,
+    identity_key_for_alert, investor_ciks, investor_view, name_key, parse_correction_lines,
+    parse_corrections, resolve_identities, resolve_investor, split_pairs,
+    suggest_official_insiders, valid_proof, Correction, CorrectionLine, InvestorView,
+    RecordedCorrection, RegistryReport,
 };
 pub use relationships::{build_relationships, RelationshipReport};
 pub use review::{

@@ -53,7 +53,7 @@ pub fn select<'a>(
             skipped.not_watched += 1;
             continue;
         }
-        match a.known_on {
+        match a.fresh_on.or(a.known_on) {
             None if !rules.include_undated => {
                 skipped.undated += 1;
                 continue;
@@ -114,6 +114,7 @@ mod tests {
             amount_usd: None,
             percent: None,
             known_on: known_on.map(|d| d.parse().unwrap()),
+            fresh_on: None,
             issuer_cik: None,
             issuer_name: None,
             ticker: Some(ticker.into()),
@@ -188,6 +189,26 @@ mod tests {
         );
         assert_eq!(chosen.len(), 1);
         assert_eq!(chosen[0].key, "edge");
+    }
+
+    #[test]
+    fn fresh_on_overrides_known_on_for_delivery_window() {
+        let today: Date = "2026-09-02".parse().unwrap();
+        let mut q = a("fund|1|2|2026-06-30", Some("2026-08-14"), "AAPL");
+        q.rule_id = "fund.new_position@1";
+        q.fresh_on = Some("2026-09-02".parse().unwrap());
+        let alerts = [q];
+        let (chosen, skipped) = select(
+            &alerts,
+            None,
+            &SentLog::in_memory(),
+            "console",
+            today,
+            &Selection::default(),
+        );
+        assert_eq!(chosen.len(), 1);
+        assert_eq!(skipped.too_old, 0);
+        assert_eq!(chosen[0].known_on, Some("2026-08-14".parse().unwrap()));
     }
 
     #[test]

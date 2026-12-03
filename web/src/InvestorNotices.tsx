@@ -42,12 +42,12 @@ function Company({ cik, name, ticker }: { cik: number; name: string; ticker: str
 }
 
 /**
- * Form 144 notices and trading-plan disclosures of one insider, tied to them by
- * the registry (the filer's SEC number or an exact name at the same company).
- * Facts as filed: what was planned or disclosed, never why.
+ * Form 144 notices and trading-plan disclosures of one investor, tied to them by
+ * the registry (the filer's SEC number, exact name at the same company, or a
+ * reviewed correction). Facts as filed: what was planned or disclosed, never why.
  */
-export function InvestorNotices({ cik }: { cik: number }) {
-  const t = useAsync((s) => getInvestorNotices(`cik:${cik}`, s), [cik]);
+export function InvestorNotices({ investorKey }: { investorKey: string }) {
+  const t = useAsync((s) => getInvestorNotices(investorKey, s), [investorKey]);
   if (t.error) return <div className="error">{t.error}</div>;
   if (!t.data || (t.data.form144_total === 0 && t.data.plans_total === 0)) return null;
   const { form144, plans } = t.data;

@@ -6,6 +6,7 @@
 
 pub mod activist;
 pub mod cluster_buy;
+pub mod fund_position;
 pub mod plan_terminated;
 pub mod planned_sale;
 pub mod proxy_contest;
@@ -16,6 +17,10 @@ pub use activist::{
     passive_to_active_event, passive_to_active_v2_event, ActivistEvent, ActivistParams, Earlier13G,
 };
 pub use cluster_buy::{detect_cluster_buys, ClusterBuyEvent, ClusterBuyParams};
+pub use fund_position::{
+    detect_fund_position, detect_fund_positions, FundAction, FundPositionChange, FundPositionEvent,
+    FundPositionParams, FUND_BIG_CHANGE_RULE_ID, FUND_EXIT_RULE_ID, FUND_NEW_POSITION_RULE_ID,
+};
 pub use plan_terminated::{
     detect_plan_terminations, detect_plan_terminations_with_ledger, EarlierAdoption, PlanLife,
     PlanTerminatedEvent,

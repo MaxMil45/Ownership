@@ -117,9 +117,10 @@ pub fn json(a: &Alert) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"cik\":{},\"name\":{}}}",
+                "{{\"cik\":{},\"name\":{},\"investor_id\":{}}}",
                 p.cik.map_or("null".to_string(), |c| c.0.to_string()),
-                json_string(&p.name)
+                json_string(&p.name),
+                opt_string(p.investor_id.clone())
             )
         })
         .collect();
@@ -184,6 +185,7 @@ mod tests {
             amount_usd: None,
             percent: None,
             known_on: Some("2026-11-04".parse().unwrap()),
+            fresh_on: None,
             issuer_cik: Some(Cik(320193)),
             issuer_name: None,
             ticker: Some("AAPL".into()),
@@ -192,6 +194,7 @@ mod tests {
             people: vec![Person {
                 cik: Some(Cik(7)),
                 name: "A \"Al\" B".into(),
+                investor_id: Some("inv:cik:7".into()),
             }],
             receipts: vec![receipt(Cik(320193), "0000320193-26-000001", Some("4"))],
         }
@@ -214,6 +217,7 @@ mod tests {
         assert!(j.contains("\"issuer_cik\":320193"));
         assert!(j.contains("\"issuer_name\":null"));
         assert!(j.contains("\"name\":\"A \\\"Al\\\" B\""));
+        assert!(j.contains("\"investor_id\":\"inv:cik:7\""));
         assert!(j.contains("\"form\":\"4\""));
         assert!(
             j.contains("\\n"),

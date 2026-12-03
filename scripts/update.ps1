@@ -122,15 +122,10 @@ try {
     Say "refreshing the database statistics"
     & $oe db-maintain
 
-    Say "rebuilding the events (about 4 minutes)"
-    & $oe events-build | Select-Object -Last 1
     if (Test-Path "data\officials\house") {
         Say "reading the House members' reports"
         & $oe ptr-load
     }
-
-    Say "measuring what happened after events and trades (when prices are imported)"
-    & $oe outcomes-build
 
     # A new 13F data set appears every three months; only missing ones are downloaded.
     Say "refreshing the SEC's company list"
@@ -149,10 +144,31 @@ try {
     Say "rebuilding the name index"
     & $oe people-index
     Say "investor registry"
-    & $oe registry-build | Select-Object -Last 40
+    $regOut = & $oe registry-build 2>&1
+    $regExit = $LASTEXITCODE
+    $regOut | Select-Object -Last 40
+    if ($regExit -ne 0) {
+        $regText = ($regOut | Out-String)
+        if ($regText -match 'jumped sharply') {
+            Say "registry not rebuilt (rule counts jumped sharply, see above; people-index already updated); check, then run oe registry-build --allow-jump"
+        } else {
+            Say "registry build failed (see above; people-index already updated)"
+        }
+    }
+
+    # Rebuild the event feed AFTER 13F, shares-outstanding and registry-build so
+    # fund-position events and canonical investor_ids in event_feed stay current.
+    Say "rebuilding the events (about 4 minutes)"
+    & $oe events-build | Select-Object -Last 1
+    Say "measuring what happened after events and trades (when prices are imported)"
+    & $oe outcomes-build
 
     if ($failed.Count -eq 0) {
         Set-Content $stateFile $b
+        if ($regExit -ne 0) {
+            Say "downloads up to date through $b, but registry-build failed (exiting non-zero)"
+            exit 3
+        }
         Say "done: up to date through $b"
     } else {
         Say "done, but not marked up to date: $($failed -join ', ') had failed days. Run .\scripts\update.ps1 again."

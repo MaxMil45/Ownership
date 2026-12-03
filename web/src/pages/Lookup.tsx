@@ -1,9 +1,21 @@
 import { useMemo, useState } from "react";
-import { getOfficialTrades, getOutcomes, getPrices, getTrades, lookup, type Candidate } from "../api";
+import {
+  getInvestor,
+  getInvestorCard,
+  getOfficialTrades,
+  getOutcomes,
+  getPrices,
+  getTrades,
+  lookup,
+  type Candidate,
+  type InvestorView,
+} from "../api";
 import { OfficialTradeTable } from "./Congress";
 import { inShort, kindLabel, oneLine } from "../describe";
 import { FundHoldings } from "../Holdings";
 import { InvestorNotices } from "../InvestorNotices";
+import { InvestorPanel } from "../InvestorPanel";
+import { relationSummaryLine } from "../investorText";
 import { Explain, InsightList } from "../ExplainBlocks";
 import { summarizeOfficial, summarizePerson, trackRecord } from "../insights";
 import { RangeSwitch } from "../RangeSwitch";
@@ -118,10 +130,49 @@ function Patterns({ cik }: { cik: number }) {
   );
 }
 
-function CandidateCard({ c }: { c: Candidate }) {
-  const insiderCik = c.key.startsWith("cik:") && c.kinds.includes("insider") ? Number(c.key.slice(4)) : null;
+const MAX_PATTERN_CIKS = 3;
+
+function candidateCiks(c: Candidate): number[] {
+  const keys = c.linked_keys && c.linked_keys.length > 0 ? [c.key, ...c.linked_keys] : [c.key];
+  const out: number[] = [];
+  for (const k of keys) {
+    if (k.startsWith("cik:")) {
+      const n = Number(k.slice(4));
+      if (Number.isFinite(n) && n > 0 && !out.includes(n)) out.push(n);
+    }
+  }
+  return out;
+}
+
+function CandidateCard({
+  c,
+  investorSlot,
+}: {
+  c: Candidate;
+  /** When provided (even while loading), skips a duplicate `/v1/investor` request. */
+  investorSlot?: { data: InvestorView | null };
+}) {
+  const lookupKey = c.investor_id ?? c.key;
+  const invReq = useAsync(
+    (s) => (investorSlot === undefined ? getInvestor(lookupKey, s) : Promise.resolve(null)),
+    [investorSlot === undefined ? lookupKey : ""],
+  );
+  const inv = investorSlot !== undefined ? investorSlot.data : (invReq.data?.investor ?? null);
+  const redirectedFrom = c.redirected_from ?? inv?.redirected_from ?? null;
+  const ciks = candidateCiks(c);
+  const fundCik = c.fund?.cik ?? (c.kinds.includes("fund") ? (ciks[0] ?? null) : null);
+  const insiderCiks = c.kinds.includes("insider") ? ciks.slice(0, MAX_PATTERN_CIKS) : [];
+  const hasNoticeIds =
+    insiderCiks.length > 0 ||
+    (inv !== null && inv.identities.some((i) => i.key.startsWith("f144:") || i.key.startsWith("i408:")));
+
   return (
     <div className="card candidate">
+      {redirectedFrom && (
+        <div className="notice">
+          Redirected from <code>{redirectedFrom}</code> (merged by a reviewed correction).
+        </div>
+      )}
       <h3>{c.display_name}</h3>
       <div className="sub">
         {c.kinds.map((k) => (
@@ -130,7 +181,13 @@ function CandidateCard({ c }: { c: Candidate }) {
           </span>
         ))}
         {count(c.filings)} filing{c.filings === 1 ? "" : "s"}, {c.first_on ?? "?"} to {c.last_on ?? "?"} ·{" "}
-        <span className="muted">{c.key.startsWith("cik:") ? `SEC CIK ${c.key.slice(4)}` : c.key.startsWith("bioguide:") ? `Bioguide ${c.key.slice(9)}` : "no SEC number (named in 13D/G filings)"}</span>
+        <span className="muted">
+          {c.key.startsWith("cik:")
+            ? `SEC CIK ${c.key.slice(4)}`
+            : c.key.startsWith("bioguide:")
+              ? `Bioguide ${c.key.slice(9)}`
+              : "no SEC number (named in 13D/G filings)"}
+        </span>
         {!c.exact && <span className="muted"> · partial name match</span>}
       </div>
       {c.other_names.length > 0 && (
@@ -159,10 +216,12 @@ function CandidateCard({ c }: { c: Candidate }) {
         </>
       )}
 
-      {c.kinds.includes("fund") && c.key.startsWith("cik:") && <FundHoldings cik={Number(c.key.slice(4))} />}
+      {fundCik !== null && <FundHoldings cik={fundCik} />}
 
-      {insiderCik !== null && <Patterns cik={insiderCik} />}
-      {insiderCik !== null && <InvestorNotices cik={insiderCik} />}
+      {insiderCiks.map((cik) => (
+        <Patterns key={cik} cik={cik} />
+      ))}
+      {hasNoticeIds && <InvestorNotices investorKey={lookupKey} />}
 
       {c.trades.length > 0 && (
         <>
@@ -245,36 +304,75 @@ function CandidateCard({ c }: { c: Candidate }) {
           <div className="muted">{c.official.use_limits}</div>
         </>
       )}
+
+      {inv && <InvestorPanel investor={inv} summary={c.relationships} />}
     </div>
   );
 }
 
 export function Lookup({ route }: { route: Route }) {
   const name = (route.params.name ?? "").trim();
-  const key = route.params.key ?? "";
-  const state = useAsync((s) => (name ? lookup(name, s) : Promise.resolve(null)), [name]);
-  const all = state.data?.result === "found" ? state.data.candidates : [];
-  const picked = key ? all.filter((c) => c.key === key) : all.length === 1 ? all : [];
+  const id = (route.params.id ?? "").trim();
+  const key = (route.params.key ?? "").trim();
+  const target = id || key;
+
+  const directCard = useAsync(
+    (s) => (target ? getInvestorCard(target, s) : Promise.resolve(null)),
+    [target],
+  );
+  const directInv = useAsync(
+    (s) => (target ? getInvestor(target, s) : Promise.resolve(null)),
+    [target],
+  );
+  const searchState = useAsync(
+    (s) => (!target && name ? lookup(name, s) : Promise.resolve(null)),
+    [target ? "" : name],
+  );
+
+  if (target) {
+    const err = directCard.error ?? directInv.error;
+    const card = directCard.data?.card ?? null;
+    const inv = directInv.data?.investor ?? null;
+    return (
+      <>
+        {err && <div className="error">{err}</div>}
+        {directCard.loading && !directCard.data && <div className="muted">Loading profile…</div>}
+        {directCard.data && !card && (
+          <div className="notice">
+            No investor found for <code>{target}</code>.
+          </div>
+        )}
+        {card && <CandidateCard key={card.investor_id ?? card.key} c={card} investorSlot={{ data: inv }} />}
+        {name && (
+          <p>
+            <a href={hashFor("/lookup", { name })}>← All matches for “{name}”</a>
+          </p>
+        )}
+      </>
+    );
+  }
+
+  const all = searchState.data?.result === "found" ? searchState.data.candidates : [];
+  const picked = all.length === 1 ? all : [];
 
   return (
     <>
       {!name && (
         <div className="notice">
-          Search for a person or a fund with the box at the top. Every match is its own candidate with its own
-          filings: two people with the same name are never merged.
+          Search for a person or a fund with the box at the top. Identities are linked only from evidence (an SEC
+          number, a filing, or a reviewed correction); two people with the same name are never merged by guessing.
         </div>
       )}
-      {state.error && <div className="error">{state.error}</div>}
-      {name && state.loading && !state.data && <div className="muted">Looking up…</div>}
-      {state.data && state.data.result !== "found" && <div className="notice">{state.data.message}</div>}
-      {state.data && state.data.result === "found" && all.length === 0 && (
-        <div className="notice">{state.data.message}</div>
+      {searchState.error && <div className="error">{searchState.error}</div>}
+      {name && searchState.loading && !searchState.data && <div className="muted">Looking up…</div>}
+      {searchState.data && searchState.data.result !== "found" && (
+        <div className="notice">{searchState.data.message}</div>
       )}
-      {state.data && all.length > 0 && state.data.message && picked.length !== 1 && (
-        <div className="notice">{state.data.message}</div>
+      {searchState.data && searchState.data.result === "found" && all.length === 0 && (
+        <div className="notice">{searchState.data.message}</div>
       )}
-      {key && state.data && all.length > 0 && picked.length === 0 && (
-        <div className="notice">That match is no longer in the results for “{name}”. Pick one below.</div>
+      {searchState.data && all.length > 0 && searchState.data.message && picked.length !== 1 && (
+        <div className="notice">{searchState.data.message}</div>
       )}
       {picked.length === 0 && all.length > 1 && (
         <div className="card">
@@ -282,33 +380,36 @@ export function Lookup({ route }: { route: Route }) {
             {count(all.length)} matches for “{name}”: pick one
           </h2>
           <ul className="result-list">
-            {all.map((c) => (
-              <li className="result" key={c.key}>
-                <a className="result-name" href={hashFor("/lookup", { name, key: c.key })}>
-                  {c.display_name}
-                </a>
-                <span className="result-line">{oneLine(c)}</span>
-                <span className="result-meta">
-                  {c.kinds.map((k) => (
-                    <span className={`tag kind-${k}`} key={k}>
-                      {kindLabel(k)}
-                    </span>
-                  ))}
-                  {count(c.filings)} filings{c.first_on && c.last_on ? `, ${c.first_on.slice(0, 4)}–${c.last_on.slice(0, 4)}` : ""}
-                </span>
-              </li>
-            ))}
+            {all.map((c) => {
+              const rel = relationSummaryLine(c.relationships, c.linked_total);
+              return (
+                <li className="result" key={c.investor_id ?? c.key}>
+                  <a
+                    className="result-name"
+                    href={hashFor("/lookup", { id: c.investor_id ?? c.key, name })}
+                  >
+                    {c.display_name}
+                  </a>
+                  <span className="result-line">{oneLine(c)}</span>
+                  {rel && <span className="result-line muted">{rel}</span>}
+                  <span className="result-meta">
+                    {c.kinds.map((k) => (
+                      <span className={`tag kind-${k}`} key={k}>
+                        {kindLabel(k)}
+                      </span>
+                    ))}
+                    {count(c.filings)} filings
+                    {c.first_on && c.last_on ? `, ${c.first_on.slice(0, 4)}–${c.last_on.slice(0, 4)}` : ""}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
       {picked.map((c) => (
-        <CandidateCard key={c.key} c={c} />
+        <CandidateCard key={c.investor_id ?? c.key} c={c} />
       ))}
-      {picked.length === 1 && all.length > 1 && (
-        <p>
-          <a href={hashFor("/lookup", { name })}>← The other {count(all.length - 1)} matches for “{name}”</a>
-        </p>
-      )}
     </>
   );
 }

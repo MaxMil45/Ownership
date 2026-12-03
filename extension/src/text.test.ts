@@ -5,8 +5,10 @@ import {
   checkBaseUrl,
   checkToken,
   cleanQuery,
+  investorNote,
   lastLine,
   officialTradeLine,
+  ruleLabel,
   safeUrl,
   whoLine,
   type Candidate,
@@ -49,6 +51,12 @@ describe("cleanQuery", () => {
     expect(cleanQuery(" x ")).toBeNull();
     expect(cleanQuery("ab ".repeat(300))!.length).toBeLessThanOrEqual(200);
   });
+  it("formats fund-position rule labels", () => {
+    expect(ruleLabel("fund.new_position@1")).toBe("New 13F position");
+    expect(ruleLabel("fund.exit@1")).toBe("13F exit");
+    expect(ruleLabel("fund.big_change@1")).toBe("13F big change");
+  });
+
   it("sees tickers", () => {
     expect(asTicker("$tsla")).toBe("TSLA");
     expect(asTicker("Tim Cook")).toBeNull();
@@ -74,8 +82,9 @@ describe("the token stays on this computer", () => {
     expect(checkToken(` ${"a".repeat(64)}\n`)).toBe("a".repeat(64));
     expect(checkToken("abc")).toBeNull();
   });
-  it("links only to the SEC and the House Clerk", () => {
+  it("links only to the SEC, the House Clerk, and Bioguide", () => {
     expect(safeUrl("https://www.sec.gov/Archives/x")).not.toBeNull();
+    expect(safeUrl("https://bioguide.congress.gov/search/bio/P000197")).not.toBeNull();
     expect(safeUrl("javascript:alert(1)")).toBeNull();
     expect(safeUrl("http://www.sec.gov/x")).toBeNull();
   });
@@ -102,7 +111,28 @@ describe("plain words", () => {
       "http://127.0.0.1:8730/login?code=ab#/search?q=Elon+Musk",
     );
     expect(appPath("L", { name: "Musk", key: "cik:1" })).toBe("L#/lookup?name=Musk&key=cik%3A1");
+    expect(appPath("L", { id: "inv:holder:ACME FUND", name: "Acme" })).toBe(
+      "L#/lookup?id=inv%3Aholder%3AACME+FUND&name=Acme",
+    );
     expect(appPath("L", { cik: 5 })).toBe("L#/company?cik=5");
+  });
+  it("summarises linked identities and relationships on a row", () => {
+    expect(investorNote(base)).toBeNull();
+    expect(
+      investorNote({
+        ...base,
+        linked_total: 2,
+        relationships: {
+          total: 3,
+          reports_for: 0,
+          reported_by: 1,
+          group_member: 1,
+          joint_filer: 1,
+          co_reporter: 0,
+          parent_name: "BlackRock, Inc.",
+        },
+      }),
+    ).toBe("2 linked identities · 13F reported by BlackRock, Inc. · 1 13D/G group partner");
   });
 });
 

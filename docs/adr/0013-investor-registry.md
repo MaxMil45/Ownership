@@ -155,7 +155,79 @@ nobody), a decision history on the page, House members linked to officers.
   `GET /v1/review` returns `history` (newest 200) and `history_total`, and `#/review` renders a **Past decisions**
   section while `oe serve` stays read-only.
 
+## Addendum 6 (2026-12-03): App, API and extension grouped by investor (plan P7)
+
+* **Investor-grouped lookup (`oe_store::people`).** `lookup` groups matched candidates by `investor_id` before
+  ranking, counting (`Lookup::Many.total`) and truncating (also in `Lookup::Related`), keeping each card's `key` set
+  to a searchable matched key, using `investor.filings` so merged identities never double-count, and falling back
+  unchanged when the registry is empty or stale. On the final page, `hydrate_investors` loads all searchable
+  identities (`cik:`, `bioguide:`, `holder:`, capped at 50 with `linked_total`), unions their `kinds`, and computes
+  exact relationship counts and any primary 13F parent name (`RelationshipSummary`) in one grouped query. `fill()`
+  queries across every linked identity (no early return on `bioguide:`), deduplicates joint trades and contests, and
+  picks the newest/largest 13F manager summary without summing across CIKs or family members.
+* **Direct profile endpoint (`GET /v1/investor/card?id=`).** Shares `oe_store::resolve_investor` with `investor_view`
+  (following `investor_redirect` and working for `13f_named_manager` investors not in `people_candidate`, with
+  `people_candidate` fallback if the registry is empty). `investor_view` resolves SEC receipt URLs (`evidence_url`)
+  for both links and relationships by looking up `filer_cik` in both `filing` and `f13_filing`.
+* **Web app and extension.** `Lookup.tsx` resolves `#/lookup?id=<investor_id>` (and legacy `?key=`) directly via
+  `/v1/investor/card` + `/v1/investor`, shows redirect banners, passes `investorKey` to `InvestorNotices`, and mounts
+  `InvestorPanel.tsx` (former SEC names, grouped relationships — 13F fund families split into Reported by / Reports
+  for, 13D/G groups, joint filers, co-reporters — and a **"Why these are linked"** panel showing tier, rule and
+  evidence links). `Search.tsx` and the browser extension (`extension/`) link directly by `investor_id` and show the
+  linked-identity and relationship summary from the lookup response with no extra per-row requests.
+
+## Addendum 7 (2026-12-03): Quality tooling, gold sample and build-drift guard (plan P8)
+
+* **Gold sample format (`registry/gold.tsv`) and repo tests.** Tab-separated `identity_a`, `identity_b`, `verdict`
+  (`same`, `different`, `unsure`), `rule_hint`, optional `proof` (validated by `valid_proof`), and `note` (identity
+  keys may contain names as in `registry/corrections.tsv`; keep `note` free of addresses, CUSIPs or personal details).
+  `cargo test --workspace` validates both `registry/corrections.tsv` and `registry/gold.tsv` on every run.
+* **Deterministic stratified sampling (`oe registry-sample`).** Draws up to `--per-rule` pairs (default 30) per
+  tier-B automatic rule, per open tier-C review rule, and among unlinked same-name person `cik:` pairs (group size
+  2..=20, one deterministic pair per group via `md5`, excluding entity words and pairs already in `gold.tsv` or
+  `corrections.tsv`) into a local worksheet under `data/review/` (git-ignored).
+* **Scoring (`oe registry-score [--strict]`).** Resolves each gold pair against `identity`, `investor_link`,
+  `review_item` (both directions), and ledger presence (unmatched mentions count as `Unlinked`, not `Missing`),
+  attributing links on the non-anchor side (tier rank `R > B > A > S`, or weaker side when neither is the anchor).
+  Reports precision per rule & tier, flags any wrong tier-A/B link (Gate 2 target: 0; `--strict` exits non-zero),
+  tier-C acceptance rate per rule, recall (`auto`, `linked`, `linked + tier C`), and circular pairs already listed in
+  `corrections.tsv`.
+* **Build-drift guard (`oe registry-build [--allow-jump]`).** Before `TRUNCATE`, `build_registry_checked` compares
+  every tier-A/B rule count against the latest committed `registry_build.summary` of the same `VERSION`. If any rule
+  exceeds `max(prev, 20) * 3` (catching small rules exploding) or — when `prev >= 20` — drops below `prev / 3`
+  (including disappearing to 0), it aborts with `StoreError::Drift` so the previous registry stays intact; tiers R/S
+  and tier-C review counts are not guarded. Pass `--allow-jump` when a large data load or rule-version bump is
+  expected. `scripts/update.ps1` checks the exit code without passing `--allow-jump`, advances `last-day.txt` when
+  downloads succeeded, and exits non-zero if `registry-build` failed.
+
+## Addendum 8 (2026-12-03): Fund-position events and watchlists by investor (plan P9)
+
+* **Three versioned 13F event rules (`crates/oe-events/src/fund_position.rs`, specs in `events/specs/fund.*.v1.md`):**
+  `fund.new_position@1`, `fund.exit@1`, and `fund.big_change@1` compare consecutive calendar quarters per
+  `(filer_cik, issuer_cik)` summed over long common shares (`put_call IS NULL`, `share_type = 'SH'`, excluding
+  positions marked `shares_suspect` in either quarter), only for managers who filed a `13F HOLDINGS REPORT` or
+  `13F COMBINATION REPORT` (not `13F NOTICE`) in both quarters.
+* **Materiality and false-event guards:** requires `$25M+` (`amount_usd`, using quarter-end `price_after` for adds
+  and cuts) and either `>= 1.0%` of the manager's 13F equity portfolio (after for new/add, before for exit/cut),
+  `$250M+`, or `>= 2.0%` of shares outstanding on single-class issuers. Suppresses delistings/acquisitions
+  (`holders_after == 0`), newly listed/linked companies (`holders_before == 0`), company-wide churn (`>= 30%` of
+  holders entering or exiting), filer restructurings (included `other_managers` changed, or total value/position
+  count moved `> 50%`), stock splits/reverse splits (market-median share ratio across common holders), and
+  multi-class conversions (split-adjusted market price ratio check). Exits read "no longer reports" to stay honest
+  about SEC confidential treatment.
+* **Point-in-time `known_on` and receipts:** `known_on` is the latest `filed_on` across the current base report and
+  all position rows used from either quarter; receipts cite the manager's CIK folder and include any `NEW HOLDINGS`
+  amendment accessions that carry the position.
+* **Watchlists by investor and event feed (`migration 0023_event_feed_investors`):** `Watchlist` adds `investor <id>`
+  (matching enriched `Alert.people[].investor_id` across all 9 rules, with canonical redirect resolution under `--db`
+  and `inv:cik:` fallback offline) and rule-family matching (`rule fund.new_position`). Quarterly 13F alerts anchor
+  freshness to `f13_data_set.loaded_at` for filings within 150 days so newly loaded quarters alert once without
+  flooding backfills (explicit `--today`/`--max-age` replays use `known_on`). `event_feed.investor_ids TEXT[]` (GIN)
+  powers `GET /v1/events?investor=<id>`, `oe fund-events` lists fund-position events directly, and `scripts/update.ps1`
+  rebuilds `event_feed` after `bulk-13f` and `registry-build` (a standalone `oe registry-build` that splits an investor
+  needs a subsequent `oe events-build` to refresh `event_feed.investor_ids`).
+
 ## Not in this slice
 
-Registry use in the study (links only from their own `known_on`), UI grouping by investor and "Why these are linked"
-(plan P7), gold sample and precision/recall report (plan P8).
+Maintainer's hand-checked verdicts in `registry/gold.tsv`, registry use in the study (links only from their own
+`known_on`), company-page 13F fund-family rollup without double counting (Phase 3).

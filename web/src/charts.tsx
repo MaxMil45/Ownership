@@ -176,7 +176,14 @@ export function EventsChart({ counts, years = null }: { counts: CountsResponse; 
       <div className="legend">
         {RULES.map((r) => (
           <span key={r.family}>
-            <i className="sw" style={{ background: r.color }} /> {r.label}
+            <i
+              className="sw"
+              style={{
+                background: r.color,
+                borderRadius: r.round ? "50%" : undefined,
+              }}
+            />{" "}
+            {r.label}
           </span>
         ))}
       </div>

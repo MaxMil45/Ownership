@@ -272,6 +272,7 @@ mod tests {
             sched13: Some(root.join("sched13/real")),
             proxy: Some(root.join("proxy/real")),
             periodic: Some(root.join("item408/real")),
+            f13: false,
             only: None,
         };
         let (data, alerts, trades) = data_json(&sources, 1_795_188_104, None, false).unwrap();

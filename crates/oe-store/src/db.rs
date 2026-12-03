@@ -105,6 +105,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0022_review_history",
         include_str!("../../../migrations/0022_review_history.sql"),
     ),
+    (
+        "0023_event_feed_investors",
+        include_str!("../../../migrations/0023_event_feed_investors.sql"),
+    ),
 ];
 
 #[derive(Debug)]
@@ -113,6 +117,9 @@ pub enum StoreError {
     Io(std::io::Error),
     /// The schema is missing or older than this program (run the migrations).
     NoSchema,
+    /// One or more automatic registry rules jumped sharply compared to the
+    /// previous build (Phase 2 P8 drift guard).
+    Drift(Vec<String>),
 }
 
 impl fmt::Display for StoreError {
@@ -126,6 +133,11 @@ impl fmt::Display for StoreError {
             StoreError::Io(e) => write!(f, "I/O error while talking to the database: {e}"),
             StoreError::NoSchema => f.write_str(
                 "the ledger tables are missing or out of date; run `oe db-migrate` first",
+            ),
+            StoreError::Drift(lines) => write!(
+                f,
+                "registry build stopped because rule link counts jumped sharply compared to the previous build:\n  {}\nCheck the rules or data; if the change is expected, re-run with `oe registry-build --allow-jump`.",
+                lines.join("\n  ")
             ),
         }
     }

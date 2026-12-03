@@ -4,7 +4,8 @@
 use crate::{receipt, Alert, Person, Receipt};
 use oe_core::Cik;
 use oe_events::{
-    ActivistEvent, ClusterBuyEvent, PlanTerminatedEvent, PlannedSaleEvent, ProxyContestEvent,
+    ActivistEvent, ClusterBuyEvent, FundAction, FundPositionEvent, PlanTerminatedEvent,
+    PlannedSaleEvent, ProxyContestEvent,
 };
 
 /// `$1,234`, `$56.8K`, `$1.25M`, `$3.1B`.
@@ -121,6 +122,7 @@ pub fn cluster_buy(e: &ClusterBuyEvent) -> Alert {
         amount_usd: Some(e.total_value),
         percent: None,
         known_on: e.known_on,
+        fresh_on: None,
         issuer_cik: Some(e.issuer),
         issuer_name: None,
         ticker: e.ticker.clone(),
@@ -133,10 +135,7 @@ pub fn cluster_buy(e: &ClusterBuyEvent) -> Alert {
         people: e
             .insiders
             .iter()
-            .map(|(cik, name)| Person {
-                cik: Some(*cik),
-                name: name.clone(),
-            })
+            .map(|(cik, name)| Person::new(Some(*cik), name.clone()))
             .collect(),
         receipts,
     }
@@ -198,6 +197,7 @@ pub fn activist(e: &ActivistEvent) -> Alert {
         amount_usd: None,
         percent: e.largest_percent,
         known_on: e.known_on,
+        fresh_on: None,
         issuer_cik: Some(e.issuer),
         issuer_name: Some(e.issuer_name.clone()),
         ticker: None,
@@ -206,10 +206,7 @@ pub fn activist(e: &ActivistEvent) -> Alert {
         people: e
             .holders
             .iter()
-            .map(|n| Person {
-                cik: None,
-                name: n.clone(),
-            })
+            .map(|n| Person::new(None, n.clone()))
             .collect(),
         receipts: e
             .accession
@@ -295,6 +292,7 @@ pub fn planned_sale(e: &PlannedSaleEvent) -> Alert {
         amount_usd: Some(e.aggregate_market_value),
         percent: e.percent_of_outstanding,
         known_on: e.known_on,
+        fresh_on: None,
         issuer_cik: Some(e.issuer),
         issuer_name: Some(e.issuer_name.clone()),
         ticker: None,
@@ -304,10 +302,7 @@ pub fn planned_sale(e: &PlannedSaleEvent) -> Alert {
             money(e.aggregate_market_value)
         ),
         details,
-        people: vec![Person {
-            cik: None,
-            name: e.seller.clone(),
-        }],
+        people: vec![Person::new(None, e.seller.clone())],
         receipts,
     }
 }
@@ -376,15 +371,13 @@ pub fn plan_terminated(e: &PlanTerminatedEvent) -> Alert {
         amount_usd: None,
         percent: None,
         known_on: e.known_on,
+        fresh_on: None,
         issuer_cik: e.issuer,
         issuer_name: e.issuer_name.clone(),
         ticker: None,
         headline: format!("10b5-1 plan terminated at {who}: {person}{tag}"),
         details,
-        people: vec![Person {
-            cik: None,
-            name: person.clone(),
-        }],
+        people: vec![Person::new(None, person.clone())],
         receipts,
     }
 }
@@ -460,6 +453,7 @@ pub fn proxy_contest(e: &ProxyContestEvent) -> Alert {
         amount_usd: None,
         percent: None,
         known_on: e.last_known_on,
+        fresh_on: None,
         issuer_cik: Some(e.issuer),
         issuer_name: Some(e.issuer_name.clone()),
         ticker: None,
@@ -468,16 +462,142 @@ pub fn proxy_contest(e: &ProxyContestEvent) -> Alert {
         people: e
             .challengers
             .iter()
-            .map(|p| Person {
-                cik: Some(p.cik),
-                name: p.name.clone(),
-            })
+            .map(|p| Person::new(Some(p.cik), p.name.clone()))
             .collect(),
         receipts: e
             .filings
             .iter()
             .map(|f| receipt(e.issuer, &f.accession, Some(&f.form)))
             .collect(),
+    }
+}
+
+/// Key: `rule|filer_cik|issuer_cik|period` (one alert per manager, company and
+/// quarter for each rule). Receipts point under `filer_cik`, because 13F
+/// filings live in the manager's EDGAR directory.
+pub fn fund_position(e: &FundPositionEvent) -> Alert {
+    let who = label(
+        Some(&e.issuer_name),
+        e.ticker.as_deref(),
+        Some(e.issuer_cik),
+    );
+    let fund = clip(&e.filer_name, 70);
+    let as_of = format!("as of {}, filed {}", e.period, e.known_on);
+    let headline = match e.action {
+        FundAction::NewPosition => format!(
+            "New 13F position at {who}: {fund}, {} ({as_of})",
+            money(e.value_after)
+        ),
+        FundAction::Exit => format!(
+            "13F exit at {who}: {fund} no longer reports {} stake ({as_of})",
+            money(e.value_before)
+        ),
+        FundAction::Added => format!(
+            "13F position increased at {who}: {fund} +{:.0}% ({}, {as_of})",
+            e.share_change_pct.unwrap_or(0.0),
+            money(e.amount_usd)
+        ),
+        FundAction::Cut => format!(
+            "13F position cut at {who}: {fund} {:.0}% ({}, {as_of})",
+            e.share_change_pct.unwrap_or(0.0),
+            money(e.amount_usd)
+        ),
+    };
+    let mut details = Vec::new();
+    match e.action {
+        FundAction::NewPosition => details.push(format!(
+            "{} reported {} shares worth {} on {} (not reported on {}).",
+            e.filer_name,
+            shares(e.shares_after),
+            money(e.value_after),
+            e.period,
+            e.prev_period
+        )),
+        FundAction::Exit => details.push(format!(
+            "{} no longer reported {} on {} (previously {} shares worth {} on {}).",
+            e.filer_name,
+            who,
+            e.period,
+            shares(e.shares_before),
+            money(e.value_before),
+            e.prev_period
+        )),
+        FundAction::Added | FundAction::Cut => {
+            let verb = if e.action == FundAction::Added {
+                "increased"
+            } else {
+                "cut"
+            };
+            details.push(format!(
+                "{} {verb} its stake from {} shares ({}) on {} to {} shares ({}) on {} (estimated change: {}).",
+                e.filer_name,
+                shares(e.shares_before),
+                money(e.value_before),
+                e.prev_period,
+                shares(e.shares_after),
+                money(e.value_after),
+                e.period,
+                money(e.amount_usd)
+            ));
+        }
+    }
+    if let Some(w) = e.portfolio_pct {
+        let side = match e.action {
+            FundAction::NewPosition | FundAction::Added => "this quarter's",
+            FundAction::Exit | FundAction::Cut => "the prior quarter's",
+        };
+        details.push(format!(
+            "Portfolio weight: {w:.2}% of {side} 13F equity portfolio."
+        ));
+    }
+    if let Some(p) = e.pct_of_company {
+        let when = if e.action == FundAction::Exit {
+            "prior quarter"
+        } else {
+            "quarter end"
+        };
+        details.push(format!(
+            "Company share ({when}): {p:.2}% of shares outstanding."
+        ));
+    }
+    if e.split_adjusted {
+        details
+            .push("Share change was adjusted for an apparent stock split between quarters.".into());
+    }
+    details.push(if e.action == FundAction::Exit {
+        "13F shows quarter-end long shares only (filed up to 45 days after quarter end); omitted positions can also reflect SEC confidential treatment.".into()
+    } else {
+        "13F shows quarter-end long shares only (filed up to 45 days after quarter end).".into()
+    });
+
+    let mut receipts = vec![receipt(e.filer_cik, &e.accession, Some("13F-HR"))];
+    for (acc, form) in &e.extra_receipts {
+        if !receipts.iter().any(|r| &r.accession == acc) {
+            receipts.push(receipt(e.filer_cik, acc, Some(form)));
+        }
+    }
+
+    Alert {
+        key: format!(
+            "{}|{}|{}|{}",
+            e.rule_id, e.filer_cik, e.issuer_cik, e.period
+        ),
+        rule_id: e.rule_id,
+        amount_usd: Some(e.amount_usd),
+        percent: e.pct_of_company,
+        known_on: Some(e.known_on),
+        fresh_on: None,
+        issuer_cik: Some(e.issuer_cik),
+        issuer_name: Some(e.issuer_name.clone()),
+        ticker: e.ticker.clone(),
+        headline,
+        details,
+        people: vec![Person {
+            cik: Some(e.filer_cik),
+            name: e.filer_name.clone(),
+            investor_id: e.investor_id.clone(),
+        }],
+        receipts,
     }
 }
 
@@ -642,6 +762,52 @@ mod tests {
         assert_eq!(shares(999.0), "999");
         assert_eq!(shares(1234.5), "1,234.5");
         assert_eq!(shares(0.0), "0");
+    }
+
+    #[test]
+    fn fund_position_alerts_cite_filer_receipts_and_honest_exit_wording() {
+        let e = FundPositionEvent {
+            rule_id: oe_events::FUND_EXIT_RULE_ID,
+            action: FundAction::Exit,
+            filer_cik: Cik(1_067_983),
+            filer_name: "BERKSHIRE HATHAWAY INC".into(),
+            investor_id: Some("inv:cik:1067983".into()),
+            issuer_cik: Cik(320_193),
+            issuer_name: "APPLE INC".into(),
+            ticker: Some("AAPL".into()),
+            period: Date::from_ymd(2026, 6, 30).unwrap(),
+            prev_period: Date::from_ymd(2026, 3, 31).unwrap(),
+            known_on: Date::from_ymd(2026, 8, 14).unwrap(),
+            loaded_on: Some(Date::from_ymd(2026, 9, 2).unwrap()),
+            accession: "0000950123-26-008001".into(),
+            extra_receipts: vec![(
+                "0000950123-26-004001".into(),
+                "13F-HR, previous quarter".into(),
+            )],
+            shares_before: 500_000.0,
+            shares_after: 0.0,
+            value_before: 100_000_000.0,
+            value_after: 0.0,
+            amount_usd: 100_000_000.0,
+            portfolio_pct: Some(2.0),
+            pct_of_company: Some(2.5),
+            share_change_pct: None,
+            split_adjusted: false,
+        };
+        let a = fund_position(&e);
+        assert_eq!(a.key, "fund.exit@1|0001067983|0000320193|2026-06-30");
+        assert!(a.headline.contains("no longer reports"));
+        assert!(a.headline.contains("as of 2026-06-30, filed 2026-08-14"));
+        assert_eq!(a.percent, Some(2.5));
+        assert_eq!(a.people[0].investor_id.as_deref(), Some("inv:cik:1067983"));
+        assert_eq!(a.receipts.len(), 2);
+        // Receipt URL must point under the manager's CIK (1067983), not the issuer's (320193).
+        assert!(a.receipts[0].url.contains("/data/1067983/"));
+        assert!(a.receipts[1].url.contains("/data/1067983/"));
+        assert!(a
+            .details
+            .iter()
+            .any(|d| d.contains("confidential treatment")));
     }
 
     #[test]

@@ -22,6 +22,30 @@ pub struct EventRow {
     pub amount_usd: Option<f64>,
     pub percent: Option<f64>,
     pub body: String,
+    /// Canonical registry investor ids named in this event (`inv:...`).
+    pub investor_ids: Vec<String>,
+}
+
+fn pg_text_array(items: &[String]) -> String {
+    if items.is_empty() {
+        return "{}".to_string();
+    }
+    let mut out = String::from("{");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        for c in item.chars() {
+            if c == '\\' || c == '"' {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+    }
+    out.push('}');
+    copy_field(&out)
 }
 
 fn opt(v: Option<String>) -> String {
@@ -45,7 +69,7 @@ pub fn replace_event_feed(client: &mut Client, rows: &[EventRow]) -> Result<u64,
     let mut stored = 0u64;
     {
         let mut w = tx.copy_in(
-            "COPY event_feed (alert_key, rule_id, known_on, issuer_cik, issuer_name, ticker, headline, amount_usd, percent, body) FROM STDIN",
+            "COPY event_feed (alert_key, rule_id, known_on, issuer_cik, issuer_name, ticker, headline, amount_usd, percent, body, investor_ids) FROM STDIN",
         )?;
         for r in rows {
             if !seen.insert(r.key.as_str()) {
@@ -53,7 +77,7 @@ pub fn replace_event_feed(client: &mut Client, rows: &[EventRow]) -> Result<u64,
             }
             w.write_all(
                 format!(
-                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     copy_field(&r.key),
                     copy_field(&r.rule_id),
                     opt(r.known_on.clone()),
@@ -65,6 +89,7 @@ pub fn replace_event_feed(client: &mut Client, rows: &[EventRow]) -> Result<u64,
                     num(r.amount_usd),
                     num(r.percent),
                     copy_field(&r.body),
+                    pg_text_array(&r.investor_ids),
                 )
                 .as_bytes(),
             )?;
@@ -87,6 +112,8 @@ pub struct EventFilter {
     pub rule: Option<String>,
     pub ticker: Option<String>,
     pub issuer_cik: Option<i64>,
+    /// Canonical investor id (`inv:...`); matched via the GIN index on `investor_ids`.
+    pub investor_id: Option<String>,
     pub min_amount: Option<f64>,
     /// Words that must all appear in the headline or the company name.
     pub text: Option<String>,
@@ -137,6 +164,14 @@ pub fn query_events(client: &mut Client, f: &EventFilter) -> Result<EventPage, S
     }
     if let Some(cik) = f.issuer_cik {
         add(c, p, "issuer_cik = ?", Box::new(cik));
+    }
+    if let Some(inv) = &f.investor_id {
+        add(
+            c,
+            p,
+            "investor_ids @> ARRAY[?]::text[]",
+            Box::new(inv.clone()),
+        );
     }
     if let Some(m) = f.min_amount {
         add(c, p, "amount_usd >= ?", Box::new(m));
@@ -212,13 +247,13 @@ pub fn event_counts(client: &mut Client) -> Result<Vec<(String, String, i64)>, S
 }
 
 /// Each issuer's trading symbol as its latest Form 3/4/5 gives it
-/// (`ownership_issuer`), for events whose filings name none (Form 144,
-/// 13D/G, proxy and 10-Q/10-K events).
+/// (`ownership_issuer`), falling back to the SEC company ticker list
+/// (`sec_company`) for 13F-only companies without insider filings.
 pub fn latest_tickers(
     client: &mut Client,
 ) -> Result<std::collections::HashMap<u64, String>, StoreError> {
     check_schema(client)?;
-    Ok(client
+    let mut out: std::collections::HashMap<u64, String> = client
         .query(
             "SELECT DISTINCT ON (i.issuer_cik) i.issuer_cik, i.ticker
              FROM ownership_issuer i JOIN filing f USING (accession)
@@ -233,7 +268,17 @@ pub fn latest_tickers(
                 r.get::<_, String>(1).to_uppercase(),
             )
         })
-        .collect())
+        .collect();
+    for r in client.query(
+        "SELECT DISTINCT ON (cik) cik, ticker FROM sec_company
+         WHERE ticker IS NOT NULL ORDER BY cik, ticker",
+        &[],
+    )? {
+        let cik = r.get::<_, i64>(0) as u64;
+        out.entry(cik)
+            .or_insert_with(|| r.get::<_, String>(1).to_uppercase());
+    }
+    Ok(out)
 }
 
 /// One open-market purchase as the ledger holds it now, with who made it

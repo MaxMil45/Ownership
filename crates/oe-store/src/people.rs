@@ -431,13 +431,46 @@ pub struct ContestFiling {
     pub receipt: Receipt,
 }
 
-/// Everything the ledger says about one candidate.
+/// Max searchable identity keys (`cik:`, `bioguide:`, `holder:`) returned on
+/// one `PersonCard`; `linked_total` reports the full count.
+pub const MAX_LINKED_KEYS: usize = 50;
+
+/// Compact summary of an investor's relationships, computed in one grouped
+/// query over the lookup page (so search rows and the extension need no
+/// per-row `/v1/investor` calls and counts are not truncated at 100).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RelationshipSummary {
+    pub total: i64,
+    /// Other managers whose 13F holdings this investor includes.
+    pub reports_for: i64,
+    /// Parent managers whose 13F filings report this investor's holdings.
+    pub reported_by: i64,
+    pub group_member: i64,
+    pub joint_filer: i64,
+    pub co_reporter: i64,
+    /// Primary 13F parent manager's name (most filings), when `reported_by > 0`.
+    pub parent_name: Option<String>,
+}
+
+/// Everything the ledger says about one candidate or investor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersonCard {
-    /// `cik:1234`, `holder:...`, `bioguide:P000197`.
+    /// A searchable identity key (`cik:1234`, `holder:...`, `bioguide:P000197`).
     pub key: String,
+    /// Stable investor id from the registry (`inv:...`), when built.
+    pub investor_id: Option<String>,
+    /// `person` or `organisation` from the registry, when built.
+    pub investor_kind: Option<String>,
+    /// Set when looked up by an old merged investor id that redirected here.
+    pub redirected_from: Option<String>,
+    /// Searchable identity keys (`cik:`, `bioguide:`, `holder:`) belonging to
+    /// this investor, capped at [`MAX_LINKED_KEYS`].
+    pub linked_keys: Vec<String>,
+    /// Total searchable identity keys belonging to this investor (may exceed
+    /// `linked_keys.len()`).
+    pub linked_total: usize,
     pub display_name: String,
-    /// insider, holder, contest, official.
+    /// insider, holder, fund, contest, official.
     pub kinds: Vec<String>,
     /// Other names the candidate filed under.
     pub other_names: Vec<String>,
@@ -451,13 +484,17 @@ pub struct PersonCard {
     pub holdings: Vec<Holding>,
     pub contests: Vec<ContestFiling>,
     pub official: Option<crate::officials::OfficialSummary>,
-    /// A 13F manager: their latest quarter.
+    /// A 13F manager: their latest quarter (picked across merged CIKs by
+    /// newest period, then value).
     pub fund: Option<FundSummary>,
+    /// Compact relationship counts and primary 13F parent, when in the registry.
+    pub relationships: Option<RelationshipSummary>,
 }
 
 /// A 13F manager's latest quarter, for a lookup card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FundSummary {
+    pub filer_cik: i64,
     pub latest_period: String,
     pub latest_filed_on: String,
     pub positions: i32,
@@ -527,6 +564,11 @@ fn candidates(client: &mut Client, q: &[String]) -> Result<Vec<PersonCard>, Stor
             shown.sort();
             Some(PersonCard {
                 key: r.get(0),
+                investor_id: None,
+                investor_kind: None,
+                redirected_from: None,
+                linked_keys: Vec::new(),
+                linked_total: 0,
                 display_name: r.get(1),
                 kinds: r.get::<_, &str>(2).split(',').map(str::to_string).collect(),
                 other_names: Vec::new(),
@@ -540,6 +582,7 @@ fn candidates(client: &mut Client, q: &[String]) -> Result<Vec<PersonCard>, Stor
                 contests: Vec::new(),
                 official: None,
                 fund: None,
+                relationships: None,
             })
         })
         .collect())
@@ -592,11 +635,216 @@ fn resemblance(words: &[String], surname: &str, name: &str) -> usize {
         .count()
 }
 
+fn is_searchable_key(k: &str) -> bool {
+    k.starts_with("cik:") || k.starts_with("bioguide:") || k.starts_with("holder:")
+}
+
+fn is_searchable_kind(k: &str) -> bool {
+    matches!(k, "insider" | "holder" | "fund" | "contest" | "official")
+}
+
+/// Groups matched candidates that belong to the same investor in the registry
+/// before ranking, counting or truncating. Keeps each grouped card's `key` set
+/// to a searchable matched key, uses `investor.filings` (never double-counting
+/// merged identities), and falls back unchanged when the registry is empty or
+/// stale.
+fn group_by_investor(
+    client: &mut Client,
+    raw: Vec<PersonCard>,
+) -> Result<Vec<PersonCard>, StoreError> {
+    if raw.is_empty() {
+        return Ok(raw);
+    }
+    let keys: Vec<String> = raw.iter().map(|c| c.key.clone()).collect();
+    #[allow(clippy::type_complexity)]
+    let mut map: HashMap<
+        String,
+        (
+            String,
+            String,
+            String,
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+        ),
+    > = HashMap::new();
+    for r in client.query(
+        "SELECT i.identity_key, v.investor_id, v.anchor, v.display_name, v.kind,
+                v.filings, v.first_on::text, v.last_on::text
+         FROM identity i
+         JOIN investor v USING (investor_id)
+         WHERE i.identity_key = ANY($1)",
+        &[&keys],
+    )? {
+        map.insert(
+            r.get(0),
+            (
+                r.get(1),
+                r.get(2),
+                r.get(3),
+                r.get(4),
+                r.get(5),
+                r.get(6),
+                r.get(7),
+            ),
+        );
+    }
+    if map.is_empty() {
+        return Ok(raw);
+    }
+    let mut out: Vec<PersonCard> = Vec::new();
+    let mut by_inv: HashMap<String, usize> = HashMap::new();
+    for card in raw {
+        let Some((inv_id, anchor, name, kind, filings, first, last)) = map.get(&card.key) else {
+            out.push(card);
+            continue;
+        };
+        if let Some(&pos) = by_inv.get(inv_id) {
+            let existing = &mut out[pos];
+            if card.key == *anchor {
+                existing.key = card.key;
+            }
+            existing.exact |= card.exact;
+            for k in card.kinds {
+                if !existing.kinds.contains(&k) {
+                    existing.kinds.push(k);
+                }
+            }
+        } else {
+            let pos = out.len();
+            by_inv.insert(inv_id.clone(), pos);
+            out.push(PersonCard {
+                key: card.key,
+                investor_id: Some(inv_id.clone()),
+                investor_kind: Some(kind.clone()),
+                redirected_from: None,
+                linked_keys: Vec::new(),
+                linked_total: 0,
+                display_name: name.clone(),
+                kinds: card.kinds,
+                other_names: Vec::new(),
+                filings: *filings,
+                first_on: first.clone(),
+                last_on: last.clone(),
+                exact: card.exact,
+                roles: Vec::new(),
+                trades: Vec::new(),
+                holdings: Vec::new(),
+                contests: Vec::new(),
+                official: None,
+                fund: None,
+                relationships: None,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Loads all searchable identities (`cik:`, `bioguide:`, `holder:`), unioned
+/// `kinds`, and compact relationship summaries for the final page of cards in
+/// two batch queries.
+fn hydrate_investors(client: &mut Client, cards: &mut [PersonCard]) -> Result<(), StoreError> {
+    let inv_ids: Vec<String> = cards.iter().filter_map(|c| c.investor_id.clone()).collect();
+    if inv_ids.is_empty() {
+        return Ok(());
+    }
+    let mut id_keys: HashMap<String, Vec<String>> = HashMap::new();
+    let mut id_kinds: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for r in client.query(
+        "SELECT i.investor_id, i.identity_key, coalesce(p.kinds, i.kinds)
+         FROM identity i
+         LEFT JOIN people_candidate p ON p.candidate_key = i.identity_key
+         WHERE i.investor_id = ANY($1)
+         ORDER BY i.investor_id, i.identity_key",
+        &[&inv_ids],
+    )? {
+        let inv: String = r.get(0);
+        let key: String = r.get(1);
+        let kinds: String = r.get(2);
+        if !is_searchable_key(&key) {
+            continue;
+        }
+        id_keys.entry(inv.clone()).or_default().push(key);
+        let ks = id_kinds.entry(inv).or_default();
+        for k in kinds.split(',').filter(|k| is_searchable_kind(k)) {
+            ks.insert(k.to_string());
+        }
+    }
+    // Grouped distinct-partner counts across the whole investor (not capped,
+    // and deduplicated when both 13F-HR and 13F-NT record the same pair).
+    let mut rels: HashMap<String, RelationshipSummary> = HashMap::new();
+    for r in client.query(
+        "SELECT me, kind, is_parent, count(DISTINCT other_id),
+                (array_agg(other_name ORDER BY filings DESC, other_name) FILTER (WHERE is_parent))[1]
+         FROM (
+             SELECT r.from_investor AS me, r.to_investor AS other_id, r.kind, r.filings,
+                    o.display_name AS other_name,
+                    coalesce(r.kind = 'reports_for' AND r.parent = r.to_investor, false) AS is_parent
+             FROM investor_relationship r
+             JOIN investor o ON o.investor_id = r.to_investor
+             WHERE r.from_investor = ANY($1)
+             UNION ALL
+             SELECT r.to_investor AS me, r.from_investor AS other_id, r.kind, r.filings,
+                    o.display_name AS other_name,
+                    coalesce(r.kind = 'reports_for' AND r.parent = r.from_investor, false) AS is_parent
+             FROM investor_relationship r
+             JOIN investor o ON o.investor_id = r.from_investor
+             WHERE r.to_investor = ANY($1)
+         ) s
+         GROUP BY me, kind, is_parent",
+        &[&inv_ids],
+    )? {
+        let inv: String = r.get(0);
+        let kind: String = r.get(1);
+        let is_parent: bool = r.get(2);
+        let n: i64 = r.get(3);
+        let parent: Option<String> = r.get(4);
+        let entry = rels.entry(inv).or_default();
+        entry.total += n;
+        match kind.as_str() {
+            "reports_for" if is_parent => {
+                entry.reported_by += n;
+                if entry.parent_name.is_none() {
+                    entry.parent_name = parent;
+                }
+            }
+            "reports_for" => entry.reports_for += n,
+            "group_member" => entry.group_member += n,
+            "joint_filer" => entry.joint_filer += n,
+            "co_reporter" => entry.co_reporter += n,
+            _ => {}
+        }
+    }
+    for card in cards.iter_mut() {
+        let Some(inv) = &card.investor_id else {
+            continue;
+        };
+        if let Some(keys) = id_keys.remove(inv) {
+            // Keep the full list inside the store so `fill()` never drops
+            // holder: keys; API serialization caps at MAX_LINKED_KEYS.
+            card.linked_total = keys.len();
+            card.linked_keys = keys;
+        }
+        if let Some(ks) = id_kinds.remove(inv) {
+            for k in ks {
+                if !card.kinds.contains(&k) {
+                    card.kinds.push(k);
+                }
+            }
+            card.kinds.sort();
+        }
+        card.relationships = rels.remove(inv);
+    }
+    Ok(())
+}
+
 /// Looks a name up in the index: every word of the query must be a word of
 /// the candidate's names (a single letter matches as an initial, a nickname
-/// as its first name). With no such candidate, people matching the rarest
-/// single word are offered instead. At most `limit` candidates, each with
-/// its details.
+/// as its first name). Matched candidates belonging to the same investor in
+/// the registry are grouped into one card before ranking, counting and
+/// truncating. With no such candidate, people matching the rarest single word
+/// are offered instead. At most `limit` investors, each with its details.
 pub fn lookup(client: &mut Client, query: &str, limit: usize) -> Result<Lookup, StoreError> {
     crate::db::check_schema(client)?;
     let q = name_tokens(query);
@@ -608,7 +856,8 @@ pub fn lookup(client: &mut Client, query: &str, limit: usize) -> Result<Lookup, 
     if words.is_empty() {
         return Ok(Lookup::NeedsAName);
     }
-    let mut found = candidates(client, &q)?;
+    let raw = candidates(client, &q)?;
+    let mut found = group_by_investor(client, raw)?;
     if found.is_empty() && words.len() >= 2 {
         // Who is probably the surname: the last word ("Jensen Huang"), or
         // the first when there is a comma ("Huang, Jensen"); else the
@@ -624,7 +873,8 @@ pub fn lookup(client: &mut Client, query: &str, limit: usize) -> Result<Lookup, 
             _ => rows.first().map(|r| r.get(0)),
         };
         if let Some(word) = word {
-            let mut related = candidates(client, std::slice::from_ref(&word))?;
+            let raw_rel = candidates(client, std::slice::from_ref(&word))?;
+            let mut related = group_by_investor(client, raw_rel)?;
             for c in &mut related {
                 c.exact = false;
             }
@@ -633,6 +883,7 @@ pub fn lookup(client: &mut Client, query: &str, limit: usize) -> Result<Lookup, 
             // (a stable sort keeps the order above within each score).
             related.sort_by_key(|c| std::cmp::Reverse(resemblance(&words, &word, &c.display_name)));
             related.truncate(limit);
+            hydrate_investors(client, &mut related)?;
             for card in &mut related {
                 fill(client, card)?;
             }
@@ -645,6 +896,7 @@ pub fn lookup(client: &mut Client, query: &str, limit: usize) -> Result<Lookup, 
     rank(&mut found);
     let total = found.len();
     found.truncate(limit);
+    hydrate_investors(client, &mut found)?;
     for card in &mut found {
         fill(client, card)?;
     }
@@ -657,6 +909,108 @@ pub fn lookup(client: &mut Client, query: &str, limit: usize) -> Result<Lookup, 
     Ok(Lookup::Found(found))
 }
 
+/// Loads one full profile card directly by investor id (`inv:...`, including
+/// redirected old ids) or identity key (`cik:...`, `bioguide:...`,
+/// `holder:...`). Falls back to `people_candidate` when the registry has not
+/// been built yet.
+pub fn lookup_by_id(client: &mut Client, key: &str) -> Result<Option<PersonCard>, StoreError> {
+    crate::db::check_schema(client)?;
+    if let Some((inv_id, redirected_from)) = crate::registry::resolve_investor(client, key)? {
+        let Some(r) = client.query_opt(
+            "SELECT anchor, display_name, kind, filings, first_on::text, last_on::text
+             FROM investor WHERE investor_id = $1",
+            &[&inv_id],
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut card = PersonCard {
+            key: r.get(0),
+            investor_id: Some(inv_id),
+            investor_kind: Some(r.get(2)),
+            redirected_from,
+            linked_keys: Vec::new(),
+            linked_total: 0,
+            display_name: r.get(1),
+            kinds: Vec::new(),
+            other_names: Vec::new(),
+            filings: r.get(3),
+            first_on: r.get(4),
+            last_on: r.get(5),
+            exact: true,
+            roles: Vec::new(),
+            trades: Vec::new(),
+            holdings: Vec::new(),
+            contests: Vec::new(),
+            official: None,
+            fund: None,
+            relationships: None,
+        };
+        hydrate_investors(client, std::slice::from_mut(&mut card))?;
+        // A 13F-named manager may not be in people_candidate yet; check
+        // f13_manager so its fund summary still loads if it filed 13Fs.
+        if !card.kinds.iter().any(|k| k == "fund") {
+            let ciks: Vec<i64> = card_keys(&card)
+                .iter()
+                .filter_map(|k| k.strip_prefix("cik:").and_then(|c| c.parse().ok()))
+                .collect();
+            if !ciks.is_empty()
+                && client
+                    .query_opt(
+                        "SELECT 1 FROM f13_manager WHERE filer_cik = ANY($1) LIMIT 1",
+                        &[&ciks],
+                    )?
+                    .is_some()
+            {
+                card.kinds.push("fund".to_string());
+                card.kinds.sort();
+            }
+        }
+        fill(client, &mut card)?;
+        return Ok(Some(card));
+    }
+    let Some(r) = client.query_opt(
+        "SELECT candidate_key, display_name, kinds, filings, first_on::text, last_on::text
+         FROM people_candidate WHERE candidate_key = $1",
+        &[&key],
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut card = PersonCard {
+        key: r.get(0),
+        investor_id: None,
+        investor_kind: None,
+        redirected_from: None,
+        linked_keys: Vec::new(),
+        linked_total: 0,
+        display_name: r.get(1),
+        kinds: r.get::<_, &str>(2).split(',').map(str::to_string).collect(),
+        other_names: Vec::new(),
+        filings: r.get(3),
+        first_on: r.get(4),
+        last_on: r.get(5),
+        exact: true,
+        roles: Vec::new(),
+        trades: Vec::new(),
+        holdings: Vec::new(),
+        contests: Vec::new(),
+        official: None,
+        fund: None,
+        relationships: None,
+    };
+    fill(client, &mut card)?;
+    Ok(Some(card))
+}
+
+fn card_keys(card: &PersonCard) -> Vec<String> {
+    if card.linked_keys.is_empty() {
+        vec![card.key.clone()]
+    } else {
+        card.linked_keys.clone()
+    }
+}
+
 fn receipt(accession: String, filer_cik: i64, known_on: String, source: &str) -> Receipt {
     Receipt {
         url: oe_edgar::filing_folder_url(filer_cik as u64, &accession.replace('-', "")),
@@ -667,43 +1021,56 @@ fn receipt(accession: String, filer_cik: i64, known_on: String, source: &str) ->
 }
 
 fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
+    let keys = card_keys(card);
     card.other_names = client
         .query(
-            "SELECT name FROM people_name WHERE candidate_key = $1 AND name <> $2 ORDER BY name",
-            &[&card.key, &card.display_name],
+            "SELECT DISTINCT name FROM people_name WHERE candidate_key = ANY($1) AND name <> $2 ORDER BY name",
+            &[&keys, &card.display_name],
         )?
         .iter()
         .map(|r| r.get(0))
         .collect();
 
-    if let Some(id) = card.key.strip_prefix("bioguide:") {
+    // Load congressional info for the first bioguide id (two bioguide ids on
+    // one investor should not happen), and do NOT return early so a merged
+    // bioguide + CIK investor also gets its SEC roles, trades and stakes.
+    if let Some(id) = keys.iter().find_map(|k| k.strip_prefix("bioguide:")) {
         card.official = crate::officials::official_by_id(client, id)?;
-        return Ok(());
     }
-    if card.kinds.iter().any(|k| k == "fund") {
-        if let Some(cik) = card
-            .key
-            .strip_prefix("cik:")
-            .and_then(|c| c.parse::<i64>().ok())
-        {
-            card.fund = client
-                .query_opt(
-                    "SELECT latest_period::text, latest_filed_on::text, positions, value_usd
-                     FROM f13_manager WHERE filer_cik = $1",
-                    &[&cik],
-                )?
-                .map(|r| FundSummary {
-                    latest_period: r.get(0),
-                    latest_filed_on: r.get(1),
-                    positions: r.get(2),
-                    value_usd: r.get(3),
-                });
-        }
-    }
-    let has = |k: &str| card.kinds.iter().any(|x| x == k);
-    let cik: Option<i64> = card.key.strip_prefix("cik:").and_then(|c| c.parse().ok());
 
-    if let (Some(cik), true) = (cik, has("insider")) {
+    let ciks: Vec<i64> = keys
+        .iter()
+        .filter_map(|k| k.strip_prefix("cik:").and_then(|c| c.parse().ok()))
+        .collect();
+    let holder_keys: Vec<String> = keys
+        .iter()
+        .filter(|k| k.starts_with("holder:"))
+        .cloned()
+        .collect();
+    let has = |k: &str| card.kinds.iter().any(|x| x == k);
+
+    if has("fund") && !ciks.is_empty() {
+        // With two merged fund CIKs, pick the one with the latest quarter
+        // (tie-broken by value); never sum across CIKs or family members.
+        card.fund = client
+            .query_opt(
+                "SELECT filer_cik, latest_period::text, latest_filed_on::text, positions, value_usd
+                 FROM f13_manager
+                 WHERE filer_cik = ANY($1)
+                 ORDER BY latest_period DESC, value_usd DESC, filer_cik
+                 LIMIT 1",
+                &[&ciks],
+            )?
+            .map(|r| FundSummary {
+                filer_cik: r.get(0),
+                latest_period: r.get(1),
+                latest_filed_on: r.get(2),
+                positions: r.get(3),
+                value_usd: r.get(4),
+            });
+    }
+
+    if !ciks.is_empty() && has("insider") {
         card.roles = client
             .query(
                 &format!(
@@ -717,12 +1084,12 @@ fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
                      FROM filing_owner_role r
                      JOIN ownership_issuer i USING (accession)
                      JOIN filing f USING (accession)
-                     WHERE r.owner_cik = $1
+                     WHERE r.owner_cik = ANY($1)
                      GROUP BY i.issuer_cik
                      ORDER BY max(f.accepted_at) DESC
                      LIMIT 10"
                 ),
-                &[&cik],
+                &[&ciks],
             )?
             .iter()
             .map(|r| InsiderRole {
@@ -742,19 +1109,20 @@ fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
         card.trades = client
             .query(
                 &format!(
-                    "SELECT t.transaction_date::text, t.code, t.shares::float8, t.price_per_share::float8,
+                    "SELECT DISTINCT ON (f.accepted_at, t.accession, t.row_in_filing)
+                            t.transaction_date::text, t.code, t.shares::float8, t.price_per_share::float8,
                             coalesce(i.issuer_name, ''), i.ticker,
                             f.accession, f.filer_cik, {EASTERN_DAY}, f.source
                      FROM filing_owner fo
                      JOIN insider_transaction t ON t.accession = fo.accession
                      JOIN filing f ON f.accession = t.accession
                      LEFT JOIN ownership_issuer i ON i.accession = t.accession
-                     WHERE fo.owner_cik = $1 AND NOT t.is_derivative AND t.code IN ('P', 'S')
+                     WHERE fo.owner_cik = ANY($1) AND NOT t.is_derivative AND t.code IN ('P', 'S')
                        AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
-                     ORDER BY f.accepted_at DESC, t.row_in_filing
+                     ORDER BY f.accepted_at DESC, t.accession DESC, t.row_in_filing
                      LIMIT 5"
                 ),
-                &[&cik],
+                &[&ciks],
             )?
             .into_iter()
             .map(|r| Trade {
@@ -770,29 +1138,62 @@ fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
     }
 
     if has("holder") {
-        let names: Vec<String> = client
-            .query(
-                "SELECT name FROM people_name WHERE candidate_key = $1",
-                &[&card.key],
-            )?
-            .iter()
-            .map(|r| r.get(0))
-            .collect();
-        let sql = |filter: &str| {
-            format!(
-                "SELECT DISTINCT ON (s.issuer_cik)
-                        s.issuer_cik, s.issuer_name, s.class_title, s.submission_type,
-                        p.percent_of_class::float8, f.accession, f.filer_cik, {EASTERN_DAY}, f.source
-                 FROM schedule13_person p
-                 JOIN schedule13_filing s USING (accession)
-                 JOIN filing f USING (accession)
-                 WHERE {filter}
-                 ORDER BY s.issuer_cik, f.accepted_at DESC"
-            )
+        let holder_names: Vec<String> = if holder_keys.is_empty() {
+            Vec::new()
+        } else {
+            client
+                .query(
+                    "SELECT DISTINCT name FROM people_name WHERE candidate_key = ANY($1)",
+                    &[&holder_keys],
+                )?
+                .iter()
+                .map(|r| r.get(0))
+                .collect()
         };
-        let rows = match cik {
-            Some(c) => client.query(&sql("p.cik = $1"), &[&c])?,
-            None => client.query(&sql("p.cik IS NULL AND p.name = ANY($1)"), &[&names])?,
+        let rows = if !ciks.is_empty() && !holder_names.is_empty() {
+            client.query(
+                &format!(
+                    "SELECT DISTINCT ON (s.issuer_cik)
+                            s.issuer_cik, s.issuer_name, s.class_title, s.submission_type,
+                            p.percent_of_class::float8, f.accession, f.filer_cik, {EASTERN_DAY}, f.source
+                     FROM schedule13_person p
+                     JOIN schedule13_filing s USING (accession)
+                     JOIN filing f USING (accession)
+                     WHERE p.cik = ANY($1) OR (p.cik IS NULL AND p.name = ANY($2))
+                     ORDER BY s.issuer_cik, f.accepted_at DESC"
+                ),
+                &[&ciks, &holder_names],
+            )?
+        } else if !ciks.is_empty() {
+            client.query(
+                &format!(
+                    "SELECT DISTINCT ON (s.issuer_cik)
+                            s.issuer_cik, s.issuer_name, s.class_title, s.submission_type,
+                            p.percent_of_class::float8, f.accession, f.filer_cik, {EASTERN_DAY}, f.source
+                     FROM schedule13_person p
+                     JOIN schedule13_filing s USING (accession)
+                     JOIN filing f USING (accession)
+                     WHERE p.cik = ANY($1)
+                     ORDER BY s.issuer_cik, f.accepted_at DESC"
+                ),
+                &[&ciks],
+            )?
+        } else if !holder_names.is_empty() {
+            client.query(
+                &format!(
+                    "SELECT DISTINCT ON (s.issuer_cik)
+                            s.issuer_cik, s.issuer_name, s.class_title, s.submission_type,
+                            p.percent_of_class::float8, f.accession, f.filer_cik, {EASTERN_DAY}, f.source
+                     FROM schedule13_person p
+                     JOIN schedule13_filing s USING (accession)
+                     JOIN filing f USING (accession)
+                     WHERE p.cik IS NULL AND p.name = ANY($1)
+                     ORDER BY s.issuer_cik, f.accepted_at DESC"
+                ),
+                &[&holder_names],
+            )?
+        } else {
+            Vec::new()
         };
         let mut holdings: Vec<Holding> = rows
             .into_iter()
@@ -810,19 +1211,20 @@ fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
         card.holdings = holdings;
     }
 
-    if let (Some(cik), true) = (cik, has("contest")) {
+    if !ciks.is_empty() && has("contest") {
         card.contests = client
             .query(
                 &format!(
-                    "SELECT cf.subject_name, cf.form, f.accession, f.filer_cik, {EASTERN_DAY}, f.source
+                    "SELECT DISTINCT ON (f.accepted_at, cf.accession)
+                            cf.subject_name, cf.form, f.accession, f.filer_cik, {EASTERN_DAY}, f.source
                      FROM contest_filer c
                      JOIN contest_filing cf USING (accession)
                      JOIN filing f USING (accession)
-                     WHERE c.cik = $1
-                     ORDER BY f.accepted_at DESC
+                     WHERE c.cik = ANY($1)
+                     ORDER BY f.accepted_at DESC, cf.accession DESC
                      LIMIT 5"
                 ),
-                &[&cik],
+                &[&ciks],
             )?
             .into_iter()
             .map(|r| ContestFiling {

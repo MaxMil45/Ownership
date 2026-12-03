@@ -50,12 +50,15 @@ export function checkToken(raw: string): string | null {
   return /^[0-9a-f]{64}$/i.test(t) ? t : null;
 }
 
-/** Only links to the SEC and the House Clerk's disclosure site are made. */
+/** Only links to the SEC, the House Clerk's disclosure site, and Bioguide are made. */
 export function safeUrl(url: string): string | null {
   try {
     const u = new URL(url);
     const ok =
-      u.protocol === "https:" && (u.hostname === "www.sec.gov" || u.hostname === "disclosures-clerk.house.gov");
+      u.protocol === "https:" &&
+      (u.hostname === "www.sec.gov" ||
+        u.hostname === "disclosures-clerk.house.gov" ||
+        u.hostname === "bioguide.congress.gov");
     return ok ? u.toString() : null;
   } catch {
     return null;
@@ -88,8 +91,22 @@ export interface Role {
   last_on: string;
 }
 
+export interface RelationshipSummary {
+  total: number;
+  reports_for: number;
+  reported_by: number;
+  group_member: number;
+  joint_filer: number;
+  co_reporter: number;
+  parent_name: string | null;
+}
+
 export interface Candidate {
   key: string;
+  investor_id?: string | null;
+  investor_kind?: string | null;
+  linked_keys?: string[];
+  linked_total?: number;
   display_name: string;
   kinds: string[];
   filings: number;
@@ -109,7 +126,8 @@ export interface Candidate {
   holdings: { issuer_name: string; submission_type: string; percent: number | null }[];
   contests: { subject_name: string }[];
   official: { bioguide: string; terms: string[]; reports: number; last_filed: string | null } | null;
-  fund?: { latest_period: string; positions: number; value_usd: number } | null;
+  fund?: { cik?: number; latest_period: string; positions: number; value_usd: number } | null;
+  relationships?: RelationshipSummary | null;
 }
 
 export interface OfficialTrade {
@@ -140,6 +158,7 @@ export interface EventItem {
   rule_id: string;
   known_on: string | null;
   headline: string;
+  people?: { cik: number | null; name: string; investor_id?: string | null }[];
   receipts: { url: string }[];
 }
 
@@ -207,12 +226,41 @@ export function ruleLabel(ruleId: string): string {
       "activist.new_13d": "New 13D",
       "activist.passive_to_active": "Passive to active",
       "activist.proxy_contest": "Proxy fight",
+      "fund.new_position": "New 13F position",
+      "fund.exit": "13F exit",
+      "fund.big_change": "13F big change",
     }[f] ?? f
   );
 }
 
+/** Short registry note for one extension row (linked identities and fund family / groups). */
+export function investorNote(c: Candidate): string | null {
+  const parts: string[] = [];
+  if (c.linked_total && c.linked_total > 1) {
+    parts.push(`${count(c.linked_total)} linked identities`);
+  }
+  const rel = c.relationships;
+  if (rel && rel.total > 0) {
+    if (rel.parent_name) {
+      parts.push(`13F reported by ${rel.parent_name}`);
+    } else if (rel.reports_for > 0) {
+      parts.push(`13F reports for ${count(rel.reports_for)} manager${rel.reports_for === 1 ? "" : "s"}`);
+    }
+    if (rel.group_member > 0) {
+      parts.push(`${count(rel.group_member)} 13D/G group partner${rel.group_member === 1 ? "" : "s"}`);
+    }
+    if (parts.length === 0) {
+      parts.push(`${count(rel.total)} related investor${rel.total === 1 ? "" : "s"}`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 /** The app's address for a search or a profile, after its login link. */
-export function appPath(login: string, to: { q: string } | { name: string; key: string } | { cik: number }): string {
+export function appPath(
+  login: string,
+  to: { q: string } | { id: string; name?: string } | { name: string; key: string } | { cik: number },
+): string {
   const p = new URLSearchParams();
   let route: string;
   if ("q" in to) {
@@ -221,6 +269,10 @@ export function appPath(login: string, to: { q: string } | { name: string; key: 
   } else if ("cik" in to) {
     route = "/company";
     p.set("cik", String(to.cik));
+  } else if ("id" in to) {
+    route = "/lookup";
+    p.set("id", to.id);
+    if (to.name) p.set("name", to.name);
   } else {
     route = "/lookup";
     p.set("name", to.name);

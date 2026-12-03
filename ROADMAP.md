@@ -54,9 +54,9 @@ Plan: [`docs/plans/phase-2-investor-registry.md`](docs/plans/phase-2-investor-re
 - [x] P4 Registry schema, `oe registry-build`, tier-A rules, stable investor ids with redirects (2026-12-02, ADR 0013)
 - [ ] P5 Tier-B link rules and relationship rules (13D/G groups, joint filers: done 2026-12-02, ADR 0013 addendum 1; 13F fund families and notices: done 2026-12-02, ADR 0013 addendum 2; Form 144 and Item 408 links to insiders: done 2026-12-02, ADR 0013 addendum 3)
 - [x] P6 Review queue for tier-C suggestions; decisions saved as correction lines in the repository (review page DONE 2026-12-02, ADR 0013 addendum 4; tier-C near-name suggestions for Form 144 / Item 408, House-member-to-insider suggestions `registry.official_insider@1`, candidate role summaries, and decision history in `registry_correction` DONE 2026-12-03, ADR 0013 addendum 5)
-- [ ] P7 App, API and extension grouped by investor, with "Why these are linked"
-- [ ] P8 Quality: hand-checked gold sample, precision and recall report
-- [ ] P9 Fund-position events and alerts (moved from Phase 3): new, added, cut and closed positions; watchlists by investor
+- [x] P7 App, API and extension grouped by investor, with "Why these are linked" (2026-12-03, ADR 0013 addendum 6: lookup grouped by investor before ranking/counting, `GET /v1/investor/card?id=`, direct `#/lookup?id=` profiles with redirects, `InvestorPanel.tsx` relationships & "Why these are linked", and extension investor summaries)
+- [ ] P8 Quality: hand-checked gold sample, precision and recall report (tooling DONE 2026-12-03, ADR 0013 addendum 7: `oe registry-sample`, `oe registry-score --strict`, `registry/gold.tsv`, repo file validation tests, and 3x build-drift guard in `oe registry-build`; awaiting maintainer's hand-checked ~300 verdicts in `registry/gold.tsv`)
+- [x] P9 Fund-position events and alerts (moved from Phase 3; DONE 2026-12-03, ADR 0013 addendum 8, migration `0023_event_feed_investors`): `fund.new_position@1`, `fund.exit@1` and `fund.big_change@1` with specs, split/delisting/restructuring/multi-class guards, `oe fund-events`, `oe alerts --db [--f13]`, `investor <id>` watchlists across all rules, `GET /v1/events?investor=`, and web/extension support
 - [ ] P10 ADR 0013, docs, corrections guide
 - [ ] **Gate 2:** every candidate in one investor; no wrong automatic link in the gold sample; corrections applied from the repository
 

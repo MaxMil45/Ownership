@@ -12,6 +12,13 @@ fn connect() -> Result<oe_store::Client, String> {
 }
 
 pub fn row(a: &Alert) -> oe_store::EventRow {
+    let mut investor_ids: Vec<String> = a
+        .people
+        .iter()
+        .filter_map(|p| p.investor_id.clone())
+        .collect();
+    investor_ids.sort();
+    investor_ids.dedup();
     oe_store::EventRow {
         key: a.key.clone(),
         rule_id: a.rule_id.to_string(),
@@ -23,6 +30,7 @@ pub fn row(a: &Alert) -> oe_store::EventRow {
         amount_usd: a.amount_usd,
         percent: a.percent,
         body: oe_alerts::render::json(a),
+        investor_ids,
     }
 }
 
@@ -129,13 +137,29 @@ pub fn events_build(argv: &[String]) -> Result<(), String> {
         println!("{line}");
     }
     let mut client = connect()?;
+    let include_f13 = from_ledger || sources.f13;
     if from_ledger {
         let (cluster, note) = ledger_cluster_buys(&mut client)?;
         println!("{note}");
         alerts.extend(cluster);
     }
+    if include_f13 {
+        let params = oe_events::FundPositionParams::default();
+        let scope = oe_store::F13EventScope {
+            min_value_usd: params.min_value_usd,
+            ..Default::default()
+        };
+        let fund_ev = super::fund_events::fund_position_events(&mut client, &scope, &params)?;
+        println!(
+            "Form 13F: {} fund-position event(s) over loaded quarters",
+            fund_ev.len()
+        );
+        alerts.extend(fund_ev.iter().map(oe_alerts::convert::fund_position));
+    }
+    let linked = super::fund_events::enrich_alert_investors(&mut client, &mut alerts)?;
+    println!("investors: {linked} person mention(s) matched to a canonical registry investor id");
     // Most filings other than Forms 3/4/5 name no ticker: take the issuer's
-    // latest one from its Form 3/4/5 filings, so events can be found by it.
+    // latest one from its Form 3/4/5 filings (or sec_company for 13F-only issuers).
     let tickers = oe_store::latest_tickers(&mut client).map_err(|e| e.to_string())?;
     let mut filled = 0usize;
     for a in &mut alerts {
@@ -182,6 +206,7 @@ mod tests {
             amount_usd: Some(7.62e9),
             percent: None,
             known_on: None,
+            fresh_on: None,
             issuer_cik: None,
             issuer_name: None,
             ticker: Some("IEECD".into()),

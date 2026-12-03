@@ -364,6 +364,7 @@ mod tests {
             amount_usd: None,
             percent: None,
             known_on: None,
+            fresh_on: None,
             issuer_cik: None,
             issuer_name: None,
             ticker: None,

@@ -942,6 +942,7 @@ fn alert_pass(
         dry_run: false,
         today: None,
         db_history: args.db_history,
+        explicit_age_or_today: false,
     };
     match crate::alerts::run(&alert_args) {
         Ok(r) => println!(

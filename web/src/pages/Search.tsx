@@ -1,6 +1,7 @@
 import { findCompanies, getEvents, lookup, type Candidate } from "../api";
 import { kindLabel, oneLine } from "../describe";
 import { count, ruleLabel } from "../format";
+import { relationSummaryLine } from "../investorText";
 import { hashFor, type Route } from "../router";
 import { SearchBox } from "../SearchBox";
 import { Term } from "../ui";
@@ -13,12 +14,14 @@ export function asTicker(q: string): string | null {
 }
 
 function PersonRow({ c, q }: { c: Candidate; q: string }) {
+  const rel = relationSummaryLine(c.relationships, c.linked_total);
   return (
     <li className="result">
-      <a className="result-name" href={hashFor("/lookup", { name: q, key: c.key })}>
+      <a className="result-name" href={hashFor("/lookup", { id: c.investor_id ?? c.key, name: q })}>
         {c.display_name}
       </a>
       <span className="result-line">{oneLine(c)}</span>
+      {rel && <span className="result-line muted">{rel}</span>}
       <span className="result-meta">
         {c.kinds.map((k) => (
           <span className={`tag kind-${k}`} key={k}>

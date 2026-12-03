@@ -64,6 +64,26 @@ export const EXPLAIN: Record<string, { title: string; text: string }> = {
       "Someone other than the board is asking shareholders to vote their way, usually for their own board " +
       "candidates. These are public fights over who runs the company.",
   },
+  fund_new_position: {
+    title: "New 13F position",
+    text:
+      "An institutional investment manager reported a material equity stake (at least $25M and 1% of its 13F " +
+      "equity portfolio, $250M+, or 2%+ of a single-class company) that it did not report the prior quarter. " +
+      "13F filings show quarter-end long shares only, filed up to 45 days after quarter end.",
+  },
+  fund_exit: {
+    title: "13F exit",
+    text:
+      "An institutional manager stopped reporting a material equity stake it held the prior quarter. " +
+      "Delistings, mergers, and combination-report restructurings are filtered out, though an omitted position " +
+      "can still reflect SEC confidential treatment rather than a sale.",
+  },
+  fund_big_change: {
+    title: "13F big change",
+    text:
+      "An institutional manager increased an existing equity stake by at least 50% or cut it by at least 50% " +
+      "quarter over quarter (split-adjusted, at least $25M estimated change at quarter-end price).",
+  },
   price_line: {
     title: "The price line",
     text:
@@ -90,6 +110,9 @@ export function explainRule(ruleId: string): { title: string; text: string } | u
     "activist.new_13d": "new_13d",
     "activist.passive_to_active": "passive_to_active",
     "activist.proxy_contest": "proxy_contest",
+    "fund.new_position": "fund_new_position",
+    "fund.exit": "fund_exit",
+    "fund.big_change": "fund_big_change",
   };
   const k = family ? key[family] : undefined;
   return k ? EXPLAIN[k] : undefined;

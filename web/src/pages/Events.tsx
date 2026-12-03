@@ -7,7 +7,7 @@ import { Loaded } from "../ui";
 import { useAsync } from "../useAsync";
 
 const PAGE = 50;
-const FIELDS = ["rule", "ticker", "cik", "q", "since", "until", "min_amount"] as const;
+const FIELDS = ["rule", "ticker", "cik", "investor", "q", "since", "until", "min_amount"] as const;
 type Field = (typeof FIELDS)[number];
 
 function fromParams(params: Record<string, string>): Record<Field, string> {
@@ -84,7 +84,9 @@ export function Events({ route }: { route: Route }) {
         </button>
         <button
           type="button"
-          onClick={() => go({ rule: "", ticker: "", cik: "", q: "", since: "", until: "", min_amount: "" }, 0)}
+          onClick={() =>
+            go({ rule: "", ticker: "", cik: "", investor: "", q: "", since: "", until: "", min_amount: "" }, 0)
+          }
         >
           Clear
         </button>
@@ -94,6 +96,15 @@ export function Events({ route }: { route: Route }) {
           Only company CIK {applied.cik} ·{" "}
           <button type="button" onClick={() => go({ ...applied, cik: "" }, 0)}>
             Show all companies
+          </button>
+        </div>
+      )}
+      {applied.investor && (
+        <div className="notice">
+          Only investor <code>{applied.investor}</code> ·{" "}
+          <a href={hashFor("/lookup", { id: applied.investor })}>Investor profile</a> ·{" "}
+          <button type="button" onClick={() => go({ ...applied, investor: "" }, 0)}>
+            Show all investors
           </button>
         </div>
       )}

@@ -15,6 +15,8 @@ mod delays;
 mod events_db;
 mod excerpt;
 #[cfg(feature = "db")]
+mod fund_events;
+#[cfg(feature = "db")]
 mod history_db;
 #[cfg(feature = "net")]
 mod live;
@@ -127,9 +129,20 @@ USAGE:
         Read who reports whose holdings from the kept 13F zips (fund families). Run after
         `oe bulk-13f`; safe to repeat.
 
-    oe registry-build [--corrections registry/corrections.tsv]
+    oe registry-build [--corrections registry/corrections.tsv] [--allow-jump]
         One investor id over the name index, with every link explained (ADR 0013). Run after
-        `oe people-index`.
+        `oe people-index`. Stops before changing the tables if any tier-A/B rule's count jumps
+        more than 3x compared to the previous build (--allow-jump overrides).
+
+    oe registry-sample [--per-rule 30] [--seed 2026] [--out data/review/gold-worksheet.tsv]
+                       [--gold registry/gold.tsv] [--corrections registry/corrections.tsv]
+        Draw a deterministic stratified sample across tier-B links, open tier-C review items,
+        and unlinked same-name pairs into a local worksheet under data/ for hand-checking.
+
+    oe registry-score [--gold registry/gold.tsv] [--corrections registry/corrections.tsv] [--strict]
+        Score the current registry against registry/gold.tsv: precision per rule and tier,
+        tier-C acceptance rate, recall, and any wrong automatic (tier A/B) links (--strict
+        exits non-zero if any wrong automatic link exists).
 
     oe investor <inv:cik:N | cik:N | bioguide:ID>
         What the registry knows about one investor: links with rule, tier and proof, names,
@@ -140,10 +153,16 @@ USAGE:
         roles at each company, latest open-market trades, 13D/G holdings, contest filings or
         House reports, every fact with its SEC link (DATABASE_URL).
 
-    oe events-build [--form4 <dir>] [--form144 <dir>] [--sched13 <dir>] [--proxy <dir>] [--periodic <dir>]
-        Run every rule (their ledger versions, as `oe alerts --db`) over the downloaded
-        folders and store the events in PostgreSQL for `oe serve` (GET /v1/events). Replaces
+    oe events-build [--form4 <dir>] [--form144 <dir>] [--sched13 <dir>] [--proxy <dir>] [--periodic <dir>] [--f13]
+        Run every rule (their ledger versions, including Form 13F fund-position rules) over
+        the downloaded folders and PostgreSQL ledger, enrich canonical investor ids from the
+        registry, and store the events in PostgreSQL for `oe serve` (GET /v1/events). Replaces
         the stored events; about 4 minutes on the full history.
+
+    oe fund-events [--period YYYY-MM-DD] [--investor <id> | --cik <n>]
+                   [--min-value <dollars>] [--min-weight <pct>] [--limit <n>]
+        List Form 13F fund-position events (fund.new_position@1, fund.exit@1, fund.big_change@1)
+        from PostgreSQL (default: latest complete quarter, up to 50 events). Needs DATABASE_URL.
 
     oe prices-import <file.zip | folder>
         Load daily prices from Stooq's US daily ASCII database, which you download yourself
@@ -374,6 +393,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("events-build") => events_db::events_build(&args[1..]),
         #[cfg(feature = "db")]
+        Some("fund-events") => fund_events::cmd(&args[1..]),
+        #[cfg(feature = "db")]
         Some("prices-import") => history_db::prices_import(&args[1..]),
         #[cfg(feature = "db")]
         Some("bulk-13f") => bulk13f::bulk_13f(&args[1..]),
@@ -390,6 +411,10 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("registry-build") => registrycmd::registry_build(&args[1..]),
         #[cfg(feature = "db")]
+        Some("registry-sample") => registrycmd::registry_sample(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("registry-score") => registrycmd::registry_score(&args[1..]),
+        #[cfg(feature = "db")]
         Some("investor") => registrycmd::investor(&args[1..]),
         #[cfg(feature = "db")]
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
@@ -405,6 +430,7 @@ fn main() -> ExitCode {
         | Some("lookup")
         | Some("serve")
         | Some("events-build")
+        | Some("fund-events")
         | Some("prices-import")
         | Some("outcomes-build")
         | Some("bulk-13f")
@@ -414,6 +440,8 @@ fn main() -> ExitCode {
         | Some("aliases")
         | Some("f13-families")
         | Some("registry-build")
+        | Some("registry-sample")
+        | Some("registry-score")
         | Some("investor") => {
             Err("this build has no database support; rebuild with the default `db` feature".into())
         }

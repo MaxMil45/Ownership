@@ -35,6 +35,9 @@ describe("format", () => {
   it("names rules by family, whatever the version", () => {
     expect(ruleFamily("insider.cluster_buy@1")).toBe("insider.cluster_buy");
     expect(ruleLabel("insider.planned_sale@2")).toBe("Planned sale (Form 144)");
+    expect(ruleLabel("fund.new_position@1")).toBe("New 13F position");
+    expect(ruleLabel("fund.exit@1")).toBe("13F exit");
+    expect(ruleLabel("fund.big_change@1")).toBe("13F big change");
     expect(ruleLabel("something.new@1")).toBe("something.new");
   });
 
@@ -50,6 +53,7 @@ describe("api", () => {
     expect(eventsQuery({ ticker: " TSLA ", q: "", limit: 50, offset: 0 })).toBe(
       "?ticker=TSLA&limit=50&offset=0",
     );
+    expect(eventsQuery({ investor: "inv:cik:1067983" })).toBe("?investor=inv%3Acik%3A1067983");
     expect(eventsQuery({ q: "a b&c" })).toBe("?q=a+b%26c");
   });
 });

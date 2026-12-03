@@ -84,7 +84,8 @@ fn migrate_is_idempotent() {
             "0019_relationships",
             "0020_f13_other_manager",
             "0021_review_evidence",
-            "0022_review_history"
+            "0022_review_history",
+            "0023_event_feed_investors"
         ]
     );
     assert!(
@@ -1193,6 +1194,7 @@ fn the_event_feed_is_replaced_whole_and_filtered() {
             amount_usd: amount,
             percent: None,
             body: format!("{{\"key\":\"{key}\"}}"),
+            investor_ids: Vec::new(),
         }
     };
     let rows = vec![
@@ -1438,6 +1440,7 @@ fn a_company_shows_its_insiders_trades_and_flow() {
             amount_usd: None,
             percent: None,
             body: "{}".into(),
+            investor_ids: Vec::new(),
         }],
     )
     .unwrap();
@@ -1664,6 +1667,7 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
             amount_usd: None,
             percent: None,
             body: "{}".into(),
+            investor_ids: Vec::new(),
         }],
     )
     .unwrap();
@@ -2706,6 +2710,105 @@ fn the_registry_is_stable_explained_and_corrected_by_review() {
                 q2.history[0].proof_url.as_deref(),
                 Some("https://bioguide.congress.gov/search/bio/T000001")
             );
+            // Lookup groups the merged bioguide + CIK into one card with both
+            // congressional data and SEC roles, and lookup_by_id follows redirects.
+            let found = oe_store::lookup(&mut s.client, &raw_name, 10).unwrap();
+            let cards = match found {
+                oe_store::Lookup::Found(c) | oe_store::Lookup::Many { cards: c, .. } => c,
+                other => panic!("expected merged investor card, got {other:?}"),
+            };
+            let merged = cards
+                .iter()
+                .find(|c| c.linked_keys.contains(&"bioguide:T000001".to_string()))
+                .expect("merged bioguide + cik card");
+            assert!(merged.linked_keys.contains(&format!("cik:{cik}")));
+            assert!(merged.official.is_some(), "keeps congressional summary");
+            assert!(!merged.roles.is_empty(), "keeps SEC insider roles");
+            let old_id: String = s
+                .client
+                .query_one("SELECT old_id FROM investor_redirect LIMIT 1", &[])
+                .unwrap()
+                .get(0);
+            let direct = oe_store::lookup_by_id(&mut s.client, &old_id)
+                .unwrap()
+                .expect("lookup_by_id follows redirect");
+            assert_eq!(direct.redirected_from.as_deref(), Some(old_id.as_str()));
+            assert_eq!(direct.investor_id, merged.investor_id);
+            assert!(direct.official.is_some() && !direct.roles.is_empty());
+
+            // P8: gold-sample draw and scoring on the current registry.
+            let sample = oe_store::draw_gold_sample(
+                &mut s.client,
+                10,
+                "test-seed",
+                &Default::default(),
+            )
+            .unwrap();
+            let sample_again = oe_store::draw_gold_sample(
+                &mut s.client,
+                10,
+                "test-seed",
+                &Default::default(),
+            )
+            .unwrap();
+            assert!(!sample.is_empty(), "fixtures produce at least one sample pair");
+            assert_eq!(sample, sample_again, "sampling is deterministic");
+            assert!(
+                sample
+                    .iter()
+                    .filter(|p| !p.evidence_url.is_empty())
+                    .all(|p| p.evidence_url.starts_with("https://www.sec.gov/")),
+                "accessions resolve to SEC URLs"
+            );
+            let exclude_first: std::collections::HashSet<(String, String)> = sample
+                .iter()
+                .map(|p| oe_store::pair_key(&p.identity_a, &p.identity_b))
+                .collect();
+            let second_draw = oe_store::draw_gold_sample(
+                &mut s.client,
+                10,
+                "test-seed",
+                &exclude_first,
+            )
+            .unwrap();
+            assert!(
+                second_draw
+                    .iter()
+                    .all(|p| !exclude_first.contains(&oe_store::pair_key(&p.identity_a, &p.identity_b))),
+                "excluded pairs never reappear in a later draw"
+            );
+
+            let gold = oe_store::parse_gold(&format!(
+                "bioguide:T000001\tcik:{cik}\tsame\tregistry.official_insider@1\thttps://bioguide.congress.gov/search/bio/T000001\tmerged\n\
+                 cik:999999991\tcik:999999992\tsame\t\t\tnot in db\n"
+            ))
+            .unwrap();
+            let scored = oe_store::score_gold_db(
+                &mut s.client,
+                &gold,
+                &link.iter().map(|l| l.correction.clone()).collect::<Vec<_>>(),
+            )
+            .unwrap();
+            assert_eq!((scored.total, scored.missing, scored.in_corrections), (2, 1, 1));
+            assert_eq!(scored.same_linked, 1);
+            assert!(scored.wrong_auto_links.is_empty());
+
+            // P8: drift guard aborts before TRUNCATE when a previous build's
+            // tier-A/B rule jumps > 3x, and succeeds with allow_jump = true.
+            s.client
+                .execute(
+                    "UPDATE registry_build SET summary = 'registry.same_cik@1 (tier A): 500000'
+                     WHERE build_id = (SELECT max(build_id) FROM registry_build)",
+                    &[],
+                )
+                .unwrap();
+            let err = oe_store::build_registry(&mut s.client, &link).unwrap_err();
+            assert!(
+                matches!(err, oe_store::StoreError::Drift(ref lines) if !lines.is_empty()),
+                "expected Drift error, got {err:?}"
+            );
+            let forced = oe_store::build_registry_checked(&mut s.client, &link, true).unwrap();
+            assert!(!forced.drift.is_empty());
         }
     }
 
@@ -2791,10 +2894,239 @@ fn fund_families_come_from_the_other_managers_a_13f_names() {
     assert_eq!(v.relationships[0].other_id, "inv:cik:1001");
     assert_eq!(v.relationships[0].other_is_parent, Some(true));
     assert_eq!(v.relationships[0].kind, "reports_for");
+    assert!(
+        v.relationships[0]
+            .evidence_url
+            .as_deref()
+            .is_some_and(|u| u.contains("/data/1001/")),
+        "13F relationship evidence_url uses f13_filing.filer_cik"
+    );
+    let named_card = oe_store::lookup_by_id(&mut s.client, "cik:2001")
+        .unwrap()
+        .expect("13f_named_manager resolves by id");
+    let rel_sum = named_card.relationships.expect("relationship summary");
+    assert_eq!((rel_sum.reported_by, rel_sum.total), (1, 1));
+    assert_eq!(rel_sum.parent_name.as_deref(), Some("Invented Parent Inc"));
     // A notice filer is reported by the manager its cover names.
     let n = oe_store::investor_view(&mut s.client, "cik:1002")
         .unwrap()
         .unwrap();
     assert_eq!(n.relationships[0].other_is_parent, Some(true));
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn fund_position_events_and_investor_feed_filter() {
+    let mut s = Scratch::new("f13events");
+    migrate(&mut s.client).unwrap();
+
+    // Seed two consecutive quarters (2026-03-31 and 2026-06-30) with invented
+    // managers and companies covering:
+    // - Manager 1001: opens issuer 5001 ($50M, new), exits issuer 5002 ($40M),
+    //   doubles issuer 5003 ($60M -> $120M, big add), and also holds issuer 5004
+    //   which is acquired/delisted (0 holders in Q2) so its exit is suppressed.
+    // - Manager 1002..1006: steady holders of 5001, 5002, 5003 so company-level
+    //   churn stays under 30% and market_price_ratio / split_factor have >=5 holders.
+    // - Manager 1007: files a 13F NOTICE in Q2 (excluded from events).
+    // - Manager 1001 adds issuer 5005 via a NEW HOLDINGS amendment filed later.
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+             VALUES ('2026q1', 'https://www.sec.gov/1', '2026-03-01', '2026-05-31', 7, 20, 20),
+                    ('2026q2', 'https://www.sec.gov/2', '2026-06-01', '2026-08-31', 8, 22, 22);
+             INSERT INTO f13_period (period, managers, positions, value_usd)
+             VALUES ('2026-03-31', 7, 20, 1e10), ('2026-06-30', 6, 22, 1e10);
+             INSERT INTO sec_company (cik, ticker, name)
+             VALUES (5001, 'ALPH', 'Invented Alpha Corp'),
+                    (5002, 'BETA', 'Invented Beta Corp'),
+                    (5003, 'GAMM', 'Invented Gamma Corp'),
+                    (5004, 'DELT', 'Invented Delta Acquired'),
+                    (5005, 'EPSL', 'Invented Epsilon Corp');
+             INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, amendment_type, data_set)
+             VALUES
+               ('0000001001-26-000001', 1001, 'Invented Fund One', '2026-03-31', '2026-05-10', '13F-HR', '13F HOLDINGS REPORT', false, NULL, '2026q1'),
+               ('0000001001-26-000002', 1001, 'Invented Fund One', '2026-06-30', '2026-08-10', '13F-HR', '13F HOLDINGS REPORT', false, NULL, '2026q2'),
+               ('0000001001-26-000003', 1001, 'Invented Fund One', '2026-06-30', '2026-08-20', '13F-HR/A', '13F HOLDINGS REPORT', true, 'NEW HOLDINGS', '2026q2'),
+               ('0000001007-26-000001', 1007, 'Invented Notice Filer', '2026-03-31', '2026-05-10', '13F-HR', '13F HOLDINGS REPORT', false, NULL, '2026q1'),
+               ('0000001007-26-000002', 1007, 'Invented Notice Filer', '2026-06-30', '2026-08-10', '13F-NT', '13F NOTICE', false, NULL, '2026q2');
+             INSERT INTO f13_holding (accession, line, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, security_key)
+             VALUES ('0000001001-26-000003', 1, 5005, 'Invented Epsilon Corp', 'COM', 'SH', 500000, 50000000, 'c5005|COM||SH');
+             INSERT INTO f13_holding_link (accession, line, issuer_cik, security_key, linked_by)
+             VALUES ('0000001001-26-000003', 1, 5005, 'c5005|COM||SH', 'sec_list');",
+        )
+        .unwrap();
+
+    // Seed steady background managers 1002..1006 holding 5001, 5002, 5003, 5005 in both quarters.
+    for m in 1002..=1006_i64 {
+        let a1 = format!("{m:010}-26-000001");
+        let a2 = format!("{m:010}-26-000002");
+        s.client
+            .execute(
+                "INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, data_set)
+                 VALUES ($1, $3, $4, '2026-03-31', '2026-05-10', '13F-HR', '13F HOLDINGS REPORT', false, '2026q1'),
+                        ($2, $3, $4, '2026-06-30', '2026-08-10', '13F-HR', '13F HOLDINGS REPORT', false, '2026q2')",
+                &[&a1, &a2, &m, &format!("Background Fund {m}")],
+            )
+            .unwrap();
+        for (ic, name) in [
+            (5001_i64, "Invented Alpha Corp"),
+            (5002, "Invented Beta Corp"),
+            (5003, "Invented Gamma Corp"),
+            (5005, "Invented Epsilon Corp"),
+        ] {
+            let sk = format!("c{ic}|COM||SH");
+            s.client
+                .execute(
+                    "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, filed_on, accession)
+                     VALUES ($1, '2026-03-31', $2, $3, $4, 'COM', 'SH', 1000000, 100000000, '2026-05-10', $5),
+                            ($1, '2026-06-30', $2, $3, $4, 'COM', 'SH', 1000000, 100000000, '2026-08-10', $6)",
+                    &[&m, &sk, &ic, &name, &a1, &a2],
+                )
+                .unwrap();
+        }
+    }
+
+    // Seed manager 1001's positions and manager 1007's Q1 position.
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, filed_on, accession)
+             VALUES
+               (1001, '2026-03-31', 'c5002|COM||SH', 5002, 'Invented Beta Corp', 'COM', 'SH', 400000, 40000000, '2026-05-10', '0000001001-26-000001'),
+               (1001, '2026-03-31', 'c5003|COM||SH', 5003, 'Invented Gamma Corp', 'COM', 'SH', 600000, 60000000, '2026-05-10', '0000001001-26-000001'),
+               (1001, '2026-03-31', 'c5004|COM||SH', 5004, 'Invented Delta Acquired', 'COM', 'SH', 500000, 50000000, '2026-05-10', '0000001001-26-000001'),
+               (1001, '2026-03-31', 'c5099|COM||SH', 5099, 'Core Anchor Corp', 'COM', 'SH', 8000000, 800000000, '2026-05-10', '0000001001-26-000001'),
+               (1001, '2026-06-30', 'c5001|COM||SH', 5001, 'Invented Alpha Corp', 'COM', 'SH', 500000, 50000000, '2026-08-10', '0000001001-26-000002'),
+               (1001, '2026-06-30', 'c5003|COM||SH', 5003, 'Invented Gamma Corp', 'COM', 'SH', 1200000, 120000000, '2026-08-10', '0000001001-26-000002'),
+               (1001, '2026-06-30', 'c5005|COM||SH', 5005, 'Invented Epsilon Corp', 'COM', 'SH', 500000, 50000000, '2026-08-20', '0000001001-26-000002'),
+               (1001, '2026-06-30', 'c5099|COM||SH', 5099, 'Core Anchor Corp', 'COM', 'SH', 8000000, 800000000, '2026-08-10', '0000001001-26-000002'),
+               (1007, '2026-03-31', 'c5002|COM||SH', 5002, 'Invented Beta Corp', 'COM', 'SH', 400000, 40000000, '2026-05-10', '0000001007-26-000001');
+             INSERT INTO f13_manager (filer_cik, name, first_period, latest_period, latest_filed_on, positions, value_usd)
+             VALUES (1001, 'Invented Fund One', '2026-03-31', '2026-06-30', '2026-08-20', 4, 1.02e9);
+             INSERT INTO investor (investor_id, anchor, kind, kind_by, display_name, filings, built_by)
+             VALUES ('inv:cik:1001', 'cik:1001', 'organisation', 'test', 'Invented Fund One', 3, 'registry@1');
+             INSERT INTO identity (identity_key, investor_id, kinds)
+             VALUES ('cik:1001', 'inv:cik:1001', ARRAY['fund']);",
+        )
+        .unwrap();
+
+    let scope = oe_store::F13EventScope {
+        periods: Some(vec!["2026-06-30".into()]),
+        filers: None,
+        filed_since: None,
+        loaded_since: None,
+        min_value_usd: 25_000_000.0,
+    };
+    let rows = oe_store::f13_position_changes(&mut s.client, &scope).unwrap();
+    // Manager 1007 (13F NOTICE in Q2) must produce zero rows.
+    assert!(rows.iter().all(|r| r.filer_cik != 1007));
+
+    let by_issuer = |ic: i64| {
+        rows.iter()
+            .find(|r| r.filer_cik == 1001 && r.issuer_cik == ic)
+    };
+    let r5001 = by_issuer(5001).expect("new position 5001");
+    assert_eq!(r5001.investor_id.as_deref(), Some("inv:cik:1001"));
+    assert_eq!(r5001.ticker.as_deref(), Some("ALPH"));
+    assert_eq!(r5001.known_on, "2026-08-10");
+    assert!(r5001.amendment_accessions.is_empty());
+
+    let r5002 = by_issuer(5002).expect("exit 5002");
+    assert_eq!(r5002.shares_after, 0.0);
+    assert_eq!(r5002.known_on, "2026-08-10");
+    assert_eq!(r5002.company_holders_after, 5);
+
+    let r5003 = by_issuer(5003).expect("big change 5003");
+    assert_eq!(
+        (r5003.shares_before, r5003.shares_after),
+        (600_000.0, 1_200_000.0)
+    );
+    assert!(r5003.market_price_ratio.is_some());
+
+    // Delisted issuer 5004 has 0 holders in Q2 (so detect_fund_position suppresses it).
+    let r5004 = by_issuer(5004).expect("delisted candidate 5004 present for rule guard");
+    assert_eq!(r5004.company_holders_after, 0);
+
+    // NEW HOLDINGS amendment issuer 5005 cites the amendment accession and its later known_on.
+    let r5005 = by_issuer(5005).expect("amendment new position 5005");
+    assert_eq!(r5005.known_on, "2026-08-20");
+    assert_eq!(r5005.amendment_accessions, vec!["0000001001-26-000003"]);
+
+    // Bulk sequential-scan path produces identical candidates & company stats.
+    let bulk_rows =
+        oe_store::f13_events::f13_position_changes_bulk_for_test(&mut s.client, &scope).unwrap();
+    let mut keys_t: Vec<(i64, i64, u32, u32)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.filer_cik,
+                r.issuer_cik,
+                r.company_holders_before,
+                r.company_holders_after,
+            )
+        })
+        .collect();
+    let mut keys_b: Vec<(i64, i64, u32, u32)> = bulk_rows
+        .iter()
+        .map(|r| {
+            (
+                r.filer_cik,
+                r.issuer_cik,
+                r.company_holders_before,
+                r.company_holders_after,
+            )
+        })
+        .collect();
+    keys_t.sort();
+    keys_b.sort();
+    assert_eq!(keys_t, keys_b, "targeted and bulk scan paths must match");
+
+    // Verify investor_ciks and event_feed investor_id GIN filtering.
+    let (cid, ciks) = oe_store::investor_ciks(&mut s.client, "cik:1001")
+        .unwrap()
+        .unwrap();
+    assert_eq!(cid, "inv:cik:1001");
+    assert_eq!(ciks, vec![1001]);
+
+    let ev_rows = vec![
+        oe_store::EventRow {
+            key: "fund.new_position@1|1001|5001|2026-06-30".into(),
+            rule_id: "fund.new_position@1".into(),
+            known_on: Some("2026-08-10".into()),
+            issuer_cik: Some(5001),
+            issuer_name: Some("Invented Alpha Corp".into()),
+            ticker: Some("ALPH".into()),
+            headline: "New 13F position at Invented Alpha Corp".into(),
+            amount_usd: Some(50_000_000.0),
+            percent: None,
+            body: "{\"key\":\"fund.new_position@1|1001|5001|2026-06-30\"}".into(),
+            investor_ids: vec!["inv:cik:1001".into()],
+        },
+        oe_store::EventRow {
+            key: "insider.cluster_buy@1|5002|2026-08-01".into(),
+            rule_id: "insider.cluster_buy@1".into(),
+            known_on: Some("2026-08-03".into()),
+            issuer_cik: Some(5002),
+            issuer_name: Some("Invented Beta Corp".into()),
+            ticker: Some("BETA".into()),
+            headline: "Cluster buy".into(),
+            amount_usd: Some(1_000_000.0),
+            percent: None,
+            body: "{\"key\":\"insider.cluster_buy@1|5002|2026-08-01\"}".into(),
+            investor_ids: Vec::new(),
+        },
+    ];
+    oe_store::replace_event_feed(&mut s.client, &ev_rows).unwrap();
+    let filtered = oe_store::query_events(
+        &mut s.client,
+        &oe_store::EventFilter {
+            investor_id: Some("inv:cik:1001".into()),
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(filtered.total, 1);
+    assert!(filtered.events[0].contains("fund.new_position@1"));
     s.finish();
 }

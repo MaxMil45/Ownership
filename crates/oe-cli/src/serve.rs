@@ -212,6 +212,14 @@ pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
                 f.ticker = Some(v.to_string());
             }
             "cik" => f.issuer_cik = Some(v.parse().map_err(|_| "cik must be a number")?),
+            "investor" => {
+                if v.len() > 200 || v.chars().any(char::is_control) {
+                    return Err(
+                        "investor must be a valid registry id such as inv:cik:1067983".into(),
+                    );
+                }
+                f.investor_id = Some(v.to_string());
+            }
             "min_amount" => {
                 let m: f64 = v.parse().map_err(|_| "min_amount must be a number")?;
                 if !m.is_finite() {
@@ -737,6 +745,7 @@ impl Worker {
             ("GET", "/v1/holdings/periods") => self.holdings_periods(),
             ("GET", "/v1/holders") => self.holders(req),
             ("GET", "/v1/investor") => self.investor(req),
+            ("GET", "/v1/investor/card") => self.investor_card(req),
             ("GET", "/v1/investor/notices") => self.investor_notices(req),
             ("GET", "/v1/review") => self.review(req),
             ("GET", "/v1/holdings/profile") => self.holdings_profile(req),
@@ -775,6 +784,7 @@ impl Worker {
                 | "/v1/holdings/periods"
                 | "/v1/holders"
                 | "/v1/investor"
+                | "/v1/investor/card"
                 | "/v1/investor/notices"
                 | "/v1/review"
                 | "/v1/holdings/profile"
@@ -787,7 +797,7 @@ impl Worker {
     }
 
     fn events(&mut self, req: &Request) -> Response {
-        let filter = match event_filter(&req.query) {
+        let mut filter = match event_filter(&req.query) {
             Ok(f) => f,
             Err(m) => return Response::error(400, &m),
         };
@@ -795,6 +805,13 @@ impl Worker {
             Ok(c) => c,
             Err(r) => return r,
         };
+        if let Some(raw) = filter.investor_id.clone() {
+            match oe_store::resolve_investor(client, &raw) {
+                Ok(Some((canonical, _))) => filter.investor_id = Some(canonical),
+                Ok(None) => {}
+                Err(e) => return self.store_error(e),
+            }
+        }
         match oe_store::query_events(client, &filter) {
             Ok(page) => Response::json(
                 200,
@@ -1188,6 +1205,37 @@ impl Worker {
         };
         match oe_store::investor_notices(client, &id) {
             Ok(n) => Response::json(200, notices_json(&n)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id (`inv:...`, including redirected ids) or an
+    /// identity key (`cik:...`, `bioguide:...`, `holder:...`): full profile card.
+    fn investor_card(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p.get("id").map(|v| v.trim().to_string()).filter(|v| {
+            !v.is_empty()
+                && v.len() <= 200
+                && (v.starts_with("inv:")
+                    || v.starts_with("cik:")
+                    || v.starts_with("bioguide:")
+                    || v.starts_with("holder:"))
+        }) else {
+            return Response::error(
+                400,
+                "expected ?id= starting with inv:, cik:, bioguide:, or holder:",
+            );
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::lookup_by_id(client, &id) {
+            Ok(Some(c)) => Response::json(200, format!("{{\"card\":{}}}", card_json(&c))),
+            Ok(None) => Response::json(200, "{\"card\":null}".into()),
             Err(e) => self.store_error(e),
         }
     }
@@ -1768,12 +1816,13 @@ fn investor_json(v: &oe_store::InvestorView) -> String {
         .iter()
         .map(|r| {
             format!(
-                "{{\"id\":{},\"name\":{},\"kind\":{},\"rule\":{},\"evidence_accession\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"other_is_parent\":{}}}",
+                "{{\"id\":{},\"name\":{},\"kind\":{},\"rule\":{},\"evidence_accession\":{},\"evidence_url\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"other_is_parent\":{}}}",
                 json_string(&r.other_id),
                 json_string(&r.other_name),
                 json_string(&r.kind),
                 json_string(&r.rule_id),
                 json_string(&r.evidence_accession),
+                opt_str(r.evidence_url.as_deref()),
                 r.filings,
                 opt_str(r.first_on.as_deref()),
                 opt_str(r.last_on.as_deref()),
@@ -1929,9 +1978,30 @@ fn card_json(c: &PersonCard) -> String {
             )
         }
     };
+    let rel_summary = c.relationships.as_ref().map_or_else(
+        || "null".to_string(),
+        |r| {
+            format!(
+                "{{\"total\":{},\"reports_for\":{},\"reported_by\":{},\"group_member\":{},\"joint_filer\":{},\"co_reporter\":{},\"parent_name\":{}}}",
+                r.total,
+                r.reports_for,
+                r.reported_by,
+                r.group_member,
+                r.joint_filer,
+                r.co_reporter,
+                opt_str(r.parent_name.as_deref())
+            )
+        },
+    );
+    let shown_keys = &c.linked_keys[..c.linked_keys.len().min(oe_store::MAX_LINKED_KEYS)];
     format!(
-        "{{\"key\":{},\"display_name\":{},\"kinds\":{},\"other_names\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"exact\":{},\"roles\":[{}],\"trades\":[{}],\"holdings\":[{}],\"contests\":[{}],\"official\":{},\"fund\":{}}}",
+        "{{\"key\":{},\"investor_id\":{},\"investor_kind\":{},\"redirected_from\":{},\"linked_keys\":{},\"linked_total\":{},\"display_name\":{},\"kinds\":{},\"other_names\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"exact\":{},\"roles\":[{}],\"trades\":[{}],\"holdings\":[{}],\"contests\":[{}],\"official\":{},\"fund\":{},\"relationships\":{}}}",
         json_string(&c.key),
+        opt_str(c.investor_id.as_deref()),
+        opt_str(c.investor_kind.as_deref()),
+        opt_str(c.redirected_from.as_deref()),
+        str_array(shown_keys),
+        c.linked_total,
         json_string(&c.display_name),
         str_array(&c.kinds),
         str_array(&c.other_names),
@@ -1947,13 +2017,15 @@ fn card_json(c: &PersonCard) -> String {
         c.fund.as_ref().map_or_else(
             || "null".to_string(),
             |f| format!(
-                "{{\"latest_period\":{},\"latest_filed_on\":{},\"positions\":{},\"value_usd\":{}}}",
+                "{{\"cik\":{},\"latest_period\":{},\"latest_filed_on\":{},\"positions\":{},\"value_usd\":{}}}",
+                f.filer_cik,
                 json_string(&f.latest_period),
                 json_string(&f.latest_filed_on),
                 f.positions,
                 json_number(Some(f.value_usd))
             )
-        )
+        ),
+        rel_summary
     )
 }
 

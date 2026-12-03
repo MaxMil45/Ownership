@@ -42,13 +42,16 @@ export function ruleFamily(ruleId: string): string {
   return ruleId.split("@")[0] ?? ruleId;
 }
 
-export const RULES: { family: string; label: string; color: string }[] = [
+export const RULES: { family: string; label: string; color: string; round?: boolean }[] = [
   { family: "insider.cluster_buy", label: "Cluster buy", color: "var(--s1)" },
   { family: "insider.planned_sale", label: "Planned sale (Form 144)", color: "var(--s2)" },
   { family: "insider.plan_terminated", label: "10b5-1 plan ended", color: "var(--s3)" },
   { family: "activist.new_13d", label: "New 13D", color: "var(--s4)" },
   { family: "activist.passive_to_active", label: "Passive to active", color: "var(--s5)" },
   { family: "activist.proxy_contest", label: "Proxy contest", color: "var(--s6)" },
+  { family: "fund.new_position", label: "New 13F position", color: "var(--buy)", round: true },
+  { family: "fund.exit", label: "13F exit", color: "var(--sell)", round: true },
+  { family: "fund.big_change", label: "13F big change", color: "var(--s4)", round: true },
 ];
 
 export function ruleLabel(ruleId: string): string {
@@ -59,6 +62,11 @@ export function ruleLabel(ruleId: string): string {
 export function ruleColor(ruleId: string): string {
   const f = ruleFamily(ruleId);
   return RULES.find((r) => r.family === f)?.color ?? "var(--axis)";
+}
+
+export function ruleRound(ruleId: string): boolean {
+  const f = ruleFamily(ruleId);
+  return Boolean(RULES.find((r) => r.family === f)?.round);
 }
 
 /** `2026-11-23` -> `2026-11`. */

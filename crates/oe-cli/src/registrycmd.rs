@@ -2,9 +2,12 @@
 //! (Phase 2, ADR 0013). Run `oe people-index` first; the registry is built
 //! over its candidates.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 pub const CORRECTIONS: &str = "registry/corrections.tsv";
+pub const GOLD: &str = "registry/gold.tsv";
+pub const DEFAULT_WORKSHEET: &str = "data/review/gold-worksheet.tsv";
 
 fn connect() -> Result<oe_store::Client, String> {
     let url = std::env::var("DATABASE_URL")
@@ -28,19 +31,28 @@ pub fn load_corrections(file: &str) -> Result<Vec<oe_store::Correction>, String>
 
 pub fn registry_build(argv: &[String]) -> Result<(), String> {
     let mut file = CORRECTIONS.to_string();
+    let mut allow_jump = false;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--corrections" => {
                 file = it.next().ok_or("--corrections needs a file")?.clone();
             }
+            "--allow-jump" => allow_jump = true,
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
     let corrections = load_correction_lines(&file)?;
     let mut client = connect()?;
     let started = std::time::Instant::now();
-    let r = oe_store::build_registry(&mut client, &corrections).map_err(|e| e.to_string())?;
+    // Fails before TRUNCATE if automatic rule counts jumped sharply unless
+    // --allow-jump is passed; returns before build_relationships so the old
+    // registry and relationships stay intact.
+    let r = oe_store::build_registry_checked(&mut client, &corrections, allow_jump)
+        .map_err(|e| e.to_string())?;
+    for d in &r.drift {
+        eprintln!("  allowed jump: {}", d.describe());
+    }
     println!(
         "registry rebuilt in {:.0} s: {} investors, {} identities, {} links, {} aliases, {} for review ({} official-to-insider), {} corrections applied",
         started.elapsed().as_secs_f64(),
@@ -141,6 +153,203 @@ pub fn investor(argv: &[String]) -> Result<(), String> {
                 _ => String::new(),
             }
         );
+    }
+    Ok(())
+}
+
+fn clean_tsv(s: &str) -> String {
+    s.replace(['\t', '\r', '\n'], " ").trim().to_string()
+}
+
+/// `oe registry-sample [--per-rule 30] [--seed 2026] [--out data/review/gold-worksheet.tsv]
+///  [--gold registry/gold.tsv] [--corrections registry/corrections.tsv]`
+pub fn registry_sample(argv: &[String]) -> Result<(), String> {
+    let mut per_rule: i64 = 30;
+    let mut seed = "2026".to_string();
+    let mut out_path = DEFAULT_WORKSHEET.to_string();
+    let mut gold_path = GOLD.to_string();
+    let mut corr_path = CORRECTIONS.to_string();
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--per-rule" => {
+                let v = it.next().ok_or("--per-rule needs a number")?;
+                per_rule = v
+                    .parse::<i64>()
+                    .map_err(|_| format!("--per-rule must be a positive number (got {v:?})"))?;
+                if per_rule < 1 {
+                    return Err("--per-rule must be at least 1".into());
+                }
+            }
+            "--seed" => seed = it.next().ok_or("--seed needs a value")?.clone(),
+            "--out" => out_path = it.next().ok_or("--out needs a path")?.clone(),
+            "--gold" => gold_path = it.next().ok_or("--gold needs a path")?.clone(),
+            "--corrections" => corr_path = it.next().ok_or("--corrections needs a path")?.clone(),
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let mut exclude: HashSet<(String, String)> = HashSet::new();
+    for c in load_corrections(&corr_path)? {
+        let (a, b) = c.identities();
+        exclude.insert(oe_store::pair_key(a, b));
+    }
+    if Path::new(&gold_path).exists() {
+        let text = std::fs::read_to_string(&gold_path).map_err(|e| format!("{gold_path}: {e}"))?;
+        for g in oe_store::parse_gold(&text)? {
+            exclude.insert(oe_store::pair_key(&g.identity_a, &g.identity_b));
+        }
+    }
+    let mut client = connect()?;
+    let rows = oe_store::draw_gold_sample(&mut client, per_rule, &seed, &exclude)
+        .map_err(|e| e.to_string())?;
+    let out = Path::new(&out_path);
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    // First six columns match `registry/gold.tsv` exactly so verified rows
+    // (columns 1–6) can be copied straight in without reordering; helper
+    // columns 7–10 stay local in the worksheet.
+    let mut buf = String::from(
+        "identity_a\tidentity_b\tverdict\trule_hint\tproof\tnote\tstratum\tname_a\tname_b\tevidence_url\n",
+    );
+    for r in &rows {
+        buf.push_str(&format!(
+            "{}\t{}\t\t{}\t\t\t{}\t{}\t{}\t{}\n",
+            clean_tsv(&r.identity_a),
+            clean_tsv(&r.identity_b),
+            clean_tsv(&r.rule_id),
+            clean_tsv(&r.stratum),
+            clean_tsv(&r.name_a),
+            clean_tsv(&r.name_b),
+            clean_tsv(&r.evidence_url),
+        ));
+    }
+    std::fs::write(out, buf).map_err(|e| format!("{out_path}: {e}"))?;
+    let mut by_stratum: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for r in &rows {
+        *by_stratum.entry(r.stratum.as_str()).or_default() += 1;
+    }
+    println!(
+        "wrote {} pairs to {out_path} (seed {seed:?}, excluded {} already in gold/corrections):",
+        rows.len(),
+        exclude.len()
+    );
+    for (s, n) in by_stratum {
+        println!("  {s}: {n}");
+    }
+    println!(
+        "Fill verdict/proof/note in the first 6 columns, copy columns 1-6 of verified rows into {gold_path} (keeping names out of git), and run `oe registry-score`."
+    );
+    Ok(())
+}
+
+/// `oe registry-score [--gold registry/gold.tsv] [--corrections registry/corrections.tsv] [--strict]`
+pub fn registry_score(argv: &[String]) -> Result<(), String> {
+    let mut gold_path = GOLD.to_string();
+    let mut corr_path = CORRECTIONS.to_string();
+    let mut strict = false;
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--gold" => gold_path = it.next().ok_or("--gold needs a path")?.clone(),
+            "--corrections" => corr_path = it.next().ok_or("--corrections needs a path")?.clone(),
+            "--strict" => strict = true,
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let text = std::fs::read_to_string(&gold_path).map_err(|e| format!("{gold_path}: {e}"))?;
+    let entries = oe_store::parse_gold(&text)?;
+    let corrections = load_corrections(&corr_path)?;
+    if entries.is_empty() {
+        println!(
+            "{gold_path} has no verdicts yet. Draw a worksheet with `oe registry-sample`, check each pair against SEC/House filings, and add verdicts to {gold_path}."
+        );
+        return Ok(());
+    }
+    let mut client = connect()?;
+    let rep =
+        oe_store::score_gold_db(&mut client, &entries, &corrections).map_err(|e| e.to_string())?;
+    println!(
+        "gold sample ({gold_path}): {} pairs ({} same, {} different, {} unsure; {} missing from DB, {} also in corrections.tsv)",
+        rep.total, rep.same, rep.different, rep.unsure, rep.missing, rep.in_corrections
+    );
+    if !rep.by_rule.is_empty() {
+        println!("\nLinked pairs by rule and tier:");
+        for r in &rep.by_rule {
+            let decided = r.true_pos + r.false_pos;
+            let pct = if decided > 0 {
+                format!("{:.1}%", 100.0 * r.true_pos as f64 / decided as f64)
+            } else {
+                "n/a".into()
+            };
+            println!(
+                "  [tier {}] {}: {}/{} right ({pct}; {} wrong, {} unsure)",
+                r.tier, r.rule_id, r.true_pos, decided, r.false_pos, r.unsure
+            );
+        }
+    }
+    if !rep.tier_c.is_empty() {
+        println!("\nTier-C suggestions (acceptance rate):");
+        for s in &rep.tier_c {
+            let decided = s.accepted + s.rejected;
+            let pct = if decided > 0 {
+                format!("{:.1}%", 100.0 * s.accepted as f64 / decided as f64)
+            } else {
+                "n/a".into()
+            };
+            println!(
+                "  {}: {}/{} accepted ({pct}; {} rejected, {} unsure)",
+                s.rule_id, s.accepted, decided, s.rejected, s.unsure
+            );
+        }
+    }
+    println!(
+        "\nRecall over {} present `same` pair(s):",
+        rep.same_evaluated
+    );
+    if let Some(r) = rep.recall_auto() {
+        println!(
+            "  automatic (tier A/B, excl. corrections): {}/{} ({:.1}%)",
+            rep.same_auto_linked,
+            rep.same_auto_evaluated,
+            100.0 * r
+        );
+    }
+    if let Some(r) = rep.recall_linked() {
+        println!(
+            "  all linked (tier A/B/R): {}/{} ({:.1}%)",
+            rep.same_linked,
+            rep.same_evaluated,
+            100.0 * r
+        );
+    }
+    if let Some(r) = rep.recall_with_review() {
+        println!(
+            "  linked or suggested at tier C: {}/{} ({:.1}%)",
+            rep.same_linked + rep.same_suggested,
+            rep.same_evaluated,
+            100.0 * r
+        );
+    }
+    if !rep.wrong_auto_links.is_empty() {
+        println!(
+            "\nWRONG automatic (tier A/B) links ({} — Gate 2 requires 0):",
+            rep.wrong_auto_links.len()
+        );
+        for w in &rep.wrong_auto_links {
+            println!(
+                "  [tier {}] {} : {} <-> {} {}",
+                w.tier, w.rule_id, w.identity_a, w.identity_b, w.note
+            );
+        }
+        if strict {
+            return Err(format!(
+                "{} wrong automatic link(s) in the gold sample",
+                rep.wrong_auto_links.len()
+            ));
+        }
+    } else {
+        println!("\nAutomatic (tier A/B) wrong links: 0 (meets Gate 2 target).");
     }
     Ok(())
 }

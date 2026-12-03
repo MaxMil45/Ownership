@@ -274,7 +274,7 @@ pub struct Registry {
     pub corrections_unmatched: Vec<String>,
 }
 
-pub(crate) fn name_key(name: &str) -> String {
+pub fn name_key(name: &str) -> String {
     let mut t = name_tokens(name);
     t.sort();
     t.join(" ")
@@ -952,6 +952,9 @@ pub struct RegistryReport {
     pub corrections_unmatched: Vec<String>,
     /// `rule tier: count`, `kind by: count`.
     pub summary: Vec<String>,
+    /// Tier-A/B rules whose counts jumped sharply vs the previous build
+    /// (populated when `allow_jump` is true).
+    pub drift: Vec<crate::quality::DriftWarning>,
     /// Form 144 sellers and Item 408 people tied to insiders.
     pub mentions: crate::mentions::MentionReport,
 }
@@ -977,10 +980,23 @@ fn opt(v: &Option<String>) -> String {
 }
 
 /// Rebuilds the registry from the name index (run `oe people-index` first),
-/// the 13D/G persons, the former names and the corrections.
+/// the 13D/G persons, the former names and the corrections. Fails with
+/// [`StoreError::Drift`] before modifying the tables if any tier-A/B rule's
+/// link count jumps sharply compared to the previous build of the same
+/// `VERSION`.
 pub fn build_registry(
     client: &mut Client,
     correction_lines: &[CorrectionLine],
+) -> Result<RegistryReport, StoreError> {
+    build_registry_checked(client, correction_lines, false)
+}
+
+/// [`build_registry`], with `allow_jump` to permit large count changes (for
+/// example after loading years of new history or updating a rule).
+pub fn build_registry_checked(
+    client: &mut Client,
+    correction_lines: &[CorrectionLine],
+    allow_jump: bool,
 ) -> Result<RegistryReport, StoreError> {
     check_schema(client)?;
     let corrections: Vec<Correction> = correction_lines
@@ -1167,6 +1183,31 @@ pub fn build_registry(
         })
         .collect();
     let summary = summarize(&reg);
+    let summary_text = summary.join("\n");
+
+    // Drift guard (Phase 2 P8): compare tier-A/B rule counts against the
+    // latest committed build of the same VERSION, before TRUNCATE.
+    let mut drift = Vec::new();
+    if let Some(prev) = client.query_opt(
+        "SELECT version, summary FROM registry_build ORDER BY build_id DESC LIMIT 1",
+        &[],
+    )? {
+        let prev_ver: String = prev.get(0);
+        let prev_sum: String = prev.get(1);
+        if prev_ver == VERSION {
+            drift = crate::quality::check_build_drift(
+                &prev_sum,
+                &summary_text,
+                crate::quality::DRIFT_MAX_FACTOR,
+                crate::quality::DRIFT_MIN_BASE,
+            );
+            if !drift.is_empty() && !allow_jump {
+                return Err(StoreError::Drift(
+                    drift.iter().map(|d| d.describe()).collect(),
+                ));
+            }
+        }
+    }
 
     let mut tx = client.transaction()?;
     tx.batch_execute(
@@ -1289,7 +1330,7 @@ pub fn build_registry(
             &(reg.aliases.len() as i32),
             &(reg.review.len() as i32),
             &(reg.corrections_applied as i32),
-            &summary.join("\n"),
+            &summary_text,
         ],
     )?;
     tx.commit()?;
@@ -1303,6 +1344,7 @@ pub fn build_registry(
         corrections: reg.corrections_applied,
         corrections_unmatched: reg.corrections_unmatched,
         summary,
+        drift,
         mentions,
     })
 }
@@ -1334,6 +1376,9 @@ pub struct RelationView {
     pub kind: String,
     pub rule_id: String,
     pub evidence_accession: String,
+    /// Clickable SEC folder URL for `evidence_accession` (from `filing` or
+    /// `f13_filing`).
+    pub evidence_url: Option<String>,
     pub filings: i32,
     pub first_on: Option<String>,
     pub last_on: Option<String>,
@@ -1354,9 +1399,63 @@ pub struct Link2 {
     pub note: String,
 }
 
-/// The investor for an id (`inv:cik:1067983`, an old id that was redirected)
-/// or an identity key (`cik:1067983`, `holder:...`).
-pub fn investor_view(client: &mut Client, key: &str) -> Result<Option<InvestorView>, StoreError> {
+/// Maps a person named in an alert to the exact registry identity key that
+/// `people`, `registry` and `mentions` use — never inventing a second key
+/// format. Returns `None` when the person cannot form a registry identity key.
+pub fn identity_key_for_alert(
+    rule_id: &str,
+    issuer_cik: Option<u64>,
+    person_cik: Option<u64>,
+    person_name: &str,
+) -> Option<String> {
+    if let Some(c) = person_cik {
+        return Some(format!("cik:{c}"));
+    }
+    let key = name_key(person_name);
+    if key.is_empty() {
+        return None;
+    }
+    let family = rule_id.split('@').next().unwrap_or(rule_id);
+    match family {
+        "insider.planned_sale" => issuer_cik.map(|ic| format!("f144:{ic}:{key}")),
+        "insider.plan_terminated" => issuer_cik.map(|ic| format!("i408:{ic}:{key}")),
+        "activist.new_13d" | "activist.passive_to_active" => Some(format!("holder:{key}")),
+        _ => None,
+    }
+}
+
+/// Resolves a batch of registry identity keys (`cik:...`, `holder:...`,
+/// `f144:...`, `i408:...`) to their canonical `investor_id`s from `identity`.
+/// Keys not present in the registry (such as CIK-less individual 13D filers or
+/// filers newer than the last `registry-build`) are omitted, never guessed.
+pub fn resolve_identities(
+    client: &mut Client,
+    keys: &[String],
+) -> Result<HashMap<String, String>, StoreError> {
+    check_schema(client)?;
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut out = HashMap::new();
+    for chunk in keys.chunks(10_000) {
+        let slice: Vec<String> = chunk.to_vec();
+        for r in client.query(
+            "SELECT identity_key, investor_id FROM identity WHERE identity_key = ANY($1)",
+            &[&slice],
+        )? {
+            out.insert(r.get(0), r.get(1));
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves an investor id (`inv:...`), an old redirected id, or an identity
+/// key (`cik:...`, `bioguide:...`, `holder:...`) to `(investor_id, redirected_from)`.
+/// Shared by `investor_view` and `lookup_by_id` so they never drift apart.
+pub fn resolve_investor(
+    client: &mut Client,
+    key: &str,
+) -> Result<Option<(String, Option<String>)>, StoreError> {
     check_schema(client)?;
     let mut id = key.to_string();
     let mut from = None;
@@ -1372,6 +1471,79 @@ pub fn investor_view(client: &mut Client, key: &str) -> Result<Option<InvestorVi
     )? {
         id = r.get(0);
     }
+    let exists = client
+        .query_opt("SELECT 1 FROM investor WHERE investor_id = $1", &[&id])?
+        .is_some();
+    Ok(exists.then_some((id, from)))
+}
+
+/// Resolves an investor id, redirect, or identity key and returns its
+/// canonical `investor_id` plus every SEC CIK linked to it (`cik:<n>`).
+pub fn investor_ciks(
+    client: &mut Client,
+    key: &str,
+) -> Result<Option<(String, Vec<i64>)>, StoreError> {
+    let Some((id, _)) = resolve_investor(client, key)? else {
+        return Ok(None);
+    };
+    let mut ciks: Vec<i64> = client
+        .query(
+            "SELECT identity_key FROM identity WHERE investor_id = $1 AND identity_key LIKE 'cik:%'",
+            &[&id],
+        )?
+        .iter()
+        .filter_map(|r| {
+            let k: String = r.get(0);
+            k.strip_prefix("cik:")?.parse::<i64>().ok()
+        })
+        .collect();
+    ciks.sort_unstable();
+    ciks.dedup();
+    Ok(Some((id, ciks)))
+}
+
+/// Looks up `filer_cik` for accessions across both `filing` (Forms 3/4/5,
+/// 13D/G, 144, contests, 10-Q/10-K) and `f13_filing` (13F fund families) so
+/// every SEC receipt URL points at the filer's directory rather than a filing
+/// agent's accession prefix.
+fn filing_urls(
+    client: &mut Client,
+    accessions: &[String],
+) -> Result<HashMap<String, String>, StoreError> {
+    if accessions.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut filers: HashMap<String, i64> = HashMap::new();
+    for r in client.query(
+        "SELECT accession, filer_cik FROM filing WHERE accession = ANY($1) AND filer_cik IS NOT NULL
+         UNION ALL
+         SELECT accession, filer_cik FROM f13_filing WHERE accession = ANY($1)",
+        &[&accessions],
+    )? {
+        filers.entry(r.get(0)).or_insert_with(|| r.get(1));
+    }
+    let mut urls = HashMap::new();
+    for a in accessions {
+        let cik = filers
+            .get(a)
+            .copied()
+            .or_else(|| a.get(..10).and_then(|p| p.parse().ok()));
+        if let Some(cik) = cik {
+            urls.insert(
+                a.clone(),
+                oe_edgar::filing_folder_url(cik as u64, &a.replace('-', "")),
+            );
+        }
+    }
+    Ok(urls)
+}
+
+/// The investor for an id (`inv:cik:1067983`, an old id that was redirected)
+/// or an identity key (`cik:1067983`, `holder:...`).
+pub fn investor_view(client: &mut Client, key: &str) -> Result<Option<InvestorView>, StoreError> {
+    let Some((id, from)) = resolve_investor(client, key)? else {
+        return Ok(None);
+    };
     let Some(i) = client.query_opt(
         "SELECT investor_id, kind, kind_by, display_name, first_on::text, last_on::text, filings
          FROM investor WHERE investor_id = $1",
@@ -1388,7 +1560,7 @@ pub fn investor_view(client: &mut Client, key: &str) -> Result<Option<InvestorVi
         .iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
-    let links = client
+    let mut links: Vec<Link2> = client
         .query(
             "SELECT identity_key, rule_id, tier::text, evidence_url, evidence_accession, known_on::text, note
              FROM investor_link WHERE investor_id = $1 ORDER BY tier, identity_key, rule_id",
@@ -1414,15 +1586,40 @@ pub fn investor_view(client: &mut Client, key: &str) -> Result<Option<InvestorVi
         .iter()
         .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
         .collect();
-    let relationships = client
+    // Deduplicate same-partner pairs recorded under two 13F rules (13F-HR
+    // included manager + 13F-NT notice) and cap each (kind, direction) at 50
+    // so a huge fund family or joint-filer list cannot hide other kinds.
+    let mut relationships: Vec<RelationView> = client
         .query(
-            "SELECT o.investor_id, o.display_name, r.kind, r.rule_id, r.evidence_accession, r.filings,
-                    r.first_on::text, r.last_on::text, r.parent
-             FROM (SELECT to_investor AS other, * FROM investor_relationship WHERE from_investor = $1
-                   UNION ALL
-                   SELECT from_investor AS other, * FROM investor_relationship WHERE to_investor = $1) r
-             JOIN investor o ON o.investor_id = r.other
-             ORDER BY r.filings DESC, o.display_name LIMIT 100",
+            "WITH raw AS (
+                 SELECT to_investor AS other, kind, rule_id, evidence_accession, filings,
+                        first_on, last_on,
+                        CASE WHEN kind = 'reports_for' AND parent IS NOT NULL THEN parent = to_investor END AS other_is_parent
+                 FROM investor_relationship WHERE from_investor = $1
+                 UNION ALL
+                 SELECT from_investor AS other, kind, rule_id, evidence_accession, filings,
+                        first_on, last_on,
+                        CASE WHEN kind = 'reports_for' AND parent IS NOT NULL THEN parent = from_investor END AS other_is_parent
+                 FROM investor_relationship WHERE to_investor = $1
+             ), merged AS (
+                 SELECT r.other, o.display_name, r.kind, r.other_is_parent,
+                        (array_agg(r.rule_id ORDER BY r.filings DESC, r.rule_id))[1] AS rule_id,
+                        (array_agg(r.evidence_accession ORDER BY r.last_on DESC NULLS LAST, r.filings DESC, r.evidence_accession DESC))[1] AS evidence_accession,
+                        sum(r.filings)::int4 AS filings,
+                        min(r.first_on)::text AS first_on,
+                        max(r.last_on)::text AS last_on
+                 FROM raw r
+                 JOIN investor o ON o.investor_id = r.other
+                 GROUP BY r.other, o.display_name, r.kind, r.other_is_parent
+             ), ranked AS (
+                 SELECT *,
+                        row_number() OVER (PARTITION BY kind, other_is_parent ORDER BY filings DESC, display_name, other) AS rn
+                 FROM merged
+             )
+             SELECT other, display_name, kind, rule_id, evidence_accession, filings, first_on, last_on, other_is_parent
+             FROM ranked
+             WHERE rn <= 50
+             ORDER BY filings DESC, display_name, other",
             &[&id],
         )?
         .iter()
@@ -1432,14 +1629,32 @@ pub fn investor_view(client: &mut Client, key: &str) -> Result<Option<InvestorVi
             kind: r.get(2),
             rule_id: r.get(3),
             evidence_accession: r.get(4),
+            evidence_url: None,
             filings: r.get(5),
             first_on: r.get(6),
             last_on: r.get(7),
-            other_is_parent: r
-                .get::<_, Option<String>>(8)
-                .map(|p| p == r.get::<_, String>(0)),
+            other_is_parent: r.get(8),
         })
         .collect();
+    let mut accs: Vec<String> = links
+        .iter()
+        .filter(|l| l.evidence_url.is_none())
+        .filter_map(|l| l.evidence_accession.clone())
+        .chain(relationships.iter().map(|r| r.evidence_accession.clone()))
+        .collect();
+    accs.sort();
+    accs.dedup();
+    let urls = filing_urls(client, &accs)?;
+    for l in &mut links {
+        if l.evidence_url.is_none() {
+            if let Some(a) = &l.evidence_accession {
+                l.evidence_url = urls.get(a).cloned();
+            }
+        }
+    }
+    for rel in &mut relationships {
+        rel.evidence_url = urls.get(&rel.evidence_accession).cloned();
+    }
     Ok(Some(InvestorView {
         investor_id: i.get(0),
         redirected_from: from,
