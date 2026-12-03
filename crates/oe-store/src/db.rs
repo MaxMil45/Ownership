@@ -109,6 +109,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0023_event_feed_investors",
         include_str!("../../../migrations/0023_event_feed_investors.sql"),
     ),
+    (
+        "0024_f13_event_cache",
+        include_str!("../../../migrations/0024_f13_event_cache.sql"),
+    ),
 ];
 
 #[derive(Debug)]

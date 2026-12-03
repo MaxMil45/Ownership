@@ -153,10 +153,13 @@ USAGE:
         roles at each company, latest open-market trades, 13D/G holdings, contest filings or
         House reports, every fact with its SEC link (DATABASE_URL).
 
-    oe events-build [--form4 <dir>] [--form144 <dir>] [--sched13 <dir>] [--proxy <dir>] [--periodic <dir>] [--f13]
-        Run every rule (their ledger versions, including Form 13F fund-position rules) over
-        the downloaded folders and PostgreSQL ledger, enrich canonical investor ids from the
-        registry, and store the events in PostgreSQL for `oe serve` (GET /v1/events). Replaces
+    oe events-build [--form4 <dir>] [--form144 <dir>] [--sched13 <dir>] [--proxy <dir>] [--periodic <dir>] [--f13] [--rebuild-f13]
+        Run every rule (their ledger versions, including Form 13F fund-position rules) and
+        store the events in PostgreSQL for `oe serve` (GET /v1/events), enriching canonical
+        investor ids from the registry. Without source flags, Form 4, Form 144, Schedule
+        13D/G, proxy contests, and Form 13F are read directly from PostgreSQL (run `oe db-load`
+        first) while Item 408 reads `data/periodic`, and unchanged Form 13F quarters reuse
+        their cached events (`--rebuild-f13` forces recomputing all 13F quarters). Replaces
         the stored events; about 4 minutes on the full history.
 
     oe fund-events [--period YYYY-MM-DD] [--investor <id> | --cik <n>]

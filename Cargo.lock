@@ -783,9 +783,11 @@ dependencies = [
 name = "oe-store"
 version = "0.1.0-dev"
 dependencies = [
+ "oe-alerts",
  "oe-bulk",
  "oe-core",
  "oe-edgar",
+ "oe-events",
  "oe-form144",
  "oe-form4",
  "oe-item408",

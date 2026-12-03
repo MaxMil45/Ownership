@@ -158,7 +158,7 @@ try {
 
     # Rebuild the event feed AFTER 13F, shares-outstanding and registry-build so
     # fund-position events and canonical investor_ids in event_feed stay current.
-    Say "rebuilding the events (about 4 minutes)"
+    Say "rebuilding the events"
     & $oe events-build | Select-Object -Last 1
     Say "measuring what happened after events and trades (when prices are imported)"
     & $oe outcomes-build

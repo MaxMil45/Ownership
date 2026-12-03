@@ -728,7 +728,7 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
     check_schema(client)?;
     let mut tx = client.transaction()?;
     tx.batch_execute(
-        "TRUNCATE f13_position, f13_manager, f13_period;
+        "TRUNCATE f13_position, f13_manager, f13_period, f13_event_period, f13_event_cache;
          CREATE TEMP TABLE f13_effective ON COMMIT DROP AS
          WITH reports AS (
              SELECT accession, filer_cik, period, filed_on, is_amendment, amendment_type
@@ -912,6 +912,9 @@ pub fn rebuild_positions_for(
            AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
            AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
          DELETE FROM f13_period WHERE period IN (SELECT DISTINCT period FROM f13_touched);
+         DELETE FROM f13_event_period
+          WHERE period IN (SELECT DISTINCT period FROM f13_touched)
+             OR prev_period IN (SELECT DISTINCT period FROM f13_touched);
          INSERT INTO f13_period (period, managers, positions, value_usd)
          SELECT period, count(DISTINCT filer_cik), count(*), sum(value_usd)
          FROM f13_position WHERE period IN (SELECT DISTINCT period FROM f13_touched)

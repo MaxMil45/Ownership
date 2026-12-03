@@ -116,20 +116,118 @@ fn hide_dollar_total(a: &mut Alert) {
     }
 }
 
+/// Planned-sale rule (`insider.planned_sale@2`) over every original Form 144
+/// in the ledger, avoiding walking `data/form144` on disk.
+fn ledger_planned_sales(client: &mut oe_store::Client) -> Result<(Vec<Alert>, String), String> {
+    let filings = oe_store::ledger_form144(client).map_err(|e| e.to_string())?;
+    let params = oe_events::PlannedSaleParams::default();
+    // `filings` already contains every original Form 144 in the ledger, so
+    // `detect_planned_sales_with_ledger` builds the full seller history from
+    // `filings` itself without a second history query.
+    let events = oe_events::detect_planned_sales_with_ledger(&filings, &params, &[]);
+    let note = format!(
+        "Form 144 (ledger): {} original notice(s), {} planned sale(s)",
+        filings.len(),
+        events.len()
+    );
+    let alerts = events
+        .iter()
+        .map(oe_alerts::convert::planned_sale)
+        .collect();
+    Ok((alerts, note))
+}
+
+/// Activist rules (`activist.new_13d@1`, `activist.passive_to_active@2`) over
+/// every original Schedule 13D in the ledger plus earlier 13Gs from the ledger.
+fn ledger_activist_events(client: &mut oe_store::Client) -> Result<(Vec<Alert>, String), String> {
+    let filings = oe_store::ledger_original_13ds(client).map_err(|e| e.to_string())?;
+    let mut issuers: Vec<u64> = filings.iter().map(|(s, _)| s.issuer_cik.0).collect();
+    issuers.sort_unstable();
+    issuers.dedup();
+    let earlier_rows = if issuers.is_empty() {
+        Vec::new()
+    } else {
+        oe_store::schedule13g_history(client, &issuers).map_err(|e| e.to_string())?
+    };
+    let earlier: Vec<oe_events::Earlier13G> = earlier_rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(oe_events::Earlier13G {
+                issuer: oe_core::Cik(r.issuer_cik),
+                accession: r.accession,
+                known_on: r.known_on.parse().ok()?,
+                filer: oe_core::Cik(r.filer_cik),
+                holders: r.holders,
+                largest_percent: r.largest_percent,
+            })
+        })
+        .collect();
+    let params = oe_events::ActivistParams::default();
+    let events = oe_events::detect_activist_events_with_ledger(&filings, &params, &earlier);
+    let note = format!(
+        "13D/G (ledger): {} original 13D(s), {} activist event(s) (passive_to_active@2 saw {} earlier 13G(s))",
+        filings.len(),
+        events.len(),
+        earlier.len()
+    );
+    let alerts = events.iter().map(oe_alerts::convert::activist).collect();
+    Ok((alerts, note))
+}
+
+/// Proxy-contest rule (`activist.proxy_contest@2`) over every contest header
+/// in the ledger, avoiding walking `data/proxy` on disk.
+fn ledger_proxy_contests(client: &mut oe_store::Client) -> Result<(Vec<Alert>, String), String> {
+    let rows = oe_store::ledger_contests(client).map_err(|e| e.to_string())?;
+    let filings: Vec<oe_events::ContestFiling> = rows
+        .into_iter()
+        .map(|r| oe_events::ContestFiling {
+            form: r.form,
+            accession: r.accession,
+            known_on: r.known_on.parse().ok(),
+            subject: r.subject,
+            filed_by: r.filed_by,
+        })
+        .collect();
+    // `filings` is the entire contest ledger, so passing `&[]` for `earlier`
+    // groups every company's contest runs without redundant work.
+    let events = oe_events::detect_proxy_contests_with_ledger(&filings, &[]);
+    let note = format!(
+        "proxy (ledger): {} header(s), {} contest(s)",
+        filings.len(),
+        events.len()
+    );
+    let alerts = events
+        .iter()
+        .map(oe_alerts::convert::proxy_contest)
+        .collect();
+    Ok((alerts, note))
+}
+
 pub fn events_build(argv: &[String]) -> Result<(), String> {
     let mut only: Option<Sources> = None;
+    let mut rebuild_f13 = false;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
+        if a == "--rebuild-f13" {
+            rebuild_f13 = true;
+            continue;
+        }
         if !source_flag(a, &mut it, &mut only)? {
             return Err(format!("unexpected argument {a:?}"));
         }
     }
-    // Without folders named, the cluster buys come from the ledger (the
-    // whole history); with `--form4 <dir>`, from those files as before.
+    // Without explicit source flags, Form 4, Form 144, Schedule 13D/G, proxy
+    // contests, and Form 13F come from the PostgreSQL ledger (run `oe db-load`
+    // first); Item 408 stays on disk (`data/periodic`) to preserve XBRL
+    // individual-member grouping. Naming any source flag runs only those
+    // sources as before.
     let from_ledger = only.is_none();
     let mut sources = only.unwrap_or_else(Sources::defaults);
     if from_ledger {
         sources.form4 = None;
+        sources.form144 = None;
+        sources.sched13 = None;
+        sources.proxy = None;
     }
     let started = std::time::Instant::now();
     let (mut alerts, summary) = build_alerts(&sources, true)?;
@@ -139,28 +237,47 @@ pub fn events_build(argv: &[String]) -> Result<(), String> {
     let mut client = connect()?;
     let include_f13 = from_ledger || sources.f13;
     if from_ledger {
+        let (planned, note) = ledger_planned_sales(&mut client)?;
+        println!("{note}");
+        alerts.extend(planned);
+
+        let (activist, note) = ledger_activist_events(&mut client)?;
+        println!("{note}");
+        alerts.extend(activist);
+
+        let (contests, note) = ledger_proxy_contests(&mut client)?;
+        println!("{note}");
+        alerts.extend(contests);
+
         let (cluster, note) = ledger_cluster_buys(&mut client)?;
         println!("{note}");
         alerts.extend(cluster);
     }
+    // Most filings other than Forms 3/4/5 name no ticker: take the issuer's
+    // latest one from its Form 3/4/5 filings (or sec_company for 13F-only
+    // issuers). Fetched before 13F conversion so cached FundPositionEvents get
+    // the same ticker-based headlines as live scans.
+    let tickers = oe_store::latest_tickers(&mut client).map_err(|e| e.to_string())?;
     if include_f13 {
         let params = oe_events::FundPositionParams::default();
-        let scope = oe_store::F13EventScope {
-            min_value_usd: params.min_value_usd,
-            ..Default::default()
-        };
-        let fund_ev = super::fund_events::fund_position_events(&mut client, &scope, &params)?;
+        let (mut fund_ev, stats) =
+            super::fund_events::cached_fund_position_events(&mut client, &params, rebuild_f13)?;
+        for e in &mut fund_ev {
+            if e.ticker.is_none() {
+                e.ticker = tickers.get(&e.issuer_cik.0).cloned();
+            }
+        }
         println!(
-            "Form 13F: {} fund-position event(s) over loaded quarters",
-            fund_ev.len()
+            "Form 13F: {} fund-position event(s) across {} quarter(s) ({} cached, {} recomputed)",
+            fund_ev.len(),
+            stats.total_periods,
+            stats.cached_periods,
+            stats.computed_periods
         );
         alerts.extend(fund_ev.iter().map(oe_alerts::convert::fund_position));
     }
     let linked = super::fund_events::enrich_alert_investors(&mut client, &mut alerts)?;
     println!("investors: {linked} person mention(s) matched to a canonical registry investor id");
-    // Most filings other than Forms 3/4/5 name no ticker: take the issuer's
-    // latest one from its Form 3/4/5 filings (or sec_company for 13F-only issuers).
-    let tickers = oe_store::latest_tickers(&mut client).map_err(|e| e.to_string())?;
     let mut filled = 0usize;
     for a in &mut alerts {
         if a.ticker.is_none() {

@@ -26,7 +26,7 @@ pub struct EventRow {
     pub investor_ids: Vec<String>,
 }
 
-fn pg_text_array(items: &[String]) -> String {
+pub(crate) fn pg_text_array(items: &[String]) -> String {
     if items.is_empty() {
         return "{}".to_string();
     }
@@ -98,6 +98,7 @@ pub fn replace_event_feed(client: &mut Client, rows: &[EventRow]) -> Result<u64,
         w.finish()?;
     }
     tx.commit()?;
+    client.batch_execute("ANALYZE event_feed")?;
     Ok(stored)
 }
 

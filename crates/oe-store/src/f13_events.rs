@@ -12,10 +12,13 @@
 //!   instead of thousands of random-I/O index seeks across the 8+ GB table.
 
 use crate::db::{check_schema, StoreError};
-use crate::events::latest_tickers;
+use crate::events::{latest_tickers, pg_text_array};
 use crate::registry::resolve_identities;
-use postgres::Client;
+use crate::rows::copy_field;
+use oe_core::sha256_hex;
+use postgres::{Client, GenericClient};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io::Write;
 use std::time::Instant;
 
 /// Above this many active managers, linear sequential scans over `f13_position`
@@ -1255,6 +1258,362 @@ pub fn f13_position_changes_bulk_for_test(
         });
     }
     Ok(out)
+}
+
+/// A consecutive quarter pair `(prev_period, period)` and a deterministic
+/// fingerprint of all inputs that affect its `fund.*` events (including
+/// `cache_version`, which encodes rule version and thresholds).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct F13PeriodFingerprint {
+    pub prev_period: String,
+    pub period: String,
+    pub fingerprint: String,
+}
+
+/// One cached Form 13F fund-position event stored in `f13_event_cache`.
+/// `investor_id` and `ticker` are intentionally omitted so callers always
+/// enrich them freshly from the current registry and ticker map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct F13CachedEvent {
+    pub period: String,
+    pub prev_period: String,
+    pub rule_id: String,
+    /// `"new"`, `"exit"`, `"added"`, or `"cut"`.
+    pub action: String,
+    pub filer_cik: i64,
+    pub filer_name: String,
+    pub issuer_cik: i64,
+    pub issuer_name: String,
+    pub known_on: String,
+    pub loaded_on: Option<String>,
+    pub accession: String,
+    pub extra_receipt_accessions: Vec<String>,
+    pub extra_receipt_labels: Vec<String>,
+    pub shares_before: f64,
+    pub shares_after: f64,
+    pub value_before: f64,
+    pub value_after: f64,
+    pub amount_usd: f64,
+    pub portfolio_pct: Option<f64>,
+    pub pct_of_company: Option<f64>,
+    pub share_change_pct: Option<f64>,
+    pub split_adjusted: bool,
+}
+
+/// Computes fingerprints for every consecutive quarter pair currently in
+/// `f13_period` using only small summary/metadata tables (never scanning
+/// `f13_position`). Explicit invalidation in `rebuild_positions` /
+/// `rebuild_positions_for` is the primary guard for position rebuilds and
+/// relinks; this fingerprint is the backstop catching `issuer_shares`,
+/// `f13_other_manager`, new filings/amendments, or rule-threshold changes.
+pub fn f13_period_fingerprints(
+    client: &mut Client,
+    cache_version: &str,
+) -> Result<Vec<F13PeriodFingerprint>, StoreError> {
+    check_schema(client)?;
+    f13_period_fingerprints_on(client, cache_version)
+}
+
+fn f13_period_fingerprints_on(
+    conn: &mut impl GenericClient,
+    cache_version: &str,
+) -> Result<Vec<F13PeriodFingerprint>, StoreError> {
+    let mut period_list: Vec<String> = Vec::new();
+    let mut period_stats: HashMap<String, String> = HashMap::new();
+    for r in conn.query(
+        "SELECT period::text, managers, positions, value_usd FROM f13_period ORDER BY period",
+        &[],
+    )? {
+        let p: String = r.get(0);
+        let managers: i32 = r.get(1);
+        let positions: i32 = r.get(2);
+        let value_usd: f64 = r.get(3);
+        period_stats.insert(
+            p.clone(),
+            format!("{managers}:{positions}:{:.2}", value_usd),
+        );
+        period_list.push(p);
+    }
+    if period_list.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let mut filing_stats: HashMap<String, String> = HashMap::new();
+    for r in conn.query(
+        "SELECT f.period::text,
+                count(*),
+                count(*) FILTER (WHERE f.is_amendment),
+                coalesce(max(f.filed_on)::text, ''),
+                coalesce(max(d.loaded_at)::text, ''),
+                coalesce(max(f.accession), '')
+         FROM f13_filing f
+         JOIN f13_data_set d ON d.name = f.data_set
+         GROUP BY f.period",
+        &[],
+    )? {
+        let p: String = r.get(0);
+        let total: i64 = r.get(1);
+        let amends: i64 = r.get(2);
+        let max_filed: String = r.get(3);
+        let max_loaded: String = r.get(4);
+        let max_acc: String = r.get(5);
+        filing_stats.insert(
+            p,
+            format!("{total}:{amends}:{max_filed}:{max_loaded}:{max_acc}"),
+        );
+    }
+    let mut om_stats: HashMap<String, i64> = HashMap::new();
+    for r in conn.query(
+        "SELECT f.period::text, count(*)
+         FROM f13_other_manager om
+         JOIN f13_filing f USING (accession)
+         WHERE om.kind = 'included'
+         GROUP BY f.period",
+        &[],
+    )? {
+        om_stats.insert(r.get(0), r.get(1));
+    }
+    let mut shares_stats: HashMap<String, String> = HashMap::new();
+    for r in conn.query(
+        "SELECT period::text, count(*), coalesce(sum(shares), 0.0)::float8
+         FROM issuer_shares
+         GROUP BY period",
+        &[],
+    )? {
+        let p: String = r.get(0);
+        let n: i64 = r.get(1);
+        let sum_s: f64 = r.get(2);
+        shares_stats.insert(p, format!("{n}:{:.0}", sum_s));
+    }
+
+    let empty = "";
+    let mut out = Vec::new();
+    for w in period_list.windows(2) {
+        if period_months(&w[1]) - period_months(&w[0]) != 3 {
+            continue;
+        }
+        let prev = &w[0];
+        let curr = &w[1];
+        let raw = format!(
+            "v={cache_version}|prev={prev}|curr={curr}|pp={}|cp={}|pf={}|cf={}|pom={}|com={}|ps={}|cs={}",
+            period_stats.get(prev).map_or(empty, String::as_str),
+            period_stats.get(curr).map_or(empty, String::as_str),
+            filing_stats.get(prev).map_or(empty, String::as_str),
+            filing_stats.get(curr).map_or(empty, String::as_str),
+            om_stats.get(prev).copied().unwrap_or(0),
+            om_stats.get(curr).copied().unwrap_or(0),
+            shares_stats.get(prev).map_or(empty, String::as_str),
+            shares_stats.get(curr).map_or(empty, String::as_str),
+        );
+        out.push(F13PeriodFingerprint {
+            prev_period: prev.clone(),
+            period: curr.clone(),
+            fingerprint: sha256_hex(raw.as_bytes()),
+        });
+    }
+    Ok(out)
+}
+
+/// Returns `(cache_version, fingerprint)` for every period currently cached in
+/// `f13_event_period`.
+pub fn f13_cached_periods(
+    client: &mut Client,
+) -> Result<HashMap<String, (String, String)>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query(
+            "SELECT period::text, cache_version, fingerprint FROM f13_event_period",
+            &[],
+        )?
+        .iter()
+        .map(|r| (r.get(0), (r.get(1), r.get(2))))
+        .collect())
+}
+
+/// Loads cached Form 13F fund-position events from `f13_event_cache`.
+/// Pass `Some(periods)` to read only specific quarters, or `None` for all.
+pub fn f13_load_cached_events(
+    client: &mut Client,
+    periods: Option<&[String]>,
+) -> Result<Vec<F13CachedEvent>, StoreError> {
+    check_schema(client)?;
+    let rows = match periods {
+        Some([]) => return Ok(Vec::new()),
+        Some(ps) => client.query(
+            "SELECT period::text, prev_period::text, rule_id, action,
+                    filer_cik, filer_name, issuer_cik, issuer_name,
+                    known_on::text, loaded_on::text, accession,
+                    extra_receipt_accessions, extra_receipt_labels,
+                    shares_before, shares_after, value_before, value_after,
+                    amount_usd, portfolio_pct, pct_of_company, share_change_pct,
+                    split_adjusted
+             FROM f13_event_cache
+             WHERE period = ANY($1::text[]::date[])
+             ORDER BY period, rule_id, filer_cik, issuer_cik",
+            &[&ps],
+        )?,
+        None => client.query(
+            "SELECT period::text, prev_period::text, rule_id, action,
+                    filer_cik, filer_name, issuer_cik, issuer_name,
+                    known_on::text, loaded_on::text, accession,
+                    extra_receipt_accessions, extra_receipt_labels,
+                    shares_before, shares_after, value_before, value_after,
+                    amount_usd, portfolio_pct, pct_of_company, share_change_pct,
+                    split_adjusted
+             FROM f13_event_cache
+             ORDER BY period, rule_id, filer_cik, issuer_cik",
+            &[],
+        )?,
+    };
+    Ok(rows
+        .iter()
+        .map(|r| F13CachedEvent {
+            period: r.get(0),
+            prev_period: r.get(1),
+            rule_id: r.get(2),
+            action: r.get(3),
+            filer_cik: r.get(4),
+            filer_name: r.get(5),
+            issuer_cik: r.get(6),
+            issuer_name: r.get(7),
+            known_on: r.get(8),
+            loaded_on: r.get(9),
+            accession: r.get(10),
+            extra_receipt_accessions: r.get(11),
+            extra_receipt_labels: r.get(12),
+            shares_before: r.get(13),
+            shares_after: r.get(14),
+            value_before: r.get(15),
+            value_after: r.get(16),
+            amount_usd: r.get(17),
+            portfolio_pct: r.get(18),
+            pct_of_company: r.get(19),
+            share_change_pct: r.get(20),
+            split_adjusted: r.get(21),
+        })
+        .collect())
+}
+
+fn copy_opt_str(v: Option<&str>) -> String {
+    v.map_or_else(|| "\\N".to_string(), copy_field)
+}
+
+fn copy_opt_f64(v: Option<f64>) -> String {
+    match v {
+        Some(x) if x.is_finite() => x.to_string(),
+        _ => "\\N".to_string(),
+    }
+}
+
+/// Atomically updates `f13_event_period` and `f13_event_cache` for `periods`
+/// whose fingerprints still match live metadata, and prunes any cached period
+/// not in `valid_periods`. Returns the number of quarters written.
+pub fn f13_store_cached_events(
+    client: &mut Client,
+    cache_version: &str,
+    periods: &[F13PeriodFingerprint],
+    events: &[F13CachedEvent],
+    valid_periods: &[String],
+) -> Result<usize, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    // Serialize cache writes against concurrent `rebuild_positions` /
+    // `rebuild_positions_for` DELETE/TRUNCATE on `f13_event_period`, then
+    // re-check fingerprints inside the locked transaction so stale rows can
+    // never be committed after a concurrent rebuild.
+    tx.batch_execute("LOCK TABLE f13_event_period IN SHARE ROW EXCLUSIVE MODE")?;
+    let live: HashMap<String, String> = f13_period_fingerprints_on(&mut tx, cache_version)?
+        .into_iter()
+        .map(|p| (p.period, p.fingerprint))
+        .collect();
+    let writable: Vec<&F13PeriodFingerprint> = periods
+        .iter()
+        .filter(|p| live.get(&p.period).is_some_and(|fp| fp == &p.fingerprint))
+        .collect();
+    let writable_set: HashSet<&str> = writable.iter().map(|p| p.period.as_str()).collect();
+    if valid_periods.is_empty() {
+        tx.batch_execute("DELETE FROM f13_event_period")?;
+    } else {
+        tx.execute(
+            "DELETE FROM f13_event_period WHERE NOT (period = ANY($1::text[]::date[]))",
+            &[&valid_periods],
+        )?;
+    }
+    for p in &writable {
+        tx.execute(
+            "DELETE FROM f13_event_period WHERE period = $1::text::date",
+            &[&p.period],
+        )?;
+        tx.execute(
+            "INSERT INTO f13_event_period (period, prev_period, cache_version, fingerprint)
+             VALUES ($1::text::date, $2::text::date, $3, $4)",
+            &[&p.period, &p.prev_period, &cache_version, &p.fingerprint],
+        )?;
+    }
+    if !writable_set.is_empty() {
+        let mut seen: HashSet<(&str, &str, i64, i64)> = HashSet::new();
+        let mut w = tx.copy_in(
+            "COPY f13_event_cache (
+                period, rule_id, action, filer_cik, filer_name, issuer_cik, issuer_name,
+                prev_period, known_on, loaded_on, accession,
+                extra_receipt_accessions, extra_receipt_labels,
+                shares_before, shares_after, value_before, value_after,
+                amount_usd, portfolio_pct, pct_of_company, share_change_pct, split_adjusted
+             ) FROM STDIN",
+        )?;
+        for e in events {
+            if !writable_set.contains(e.period.as_str()) {
+                continue;
+            }
+            let unique = seen.insert((
+                e.period.as_str(),
+                e.rule_id.as_str(),
+                e.filer_cik,
+                e.issuer_cik,
+            ));
+            debug_assert!(
+                unique,
+                "duplicate 13F event key in cache write: ({}, {}, {}, {})",
+                e.period, e.rule_id, e.filer_cik, e.issuer_cik
+            );
+            if !unique {
+                continue;
+            }
+            w.write_all(
+                format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    copy_field(&e.period),
+                    copy_field(&e.rule_id),
+                    copy_field(&e.action),
+                    e.filer_cik,
+                    copy_field(&e.filer_name),
+                    e.issuer_cik,
+                    copy_field(&e.issuer_name),
+                    copy_field(&e.prev_period),
+                    copy_field(&e.known_on),
+                    copy_opt_str(e.loaded_on.as_deref()),
+                    copy_field(&e.accession),
+                    pg_text_array(&e.extra_receipt_accessions),
+                    pg_text_array(&e.extra_receipt_labels),
+                    e.shares_before,
+                    e.shares_after,
+                    e.value_before,
+                    e.value_after,
+                    e.amount_usd,
+                    copy_opt_f64(e.portfolio_pct),
+                    copy_opt_f64(e.pct_of_company),
+                    copy_opt_f64(e.share_change_pct),
+                    if e.split_adjusted { "t" } else { "f" },
+                )
+                .as_bytes(),
+            )?;
+        }
+        w.finish()?;
+    }
+    tx.commit()?;
+    if !writable.is_empty() {
+        client.batch_execute("ANALYZE f13_event_period, f13_event_cache")?;
+    }
+    Ok(writable.len())
 }
 
 #[cfg(test)]

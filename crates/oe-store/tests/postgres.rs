@@ -85,7 +85,8 @@ fn migrate_is_idempotent() {
             "0020_f13_other_manager",
             "0021_review_evidence",
             "0022_review_history",
-            "0023_event_feed_investors"
+            "0023_event_feed_investors",
+            "0024_f13_event_cache"
         ]
     );
     assert!(
@@ -3128,5 +3129,360 @@ fn fund_position_events_and_investor_feed_filter() {
     .unwrap();
     assert_eq!(filtered.total, 1);
     assert!(filtered.events[0].contains("fund.new_position@1"));
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn ledger_other_forms_match_disk_alerts_byte_for_byte() {
+    let mut s = Scratch::new("ledger_other_parity");
+    migrate(&mut s.client).unwrap();
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let mut batch = Vec::new();
+    let mut disk_144 = Vec::new();
+    let mut disk_13 = Vec::new();
+    let mut disk_proxy = Vec::new();
+
+    // Form 144 real fixtures
+    let mut f144_paths: Vec<PathBuf> = std::fs::read_dir(root.join("form144/real"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "xml"))
+        .collect();
+    f144_paths.sort();
+    for p in &f144_paths {
+        let raw = std::fs::read(p).unwrap();
+        let xml = String::from_utf8(raw.clone()).unwrap();
+        let side = Sidecar::parse(&std::fs::read_to_string(p.with_extension("meta.txt")).unwrap());
+        let doc = oe_form144::parse(&xml).unwrap();
+        let meta = oe_core::FilingMeta {
+            accession: side.accession.as_deref().and_then(|a| a.parse().ok()),
+            known_on: side
+                .accepted_eastern
+                .as_deref()
+                .and_then(|t| t.get(..10))
+                .and_then(|d| d.parse().ok()),
+            source: None,
+        };
+        batch.push(
+            oe_store::prepare_other(
+                oe_store::OtherDoc::Form144(doc.clone()),
+                side.accession.as_deref().unwrap(),
+                side.accepted_at().unwrap(),
+                side.url.clone().unwrap_or_default(),
+                &raw,
+            )
+            .unwrap(),
+        );
+        disk_144.push((doc, meta));
+    }
+
+    // Schedule 13D/G real fixtures
+    let mut s13_paths: Vec<PathBuf> = std::fs::read_dir(root.join("sched13/real"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "xml"))
+        .collect();
+    s13_paths.sort();
+    for p in &s13_paths {
+        let raw = std::fs::read(p).unwrap();
+        let xml = String::from_utf8(raw.clone()).unwrap();
+        let side = Sidecar::parse(&std::fs::read_to_string(p.with_extension("meta.txt")).unwrap());
+        let doc = oe_sched13::parse(&xml).unwrap();
+        let meta = oe_core::FilingMeta {
+            accession: side.accession.as_deref().and_then(|a| a.parse().ok()),
+            known_on: side
+                .accepted_eastern
+                .as_deref()
+                .and_then(|t| t.get(..10))
+                .and_then(|d| d.parse().ok()),
+            source: None,
+        };
+        batch.push(
+            oe_store::prepare_other(
+                oe_store::OtherDoc::Schedule13(doc.clone()),
+                side.accession.as_deref().unwrap(),
+                side.accepted_at().unwrap(),
+                side.url.clone().unwrap_or_default(),
+                &raw,
+            )
+            .unwrap(),
+        );
+        disk_13.push((doc, meta));
+    }
+
+    // Proxy contest real fixtures
+    let mut proxy_paths: Vec<PathBuf> = std::fs::read_dir(root.join("proxy/real"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sgml"))
+        .collect();
+    proxy_paths.sort();
+    for p in &proxy_paths {
+        let raw = std::fs::read(p).unwrap();
+        let text = String::from_utf8(raw.clone()).unwrap();
+        let h = oe_edgar::parse_header_sgml(&text).unwrap();
+        let Some(subject) = h.subject.clone() else {
+            continue;
+        };
+        let side = Sidecar {
+            accession: Some(h.accession.clone()),
+            accepted_eastern: Some(h.accepted_eastern.clone()),
+            ..Sidecar::default()
+        };
+        batch.push(
+            oe_store::prepare_other(
+                oe_store::OtherDoc::Contest(oe_store::ContestHeader {
+                    form: h.form.clone(),
+                    subject: subject.clone(),
+                    filed_by: h.filed_by.clone(),
+                }),
+                &h.accession,
+                side.accepted_at().unwrap(),
+                String::new(),
+                &raw,
+            )
+            .unwrap(),
+        );
+        let known_on = h.known_on();
+        disk_proxy.push(oe_events::ContestFiling {
+            form: h.form,
+            accession: h.accession,
+            known_on,
+            subject,
+            filed_by: h.filed_by,
+        });
+    }
+
+    oe_store::load_other(&mut s.client, &batch).unwrap();
+
+    let norm = |alerts: Vec<oe_alerts::Alert>| -> Vec<(String, String, String)> {
+        let mut v: Vec<(String, String, String)> = alerts
+            .iter()
+            .map(|a| {
+                (
+                    a.key.clone(),
+                    a.headline.clone(),
+                    oe_alerts::render::json(a),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+
+    // 1. Form 144 parity
+    let f144_params = oe_events::PlannedSaleParams::default();
+    let f144_issuers: Vec<u64> = disk_144.iter().map(|(f, _)| f.issuer_cik.0).collect();
+    let earlier_144: Vec<oe_events::EarlierNotice> =
+        oe_store::form144_history(&mut s.client, &f144_issuers, "2000-01-01")
+            .unwrap()
+            .into_iter()
+            .filter_map(|r| {
+                Some(oe_events::EarlierNotice {
+                    issuer: oe_core::Cik(r.issuer_cik),
+                    seller: r.seller_name,
+                    accession: r.accession,
+                    known_on: r.known_on.parse().ok()?,
+                })
+            })
+            .collect();
+    let disk_144_alerts: Vec<_> =
+        oe_events::detect_planned_sales_with_ledger(&disk_144, &f144_params, &earlier_144)
+            .iter()
+            .map(oe_alerts::convert::planned_sale)
+            .collect();
+    let db_144 = oe_store::ledger_form144(&mut s.client).unwrap();
+    let db_144_alerts: Vec<_> =
+        oe_events::detect_planned_sales_with_ledger(&db_144, &f144_params, &[])
+            .iter()
+            .map(oe_alerts::convert::planned_sale)
+            .collect();
+    assert!(!disk_144_alerts.is_empty());
+    assert_eq!(
+        norm(disk_144_alerts),
+        norm(db_144_alerts),
+        "Form 144 parity"
+    );
+
+    // 2. Schedule 13D/G parity
+    let s13_params = oe_events::ActivistParams::default();
+    let s13_issuers: Vec<u64> = disk_13.iter().map(|(x, _)| x.issuer_cik.0).collect();
+    let earlier_13g: Vec<oe_events::Earlier13G> =
+        oe_store::schedule13g_history(&mut s.client, &s13_issuers)
+            .unwrap()
+            .into_iter()
+            .filter_map(|r| {
+                Some(oe_events::Earlier13G {
+                    issuer: oe_core::Cik(r.issuer_cik),
+                    accession: r.accession,
+                    known_on: r.known_on.parse().ok()?,
+                    filer: oe_core::Cik(r.filer_cik),
+                    holders: r.holders,
+                    largest_percent: r.largest_percent,
+                })
+            })
+            .collect();
+    let disk_13_alerts: Vec<_> =
+        oe_events::detect_activist_events_with_ledger(&disk_13, &s13_params, &earlier_13g)
+            .iter()
+            .map(oe_alerts::convert::activist)
+            .collect();
+    let db_13 = oe_store::ledger_original_13ds(&mut s.client).unwrap();
+    let db_13_alerts: Vec<_> =
+        oe_events::detect_activist_events_with_ledger(&db_13, &s13_params, &earlier_13g)
+            .iter()
+            .map(oe_alerts::convert::activist)
+            .collect();
+    assert!(!disk_13_alerts.is_empty());
+    assert_eq!(
+        norm(disk_13_alerts),
+        norm(db_13_alerts),
+        "Schedule 13D parity"
+    );
+
+    // 3. Proxy contest parity
+    let proxy_subjects: Vec<u64> = disk_proxy.iter().map(|f| f.subject.cik.0).collect();
+    let earlier_proxy: Vec<oe_events::ContestFiling> =
+        oe_store::contest_history(&mut s.client, &proxy_subjects)
+            .unwrap()
+            .into_iter()
+            .map(|r| oe_events::ContestFiling {
+                form: r.form,
+                accession: r.accession,
+                known_on: r.known_on.parse().ok(),
+                subject: r.subject,
+                filed_by: r.filed_by,
+            })
+            .collect();
+    let disk_proxy_alerts: Vec<_> =
+        oe_events::detect_proxy_contests_with_ledger(&disk_proxy, &earlier_proxy)
+            .iter()
+            .map(oe_alerts::convert::proxy_contest)
+            .collect();
+    let db_proxy: Vec<oe_events::ContestFiling> = oe_store::ledger_contests(&mut s.client)
+        .unwrap()
+        .into_iter()
+        .map(|r| oe_events::ContestFiling {
+            form: r.form,
+            accession: r.accession,
+            known_on: r.known_on.parse().ok(),
+            subject: r.subject,
+            filed_by: r.filed_by,
+        })
+        .collect();
+    let db_proxy_alerts: Vec<_> = oe_events::detect_proxy_contests_with_ledger(&db_proxy, &[])
+        .iter()
+        .map(oe_alerts::convert::proxy_contest)
+        .collect();
+    assert!(!disk_proxy_alerts.is_empty());
+    assert_eq!(
+        norm(disk_proxy_alerts),
+        norm(db_proxy_alerts),
+        "Proxy contest parity"
+    );
+
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn f13_event_cache_roundtrip_invalidation_and_race_guard() {
+    let mut s = Scratch::new("f13_event_cache");
+    migrate(&mut s.client).unwrap();
+
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+             VALUES ('2026q1', 'u1', '2026-03-01', '2026-05-31', 1, 1, 1),
+                    ('2026q2', 'u2', '2026-06-01', '2026-08-31', 1, 1, 1);
+             INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, data_set)
+             VALUES ('0000001001-26-000001', 1001, 'FIRM ONE', '2026-03-31', '2026-05-10', '13F-HR', '13F HOLDINGS REPORT', false, '2026q1'),
+                    ('0000001001-26-000002', 1001, 'FIRM ONE', '2026-06-30', '2026-08-10', '13F-HR', '13F HOLDINGS REPORT', false, '2026q2');
+             INSERT INTO f13_period (period, managers, positions, value_usd)
+             VALUES ('2026-03-31', 1, 1, 100000000),
+                    ('2026-06-30', 1, 2, 150000000);
+             INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES (5001, '2026-06-30', 10000000, '2026-08-01', 'EntityCommonStockSharesOutstanding', '0000005001-26-000001');",
+        )
+        .unwrap();
+
+    let v1 = "fund@1|mv=test1";
+    let fps1 = oe_store::f13_period_fingerprints(&mut s.client, v1).unwrap();
+    assert_eq!(fps1.len(), 1);
+    assert_eq!(fps1[0].prev_period, "2026-03-31");
+    assert_eq!(fps1[0].period, "2026-06-30");
+
+    // Different rule params / version produces a different fingerprint.
+    let fps_v2 = oe_store::f13_period_fingerprints(&mut s.client, "fund@1|mv=test2").unwrap();
+    assert_ne!(fps1[0].fingerprint, fps_v2[0].fingerprint);
+
+    let sample = oe_store::F13CachedEvent {
+        period: "2026-06-30".into(),
+        prev_period: "2026-03-31".into(),
+        rule_id: "fund.new_position@1".into(),
+        action: "new".into(),
+        filer_cik: 1001,
+        filer_name: "FIRM ONE".into(),
+        issuer_cik: 5001,
+        issuer_name: "ALPHA CORP".into(),
+        known_on: "2026-08-10".into(),
+        loaded_on: Some("2026-08-15".into()),
+        accession: "0000001001-26-000002".into(),
+        extra_receipt_accessions: vec!["0000001001-26-000003".into()],
+        extra_receipt_labels: vec!["13F-HR/A (NEW HOLDINGS)".into()],
+        shares_before: 0.0,
+        shares_after: 500_000.0,
+        value_before: 0.0,
+        value_after: 50_000_000.0,
+        amount_usd: 50_000_000.0,
+        portfolio_pct: Some(33.33),
+        pct_of_company: Some(5.0),
+        share_change_pct: None,
+        split_adjusted: false,
+    };
+
+    let valid = vec!["2026-06-30".to_string()];
+    let written = oe_store::f13_store_cached_events(
+        &mut s.client,
+        v1,
+        &fps1,
+        std::slice::from_ref(&sample),
+        &valid,
+    )
+    .unwrap();
+    assert_eq!(written, 1);
+
+    let cached_periods = oe_store::f13_cached_periods(&mut s.client).unwrap();
+    assert_eq!(
+        cached_periods.get("2026-06-30"),
+        Some(&(v1.to_string(), fps1[0].fingerprint.clone()))
+    );
+    let loaded = oe_store::f13_load_cached_events(&mut s.client, None).unwrap();
+    assert_eq!(loaded, vec![sample.clone()]);
+
+    // Updating issuer_shares changes the fingerprint AND prevents stale writes (race guard).
+    s.client
+        .execute(
+            "UPDATE issuer_shares SET shares = 20000000 WHERE issuer_cik = 5001",
+            &[],
+        )
+        .unwrap();
+    let fps_after_shares = oe_store::f13_period_fingerprints(&mut s.client, v1).unwrap();
+    assert_ne!(fps1[0].fingerprint, fps_after_shares[0].fingerprint);
+    let stale_write =
+        oe_store::f13_store_cached_events(&mut s.client, v1, &fps1, &[sample], &valid).unwrap();
+    assert_eq!(stale_write, 0, "stale fingerprint must not overwrite cache");
+
+    // rebuild_positions_for touching prev_period ('2026-03-31') invalidates '2026-06-30' too.
+    oe_store::rebuild_positions_for(&mut s.client, &["2026q1".to_string()]).unwrap();
+    assert!(oe_store::f13_cached_periods(&mut s.client)
+        .unwrap()
+        .is_empty());
+    assert!(oe_store::f13_load_cached_events(&mut s.client, None)
+        .unwrap()
+        .is_empty());
+
     s.finish();
 }

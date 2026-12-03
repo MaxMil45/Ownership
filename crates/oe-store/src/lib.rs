@@ -57,7 +57,10 @@ pub use f13::{
     F13RelinkReport, HolderQuarter, HolderRow, IssuerIndex, ManagerHoldings, Outstanding,
     PositionRow,
 };
-pub use f13_events::{f13_position_changes, F13ChangeRow, F13EventScope};
+pub use f13_events::{
+    f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
+    f13_store_cached_events, F13CachedEvent, F13ChangeRow, F13EventScope, F13PeriodFingerprint,
+};
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
@@ -70,9 +73,9 @@ pub use officials::{
     HouseReportsReport, MembersReport, OfficialSummary,
 };
 pub use other::{
-    adoption_history, contest_history, form144_history, load_other, prepare_other,
-    schedule13g_history, ContestHeader, OtherDoc, OtherFiling, OtherReport, Stored13G,
-    StoredAdoption, StoredContest, StoredNotice,
+    adoption_history, contest_history, form144_history, ledger_contests, ledger_form144,
+    ledger_original_13ds, load_other, prepare_other, schedule13g_history, ContestHeader, OtherDoc,
+    OtherFiling, OtherReport, Stored13G, StoredAdoption, StoredContest, StoredNotice,
 };
 pub use people::{
     build_people_index, lookup, lookup_by_id, ContestFiling, FundSummary, Holding, InsiderRole,

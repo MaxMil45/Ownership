@@ -9,8 +9,9 @@
 use crate::db::{check_schema, StoreError};
 use crate::rows::{FilingRow, PrepareError};
 use oe_core::sha256_hex;
-use oe_core::{Cik, Date, Party};
+use oe_core::{Cik, Date, FilingMeta, Party};
 use postgres::{Client, Transaction};
+use std::collections::HashMap;
 
 /// A contested-solicitation filing as its SGML header describes it.
 #[derive(Debug, Clone, PartialEq)]
@@ -500,6 +501,231 @@ pub fn schedule13g_history(
             largest_percent: r.get(5),
         })
         .collect())
+}
+
+const ALL_CONTESTS: &str = "
+SELECT c.accession, c.form, (f.accepted_at AT TIME ZONE 'America/New_York')::date::text,
+       c.subject_cik, c.subject_name,
+       coalesce(array_agg(cf.cik ORDER BY cf.position) FILTER (WHERE cf.cik IS NOT NULL), '{}'),
+       coalesce(array_agg(cf.name ORDER BY cf.position) FILTER (WHERE cf.cik IS NOT NULL), '{}')
+FROM contest_filing c
+JOIN filing f ON f.accession = c.accession
+LEFT JOIN contest_filer cf ON cf.accession = c.accession
+GROUP BY c.accession, c.form, f.accepted_at, c.subject_cik, c.subject_name
+ORDER BY c.accession";
+
+/// Every contested-solicitation filing in the ledger (for `oe events-build`
+/// without walking `data/proxy` on disk).
+pub fn ledger_contests(client: &mut Client) -> Result<Vec<StoredContest>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query(ALL_CONTESTS, &[])?
+        .iter()
+        .map(|r| {
+            let ciks: Vec<i64> = r.get(5);
+            let names: Vec<String> = r.get(6);
+            StoredContest {
+                accession: r.get(0),
+                form: r.get(1),
+                known_on: r.get(2),
+                subject: Party {
+                    cik: Cik(r.get::<_, i64>(3) as u64),
+                    name: r.get(4),
+                },
+                filed_by: ciks
+                    .into_iter()
+                    .zip(names)
+                    .map(|(cik, name)| Party {
+                        cik: Cik(cik as u64),
+                        name,
+                    })
+                    .collect(),
+            }
+        })
+        .collect())
+}
+
+/// Every original Form 144 notice (`form_type = '144'`, excluding `144/A`) in
+/// the ledger, reconstructed with its securities and acceptance metadata for
+/// `oe events-build`.
+pub fn ledger_form144(
+    client: &mut Client,
+) -> Result<Vec<(oe_form144::Form144, FilingMeta)>, StoreError> {
+    check_schema(client)?;
+    let mut securities_by_acc: HashMap<String, Vec<oe_form144::SecuritiesToSell>> = HashMap::new();
+    for r in client.query(
+        "SELECT s.accession, s.class_title, s.units::float8, s.aggregate_market_value::float8,
+                s.units_outstanding::float8, s.approx_sale_date::text, s.exchange, s.broker
+         FROM form144_security s
+         JOIN filing f ON f.accession = s.accession
+         WHERE f.form_type = '144'
+         ORDER BY s.accession, s.position",
+        &[],
+    )? {
+        let acc: String = r.get(0);
+        let approx_sale_date = r.get::<_, Option<String>>(5).and_then(|d| d.parse().ok());
+        securities_by_acc
+            .entry(acc)
+            .or_default()
+            .push(oe_form144::SecuritiesToSell {
+                class_title: r.get(1),
+                units: r.get(2),
+                aggregate_market_value: r.get(3),
+                units_outstanding: r.get(4),
+                approx_sale_date,
+                exchange: r.get(6),
+                broker: r.get(7),
+            });
+    }
+    let rows = client.query(
+        "SELECT n.accession, f.form_type, f.filer_cik,
+                (f.accepted_at AT TIME ZONE 'America/New_York')::date::text,
+                n.issuer_cik, n.issuer_name, n.seller_name, n.relationships,
+                n.notice_date::text,
+                coalesce(array(SELECT d::text FROM unnest(n.plan_adoption_dates) AS d), '{}'),
+                n.nothing_sold_past_3_months, n.sold_past_3_months::float8, n.remarks
+         FROM form144_notice n
+         JOIN filing f ON f.accession = n.accession
+         WHERE f.form_type = '144'
+         ORDER BY n.accession",
+        &[],
+    )?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let acc: String = r.get(0);
+        let submission_type: String = r.get(1);
+        let filer_cik = r.get::<_, i64>(2) as u64;
+        let known_on: Option<Date> = r.get::<_, String>(3).parse().ok();
+        let issuer_cik = r.get::<_, i64>(4) as u64;
+        let plan_dates: Vec<Date> = r
+            .get::<_, Vec<String>>(9)
+            .into_iter()
+            .filter_map(|d| d.parse().ok())
+            .collect();
+        let sold_past_3_months = match r.get::<_, Option<f64>>(11) {
+            Some(total) => vec![oe_form144::PriorSale {
+                seller: String::new(),
+                date: None,
+                amount: Some(total),
+                gross_proceeds: None,
+            }],
+            None => Vec::new(),
+        };
+        let securities = securities_by_acc.remove(&acc).unwrap_or_default();
+        let form = oe_form144::Form144 {
+            submission_type,
+            issuer_cik: Cik(issuer_cik),
+            filer_cik: (filer_cik != issuer_cik).then_some(Cik(filer_cik)),
+            issuer_name: r.get(5),
+            seller_name: r.get(6),
+            relationships: r.get(7),
+            securities,
+            acquisitions: Vec::new(),
+            sold_past_3_months,
+            nothing_sold_past_3_months: r.get(10),
+            notice_date: r.get::<_, Option<String>>(8).and_then(|d| d.parse().ok()),
+            plan_adoption_dates: plan_dates,
+            remarks: r.get(12),
+        };
+        let meta = FilingMeta {
+            accession: acc.parse().ok(),
+            known_on,
+            source: None,
+        };
+        out.push((form, meta));
+    }
+    Ok(out)
+}
+
+/// Every original Schedule 13D (`schedule = 'D'`, not an amendment) in the
+/// ledger, reconstructed with its reporting persons and acceptance metadata
+/// for `oe events-build`.
+pub fn ledger_original_13ds(
+    client: &mut Client,
+) -> Result<Vec<(oe_sched13::Schedule13, FilingMeta)>, StoreError> {
+    check_schema(client)?;
+    let mut persons_by_acc: HashMap<String, Vec<oe_sched13::ReportingPerson>> = HashMap::new();
+    for r in client.query(
+        "SELECT p.accession, p.name, p.cik, p.member_of_group, p.citizenship_or_organization,
+                p.sole_voting::float8, p.shared_voting::float8, p.sole_dispositive::float8,
+                p.shared_dispositive::float8, p.aggregate_shares::float8,
+                p.percent_of_class::float8, p.person_type, p.fund_type
+         FROM schedule13_person p
+         JOIN schedule13_filing s ON s.accession = p.accession
+         WHERE s.schedule = 'D' AND right(upper(s.submission_type), 2) <> '/A'
+         ORDER BY p.accession, p.position",
+        &[],
+    )? {
+        let acc: String = r.get(0);
+        persons_by_acc
+            .entry(acc)
+            .or_default()
+            .push(oe_sched13::ReportingPerson {
+                name: r.get(1),
+                cik: r.get::<_, Option<i64>>(2).map(|c| Cik(c as u64)),
+                member_of_group: r.get(3),
+                citizenship_or_organization: r.get(4),
+                sole_voting: r.get(5),
+                shared_voting: r.get(6),
+                sole_dispositive: r.get(7),
+                shared_dispositive: r.get(8),
+                aggregate_shares: r.get(9),
+                percent_of_class: r.get(10),
+                person_type: r.get(11),
+                fund_type: r.get(12),
+            });
+    }
+    let rows = client.query(
+        "SELECT s.accession, s.submission_type, s.amendment_no, s.previous_accession,
+                f.filer_cik, (f.accepted_at AT TIME ZONE 'America/New_York')::date::text,
+                s.issuer_cik, s.issuer_name, s.class_title, s.event_date::text,
+                s.previously_filed_13g, s.rules, s.purpose_of_transaction, s.signature_date::text
+         FROM schedule13_filing s
+         JOIN filing f ON f.accession = s.accession
+         WHERE s.schedule = 'D' AND right(upper(s.submission_type), 2) <> '/A'
+         ORDER BY s.accession",
+        &[],
+    )?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let acc: String = r.get(0);
+        let filer_cik = r.get::<_, i64>(4) as u64;
+        let known_on: Option<Date> = r.get::<_, String>(5).parse().ok();
+        let issuer_cik = r.get::<_, i64>(6) as u64;
+        let persons = persons_by_acc.remove(&acc).unwrap_or_default();
+        // `prepare_other` falls back to `issuer_cik` when the filing names no
+        // filer; omit that fallback so it cannot spuriously match an earlier
+        // 13G that also fell back to `issuer_cik`.
+        let filer_ciks = if filer_cik != issuer_cik {
+            vec![Cik(filer_cik)]
+        } else {
+            Vec::new()
+        };
+        let sched = oe_sched13::Schedule13 {
+            submission_type: r.get(1),
+            schedule: oe_sched13::Schedule::D,
+            amendment_no: r.get::<_, Option<i32>>(2).map(|n| n as u32),
+            previous_accession: r.get(3),
+            filer_ciks,
+            issuer_cik: Cik(issuer_cik),
+            issuer_name: r.get(7),
+            cusips: Vec::new(),
+            class_title: r.get(8),
+            event_date: r.get::<_, Option<String>>(9).and_then(|d| d.parse().ok()),
+            previously_filed_13g: r.get(10),
+            rules: r.get(11),
+            persons,
+            purpose_of_transaction: r.get(12),
+            signature_date: r.get::<_, Option<String>>(13).and_then(|d| d.parse().ok()),
+        };
+        let meta = FilingMeta {
+            accession: acc.parse().ok(),
+            known_on,
+            source: None,
+        };
+        out.push((sched, meta));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

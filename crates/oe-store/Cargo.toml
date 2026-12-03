@@ -20,5 +20,7 @@ oe-edgar.workspace = true
 postgres = "0.19"
 
 [dev-dependencies]
-# Only to read the real contest-header fixtures in the database tests.
+# Only to read the real contest-header fixtures and verify alert parity in DB tests.
+oe-alerts.workspace = true
 oe-edgar.workspace = true
+oe-events.workspace = true
