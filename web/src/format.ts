@@ -22,13 +22,15 @@ export function count(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-/** Only links to the SEC and the House Clerk's disclosure site are made. */
+/** Only links to the SEC, the House Clerk's disclosure site, and Bioguide are made. */
 export function safeUrl(url: string): string | null {
   try {
     const u = new URL(url);
     const ok =
       u.protocol === "https:" &&
-      (u.hostname === "www.sec.gov" || u.hostname === "disclosures-clerk.house.gov");
+      (u.hostname === "www.sec.gov" ||
+        u.hostname === "disclosures-clerk.house.gov" ||
+        u.hostname === "bioguide.congress.gov");
     return ok ? u.toString() : null;
   } catch {
     return null;

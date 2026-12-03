@@ -58,7 +58,7 @@ pub struct HolderName {
 /// A name a company had before: (CIK, name, from, to).
 pub type FormerName = (i64, String, Option<String>, Option<String>);
 
-/// One line of `registry/corrections.tsv`.
+/// One line of `registry/corrections.tsv`, as action and proof.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Correction {
     /// These two identities are one investor.
@@ -67,10 +67,53 @@ pub enum Correction {
     Split { a: String, b: String, proof: String },
 }
 
-/// Reads the corrections file: tab-separated `action identity_a identity_b
-/// proof reviewer date note`, `#` comments and the header line ignored. Every
-/// line needs a proof (an accession number or an SEC address).
-pub fn parse_corrections(text: &str) -> Result<Vec<Correction>, String> {
+impl Correction {
+    pub fn action(&self) -> &'static str {
+        match self {
+            Correction::Link { .. } => "link",
+            Correction::Split { .. } => "split",
+        }
+    }
+
+    pub fn identities(&self) -> (&str, &str) {
+        match self {
+            Correction::Link { a, b, .. } | Correction::Split { a, b, .. } => (a, b),
+        }
+    }
+
+    pub fn proof(&self) -> &str {
+        match self {
+            Correction::Link { proof, .. } | Correction::Split { proof, .. } => proof,
+        }
+    }
+}
+
+/// One parsed line of `registry/corrections.tsv`, with its reviewer, date and note.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CorrectionLine {
+    /// 1-based line number in the file (display tie-break only; not a stable id).
+    pub line: usize,
+    pub correction: Correction,
+    pub reviewer: String,
+    /// `YYYY-MM-DD`, checked on parse.
+    pub decided_on: String,
+    pub note: String,
+}
+
+/// Whether `proof` is an SEC accession number or an address on SEC EDGAR,
+/// the House Clerk disclosure site, or the Congressional Biographical Directory.
+pub fn valid_proof(proof: &str) -> bool {
+    is_accession(proof)
+        || proof.starts_with("https://www.sec.gov/")
+        || proof.starts_with("https://disclosures-clerk.house.gov/")
+        || proof.starts_with("https://bioguide.congress.gov/")
+}
+
+/// Reads the corrections file with reviewer, date and note: tab-separated
+/// `action identity_a identity_b proof reviewer date note`, `#` comments and
+/// the header line ignored. Every line needs a valid proof and a `YYYY-MM-DD`
+/// date. Extra tabs in the note are joined with spaces.
+pub fn parse_correction_lines(text: &str) -> Result<Vec<CorrectionLine>, String> {
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let t = line.trim();
@@ -86,22 +129,48 @@ pub fn parse_corrections(text: &str) -> Result<Vec<Correction>, String> {
         if a.is_empty() || b.is_empty() || a == b {
             return Err(at("two different identities"));
         }
-        let proof_ok = is_accession(&proof) || proof.starts_with("https://www.sec.gov/");
-        if !proof_ok {
+        if !valid_proof(&proof) {
             return Err(at(
-                "the proof must be an accession number or an https://www.sec.gov/ address",
+                "the proof must be an accession number or an https://www.sec.gov/, https://disclosures-clerk.house.gov/ or https://bioguide.congress.gov/ address",
             ));
         }
         if f[4].is_empty() {
             return Err(at("a reviewer"));
         }
-        out.push(match f[0] {
+        if f[5].parse::<oe_core::Date>().is_err() {
+            return Err(at("date must be YYYY-MM-DD"));
+        }
+        let correction = match f[0] {
             "link" => Correction::Link { a, b, proof },
             "split" => Correction::Split { a, b, proof },
             other => return Err(at(&format!("unknown action {other:?} (link or split)"))),
+        };
+        let note = f
+            .get(6..)
+            .map(|parts| {
+                parts
+                    .iter()
+                    .copied()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        out.push(CorrectionLine {
+            line: n + 1,
+            correction,
+            reviewer: f[4].to_string(),
+            decided_on: f[5].to_string(),
+            note,
         });
     }
     Ok(out)
+}
+
+/// Reads the corrections file: tab-separated `action identity_a identity_b
+/// proof reviewer date note`, `#` comments and the header line ignored.
+pub fn parse_corrections(text: &str) -> Result<Vec<Correction>, String> {
+    parse_correction_lines(text).map(|lines| lines.into_iter().map(|l| l.correction).collect())
 }
 
 /// The reviewed splits as a set that answers in either order.
@@ -255,6 +324,40 @@ const ENTITY_WORDS: &[&str] = &[
     "FUNDING",
     "TECHNOLOGIES",
 ];
+
+/// Is `token` (already uppercased) a word that marks an organisation?
+pub(crate) fn is_entity_word(token: &str) -> bool {
+    ENTITY_WORDS.contains(&token)
+}
+
+/// Generational suffix carried by a raw name, if any (`JR`, `SR`, `II`, `III`,
+/// `IV`). Kept separate from `name_tokens` (which strips suffixes) so near-name
+/// matching never suggests father and son as the same person.
+pub(crate) fn generation_suffix(raw: &str) -> Option<&'static str> {
+    let mut word = String::new();
+    let check = |w: &str| -> Option<&'static str> {
+        match w {
+            "JR" => Some("JR"),
+            "SR" => Some("SR"),
+            "II" => Some("II"),
+            "III" => Some("III"),
+            "IV" => Some("IV"),
+            _ => None,
+        }
+    };
+    for c in raw.chars() {
+        let c = oe_core::text::fold_accent(c);
+        if c.is_alphanumeric() {
+            word.extend(c.to_uppercase());
+        } else if !matches!(c, '.' | '\'' | '\u{2019}') {
+            if let Some(s) = check(&word) {
+                return Some(s);
+            }
+            word.clear();
+        }
+    }
+    check(&word)
+}
 
 /// Person or organisation, and which signal decided it.
 pub fn kind_of(c: &CandidateRow, person_type: Option<&str>) -> (&'static str, &'static str) {
@@ -590,6 +693,253 @@ pub fn assemble(
     r
 }
 
+/// Max years between a member of Congress's term span and an insider's
+/// Form 3/4/5 filing span for `registry.official_insider@1`.
+pub const OFFICIAL_OVERLAP_YEARS: i32 = 10;
+
+/// Cap on insider candidates attached to one `registry.official_insider@1`
+/// review item.
+pub const MAX_OFFICIAL_CANDIDATES: usize = 5;
+
+fn year_of(date: Option<&str>) -> Option<i32> {
+    date?.get(..4)?.parse().ok()
+}
+
+/// Tier-C suggestions (`registry.official_insider@1`, review only — never
+/// auto-linked): matches a member of Congress (`bioguide:`) to Form 3/4/5
+/// insiders (`cik:`, person) who share an exact name key and whose filing
+/// span falls within [`OFFICIAL_OVERLAP_YEARS`] of the member's term span
+/// (or the member has House reports in the ledger).
+///
+/// Runs after reviewed corrections are applied so already-linked members and
+/// reviewed splits are skipped. Leaves `evidence_accession` empty for the
+/// database caller to fill with the top candidate's latest Form 3/4/5 filing.
+pub fn suggest_official_insiders(
+    reg: &Registry,
+    official_names: &HashMap<String, Vec<String>>,
+    insider_names: &HashMap<String, Vec<String>>,
+    forbidden: &HashSet<(String, String)>,
+) -> Vec<ReviewItem> {
+    let inv_by_id: HashMap<&str, &Investor> =
+        reg.investors.iter().map(|i| (i.id.as_str(), i)).collect();
+    let mut has_cik: HashSet<&str> = HashSet::new();
+    let mut is_insider_inv: HashSet<&str> = HashSet::new();
+    for (k, inv, kinds) in &reg.identities {
+        if k.starts_with("cik:") {
+            has_cik.insert(inv.as_str());
+        }
+        if kinds.split(',').any(|x| x == "insider") {
+            is_insider_inv.insert(inv.as_str());
+        }
+    }
+
+    // Exact name key -> (insider investor id, cik identity key, raw name).
+    let mut by_name: HashMap<String, Vec<(&str, &str, &str)>> = HashMap::new();
+    for (k, inv_id, _) in &reg.identities {
+        if !k.starts_with("cik:") || !is_insider_inv.contains(inv_id.as_str()) {
+            continue;
+        }
+        let Some(inv) = inv_by_id.get(inv_id.as_str()) else {
+            continue;
+        };
+        if inv.kind != "person" {
+            continue;
+        }
+        let list: Vec<&str> = insider_names
+            .get(k)
+            .map(|v| v.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        for raw in list
+            .into_iter()
+            .chain(std::iter::once(inv.display_name.as_str()))
+        {
+            let nk = name_key(raw);
+            if nk.split(' ').count() >= 2 {
+                by_name
+                    .entry(nk)
+                    .or_default()
+                    .push((inv.id.as_str(), k.as_str(), raw));
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for (key, off_inv_id, _) in &reg.identities {
+        if !key.starts_with("bioguide:") {
+            continue;
+        }
+        // Already linked to an SEC filer by a reviewed correction.
+        if has_cik.contains(off_inv_id.as_str()) {
+            continue;
+        }
+        let Some(off_inv) = inv_by_id.get(off_inv_id.as_str()) else {
+            continue;
+        };
+        let off_raws: Vec<&str> = match official_names.get(key) {
+            Some(v) if !v.is_empty() => v.iter().map(String::as_str).collect(),
+            _ => vec![off_inv.display_name.as_str()],
+        };
+
+        let mut matched: BTreeSet<&str> = BTreeSet::new();
+        for off_raw in &off_raws {
+            let nk = name_key(off_raw);
+            if nk.split(' ').count() < 2 {
+                continue;
+            }
+            let Some(hits) = by_name.get(&nk) else {
+                continue;
+            };
+            let off_gen = generation_suffix(off_raw);
+            for &(ins_inv_id, cik_key, ins_raw) in hits {
+                if ins_inv_id == off_inv_id {
+                    continue;
+                }
+                let Some(ins_inv) = inv_by_id.get(ins_inv_id) else {
+                    continue;
+                };
+                if forbidden.contains(&(key.clone(), ins_inv.anchor.clone()))
+                    || forbidden.contains(&(key.clone(), cik_key.to_string()))
+                {
+                    continue;
+                }
+                if let (Some(a), Some(b)) = (off_gen, generation_suffix(ins_raw)) {
+                    if a != b {
+                        continue;
+                    }
+                }
+                let overlap = if off_inv.filings > 0 {
+                    true
+                } else {
+                    match (
+                        year_of(off_inv.first_on.as_deref()),
+                        year_of(off_inv.last_on.as_deref()),
+                        year_of(ins_inv.first_on.as_deref()),
+                        year_of(ins_inv.last_on.as_deref()),
+                    ) {
+                        (Some(of), Some(ol), Some(inf), Some(inl)) => {
+                            inf <= ol + OFFICIAL_OVERLAP_YEARS && inl >= of - OFFICIAL_OVERLAP_YEARS
+                        }
+                        _ => false,
+                    }
+                };
+                if overlap {
+                    matched.insert(ins_inv_id);
+                }
+            }
+        }
+        if matched.is_empty() {
+            continue;
+        }
+        let mut cands: Vec<&Investor> = matched
+            .into_iter()
+            .filter_map(|id| inv_by_id.get(id).copied())
+            .collect();
+        cands.sort_by(|a, b| (b.filings, &a.id).cmp(&(a.filings, &b.id)));
+        let total = cands.len();
+        cands.truncate(MAX_OFFICIAL_CANDIDATES);
+        let note = if total > MAX_OFFICIAL_CANDIDATES {
+            format!(
+                "{} matches {total} Form 3/4/5 insiders by name within {OFFICIAL_OVERLAP_YEARS} years of service (showing {MAX_OFFICIAL_CANDIDATES}; review only)",
+                off_inv.display_name
+            )
+        } else if total == 1 {
+            format!(
+                "{} matches 1 Form 3/4/5 insider by name within {OFFICIAL_OVERLAP_YEARS} years of service (review only)",
+                off_inv.display_name
+            )
+        } else {
+            format!(
+                "{} matches {total} Form 3/4/5 insiders by name within {OFFICIAL_OVERLAP_YEARS} years of service (review only)",
+                off_inv.display_name
+            )
+        };
+        out.push(ReviewItem {
+            rule_id: "registry.official_insider@1",
+            evidence_accession: None,
+            identity_key: key.clone(),
+            candidates: cands.into_iter().map(|c| c.id.clone()).collect(),
+            note,
+        });
+    }
+    out
+}
+
+/// One correction from `registry/corrections.tsv` evaluated against the
+/// rebuilt registry, stored in `registry_correction` for decision history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordedCorrection {
+    pub seq: i32,
+    pub action: &'static str,
+    pub identity_a: String,
+    pub identity_b: String,
+    pub proof: String,
+    pub reviewer: String,
+    pub decided_on: String,
+    pub note: String,
+    pub applied: bool,
+    pub outcome: String,
+}
+
+/// Evaluates every parsed correction line against the final registry (after
+/// mentions), recording whether it took effect and why.
+pub fn evaluate_corrections(
+    lines: &[CorrectionLine],
+    reg: &Registry,
+    known_holders: &HashSet<String>,
+    known_mentions: &HashSet<String>,
+) -> Vec<RecordedCorrection> {
+    let id_map: HashMap<&str, &str> = reg
+        .identities
+        .iter()
+        .map(|(k, inv, _)| (k.as_str(), inv.as_str()))
+        .collect();
+    let known =
+        |k: &str| id_map.contains_key(k) || known_holders.contains(k) || known_mentions.contains(k);
+    lines
+        .iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            let (a, b) = line.correction.identities();
+            let (applied, outcome) = match &line.correction {
+                Correction::Link { .. } => {
+                    if !known(a) || !known(b) {
+                        (false, "identity not in registry")
+                    } else {
+                        let ia = id_map.get(a);
+                        let ib = id_map.get(b);
+                        if ia.is_some() && ia == ib {
+                            (true, "applied")
+                        } else {
+                            (false, "not linked")
+                        }
+                    }
+                }
+                Correction::Split { .. } => {
+                    if !known(a) || !known(b) {
+                        (false, "identity not in registry")
+                    } else if id_map.contains_key(a) && id_map.get(a) == id_map.get(b) {
+                        (false, "still joined")
+                    } else {
+                        (true, "applied")
+                    }
+                }
+            };
+            RecordedCorrection {
+                seq: (idx + 1) as i32,
+                action: line.correction.action(),
+                identity_a: a.to_string(),
+                identity_b: b.to_string(),
+                proof: line.correction.proof().to_string(),
+                reviewer: line.reviewer.clone(),
+                decided_on: line.decided_on.clone(),
+                note: line.note.clone(),
+                applied,
+                outcome: outcome.to_string(),
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RegistryReport {
     pub investors: usize,
@@ -597,6 +947,7 @@ pub struct RegistryReport {
     pub links: usize,
     pub aliases: usize,
     pub review_items: usize,
+    pub official_suggestions: usize,
     pub corrections: usize,
     pub corrections_unmatched: Vec<String>,
     /// `rule tier: count`, `kind by: count`.
@@ -629,9 +980,13 @@ fn opt(v: &Option<String>) -> String {
 /// the 13D/G persons, the former names and the corrections.
 pub fn build_registry(
     client: &mut Client,
-    corrections: &[Correction],
+    correction_lines: &[CorrectionLine],
 ) -> Result<RegistryReport, StoreError> {
     check_schema(client)?;
+    let corrections: Vec<Correction> = correction_lines
+        .iter()
+        .map(|l| l.correction.clone())
+        .collect();
     let candidates: Vec<CandidateRow> = client
         .query(
             "SELECT candidate_key, display_name, kinds, filings, first_on::text, last_on::text FROM people_candidate",
@@ -717,25 +1072,105 @@ pub fn build_registry(
         .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
         .collect();
 
+    // Clean names per member of Congress (official_full, first+last,
+    // nickname+last) so `official_insider@1` never mashes all four into one key.
+    let mut official_names: HashMap<String, Vec<String>> = HashMap::new();
+    for r in client.query(
+        "SELECT bioguide_id, official_full, first_name, last_name, nickname FROM official",
+        &[],
+    )? {
+        let id: String = r.get(0);
+        let full: Option<String> = r.get(1);
+        let first: String = r.get(2);
+        let last: String = r.get(3);
+        let nick: Option<String> = r.get(4);
+        let entry = official_names.entry(format!("bioguide:{id}")).or_default();
+        if let Some(f) = full.filter(|s| !s.trim().is_empty()) {
+            entry.push(f);
+        }
+        let fl = format!("{} {}", first.trim(), last.trim())
+            .trim()
+            .to_string();
+        if !fl.is_empty() && !entry.contains(&fl) {
+            entry.push(fl);
+        }
+        if let Some(n) = nick.filter(|s| !s.trim().is_empty()) {
+            let nl = format!("{} {}", n.trim(), last.trim()).trim().to_string();
+            if !nl.is_empty() && !entry.contains(&nl) {
+                entry.push(nl);
+            }
+        }
+    }
+
     let mut reg = assemble(
         &candidates,
         &names,
         &person_types,
         &holder_names,
         &former,
-        corrections,
+        &corrections,
     );
-    let mentions = crate::mentions::apply_mentions(
-        client,
-        &mut reg,
-        &split_pairs(corrections),
-        &mention_links(corrections),
-    )?;
+    let splits = split_pairs(&corrections);
+    let (mentions, known_mentions) =
+        crate::mentions::apply_mentions(client, &mut reg, &splits, &mention_links(&corrections))?;
+
+    // Tier-C House-member-to-insider suggestions; look up the latest Form
+    // 3/4/5 accession for the suggested insiders so reviewers get a link.
+    let mut official_review = suggest_official_insiders(&reg, &official_names, &names, &splits);
+    if !official_review.is_empty() {
+        let matched_ciks: Vec<i64> = official_review
+            .iter()
+            .flat_map(|item| &item.candidates)
+            .filter_map(|id| id.strip_prefix("inv:cik:").and_then(|n| n.parse().ok()))
+            .collect();
+        let mut latest_acc: HashMap<i64, String> = HashMap::new();
+        if !matched_ciks.is_empty() {
+            for r in client.query(
+                "SELECT DISTINCT ON (r.owner_cik) r.owner_cik, r.accession
+                 FROM filing_owner_role r JOIN filing f USING (accession)
+                 WHERE r.owner_cik = ANY($1)
+                 ORDER BY r.owner_cik, f.accepted_at DESC, r.accession DESC",
+                &[&matched_ciks],
+            )? {
+                latest_acc.insert(r.get(0), r.get(1));
+            }
+        }
+        for item in &mut official_review {
+            item.evidence_accession = item.candidates.iter().find_map(|id| {
+                id.strip_prefix("inv:cik:")
+                    .and_then(|n| n.parse::<i64>().ok())
+                    .and_then(|cik| latest_acc.get(&cik))
+                    .cloned()
+            });
+        }
+    }
+    let official_suggestions = official_review.len();
+    reg.review.extend(official_review);
+
+    let known_holders: HashSet<String> = holder_names
+        .iter()
+        .filter(|h| h.person_type.as_deref() != Some("IN"))
+        .map(|h| name_key(&h.name))
+        .filter(|k| !k.is_empty())
+        .map(|k| format!("holder:{k}"))
+        .collect();
+    let recorded = evaluate_corrections(correction_lines, &reg, &known_holders, &known_mentions);
+    reg.corrections_applied = recorded.iter().filter(|c| c.applied).count();
+    reg.corrections_unmatched = recorded
+        .iter()
+        .filter(|c| !c.applied)
+        .map(|c| {
+            format!(
+                "{} {} {} ({})",
+                c.action, c.identity_a, c.identity_b, c.outcome
+            )
+        })
+        .collect();
     let summary = summarize(&reg);
 
     let mut tx = client.transaction()?;
     tx.batch_execute(
-        "TRUNCATE investor, investor_redirect, identity, investor_link, investor_alias, review_item, investor_relationship",
+        "TRUNCATE investor, investor_redirect, identity, investor_link, investor_alias, review_item, investor_relationship, registry_correction",
     )?;
     {
         let mut w = tx.copy_in(
@@ -825,6 +1260,24 @@ pub fn build_registry(
             &[&item.rule_id, &item.identity_key, &item.candidates.join(" "), &item.note, &item.evidence_accession],
         )?;
     }
+    for c in &recorded {
+        tx.execute(
+            "INSERT INTO registry_correction (seq, action, identity_a, identity_b, proof, reviewer, decided_on, note, applied, outcome)
+             VALUES ($1, $2, $3, $4, $5, $6, $7::text::date, $8, $9, $10)",
+            &[
+                &c.seq,
+                &c.action,
+                &c.identity_a,
+                &c.identity_b,
+                &c.proof,
+                &c.reviewer,
+                &c.decided_on,
+                &c.note,
+                &c.applied,
+                &c.outcome,
+            ],
+        )?;
+    }
     tx.execute(
         "INSERT INTO registry_build (version, investors, identities, links, aliases, review_items, corrections, summary)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -846,6 +1299,7 @@ pub fn build_registry(
         links: reg.links.len(),
         aliases: reg.aliases.len(),
         review_items: reg.review.len(),
+        official_suggestions,
         corrections: reg.corrections_applied,
         corrections_unmatched: reg.corrections_unmatched,
         summary,
@@ -1027,13 +1481,27 @@ mod tests {
     fn corrections_need_a_proof() {
         let text = "# comment\naction\tidentity_a\tidentity_b\tproof\treviewer\tdate\tnote\n\
             link\tcik:1\tcik:2\t0001193125-24-012345\tmaint\t2027-03-02\tsame person\n\
-            split\tholder:ACME FUND\tcik:3\thttps://www.sec.gov/Archives/edgar/data/3/x\tmaint\t2027-03-05\tdifferent funds\n";
+            split\tholder:ACME FUND\tcik:3\thttps://www.sec.gov/Archives/edgar/data/3/x\tmaint\t2027-03-05\tdifferent funds\textra tab\n\
+            link\tbioguide:P000197\tcik:9\thttps://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2025/20001234.pdf\tmaint\t2027-03-06\thouse ptr\n\
+            link\tbioguide:F000454\tcik:10\thttps://bioguide.congress.gov/search/bio/F000454\tmaint\t2027-03-07\tbioguide\n";
+        let lines = parse_correction_lines(text).unwrap();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0].reviewer, "maint");
+        assert_eq!(lines[0].decided_on, "2027-03-02");
+        assert_eq!(lines[1].note, "different funds extra tab");
         let c = parse_corrections(text).unwrap();
-        assert_eq!(c.len(), 2);
+        assert_eq!(c.len(), 4);
         assert!(matches!(&c[0], Correction::Link { a, .. } if a == "cik:1"));
         assert!(parse_corrections("link\tcik:1\tcik:2\tno proof here\tm\t2027-01-01\tx").is_err());
-        assert!(parse_corrections("link\tcik:1\tcik:1\t0001193125-24-012345\tm\td\tx").is_err());
-        assert!(parse_corrections("merge\ta\tb\t0001193125-24-012345\tm\td\tx").is_err());
+        assert!(
+            parse_corrections("link\tcik:1\tcik:2\t0001193125-24-012345\tm\tnot-a-date\tx")
+                .is_err()
+        );
+        assert!(
+            parse_corrections("link\tcik:1\tcik:1\t0001193125-24-012345\tm\t2027-01-01\tx")
+                .is_err()
+        );
+        assert!(parse_corrections("merge\ta\tb\t0001193125-24-012345\tm\t2027-01-01\tx").is_err());
         assert!(parse_corrections("link\ta\tb").is_err());
         assert!(parse_corrections("").unwrap().is_empty());
     }
@@ -1350,5 +1818,85 @@ mod tests {
         );
         assert!(r.corrections_unmatched.is_empty());
         assert_eq!(r.corrections_applied, 1);
+    }
+
+    #[test]
+    fn official_insider_suggests_overlapping_names_and_respects_corrections() {
+        let mut modern = cand("bioguide:M000001", "Jane Roe", &["official"], "2008-01-03");
+        modern.last_on = Some("2014-01-03".into());
+        modern.filings = 0;
+        let mut historic = cand("bioguide:H000001", "Jane Roe", &["official"], "1840-03-04");
+        historic.last_on = Some("1844-03-03".into());
+        historic.filings = 0;
+        let mut insider = cand("cik:42", "ROE JANE", &["insider"], "2018-05-01");
+        insider.last_on = Some("2025-05-01".into());
+        let mut org = cand("cik:99", "Jane Roe Fund LP", &["insider"], "2018-05-01");
+        org.last_on = Some("2025-05-01".into());
+
+        let cs = vec![modern, historic, insider, org];
+        let mut off_names = HashMap::new();
+        off_names.insert("bioguide:M000001".into(), vec!["Jane Roe".into()]);
+        off_names.insert("bioguide:H000001".into(), vec!["Jane Roe".into()]);
+
+        let r = assemble(&cs, &HashMap::new(), &HashMap::new(), &[], &[], &[]);
+        let items = suggest_official_insiders(&r, &off_names, &HashMap::new(), &HashSet::new());
+        assert_eq!(
+            items.len(),
+            1,
+            "historic member excluded, modern within 10y included"
+        );
+        assert_eq!(items[0].rule_id, "registry.official_insider@1");
+        assert_eq!(items[0].identity_key, "bioguide:M000001");
+        assert_eq!(items[0].candidates, ["inv:cik:42"]);
+
+        // Reviewed split closes it.
+        let split = [Correction::Split {
+            a: "bioguide:M000001".into(),
+            b: "cik:42".into(),
+            proof: "0000000042-25-000001".into(),
+        }];
+        let items =
+            suggest_official_insiders(&r, &off_names, &HashMap::new(), &split_pairs(&split));
+        assert!(items.is_empty());
+
+        // Reviewed link merges bioguide and cik into one investor and closes the suggestion.
+        let linked = [Correction::Link {
+            a: "bioguide:M000001".into(),
+            b: "cik:42".into(),
+            proof: "https://bioguide.congress.gov/search/bio/M000001".into(),
+        }];
+        let r2 = assemble(&cs, &HashMap::new(), &HashMap::new(), &[], &[], &linked);
+        assert_eq!(r2.redirects.len(), 1);
+        assert!(r2.links.iter().any(|l| l.tier == 'R'));
+        let items = suggest_official_insiders(&r2, &off_names, &HashMap::new(), &HashSet::new());
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn evaluate_corrections_reports_applied_and_unmatched_lines() {
+        let cs = vec![
+            cand("cik:1", "One Person", &["insider"], "2018-01-01"),
+            cand("cik:2", "Two Person", &["insider"], "2019-01-01"),
+        ];
+        let lines = parse_correction_lines(
+            "link\tcik:1\tcik:2\t0000000001-25-000001\tMM\t2026-12-03\tsame\n\
+             link\tcik:1\tcik:999\t0000000001-25-000001\tMM\t2026-12-03\tmissing\n\
+             link\tf144:5:JOHN SMITH\tcik:1\t0000000001-25-000001\tMM\t2026-12-03\tunlinked mention\n\
+             split\tf144:5:JOHN SMITH\tcik:1\t0000000001-25-000001\tMM\t2026-12-03\tdifferent\n\
+             split\tf144:5:GHOST\tcik:1\t0000000001-25-000001\tMM\t2026-12-03\ttypo\n\
+             split\tcik:1\tcik:2\t0000000001-25-000001\tMM\t2026-12-03\tconflicts with link\n",
+        )
+        .unwrap();
+        let corrs: Vec<Correction> = lines.iter().map(|l| l.correction.clone()).collect();
+        let reg = assemble(&cs, &HashMap::new(), &HashMap::new(), &[], &[], &corrs);
+        let mentions: HashSet<String> = ["f144:5:JOHN SMITH".to_string()].into_iter().collect();
+        let rec = evaluate_corrections(&lines, &reg, &HashSet::new(), &mentions);
+        assert_eq!(rec.len(), 6);
+        assert!(rec[0].applied && rec[0].outcome == "applied");
+        assert!(!rec[1].applied && rec[1].outcome == "identity not in registry");
+        assert!(!rec[2].applied && rec[2].outcome == "not linked");
+        assert!(rec[3].applied && rec[3].outcome == "applied");
+        assert!(!rec[4].applied && rec[4].outcome == "identity not in registry");
+        assert!(!rec[5].applied && rec[5].outcome == "still joined");
     }
 }

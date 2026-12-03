@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterSaving, correctionLine, lineProblem, validProof, type LineInput } from "./reviewText";
+import { afterSaving, correctionLine, isLookupKey, lineProblem, ruleLabel, validProof, type LineInput } from "./reviewText";
 
 const input = (o: Partial<LineInput> = {}): LineInput => ({
   action: "link",
@@ -13,9 +13,11 @@ const input = (o: Partial<LineInput> = {}): LineInput => ({
 });
 
 describe("proof", () => {
-  it("takes an accession number or an SEC address only", () => {
+  it("takes an accession number or an SEC, House Clerk, or Bioguide address only", () => {
     expect(validProof("0001234567-26-000001")).toBe(true);
     expect(validProof(" https://www.sec.gov/Archives/edgar/data/1/2/ ")).toBe(true);
+    expect(validProof("https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2025/20001234.pdf")).toBe(true);
+    expect(validProof("https://bioguide.congress.gov/search/bio/P000197")).toBe(true);
     expect(validProof("https://example.com/x")).toBe(false);
     expect(validProof("")).toBe(false);
     expect(validProof("1234567-26-1")).toBe(false);
@@ -45,5 +47,19 @@ describe("what to run next", () => {
     expect(afterSaving("registry.holder_name@1", "split")).toContain("people-index");
     expect(afterSaving("registry.holder_name@1", "link")).toBe("oe registry-build");
     expect(afterSaving("registry.i408_insider@1", "split")).toBe("oe registry-build");
+    expect(afterSaving("registry.official_insider@1", "split")).toBe("oe registry-build");
+  });
+});
+
+describe("labels and lookup keys", () => {
+  it("names the tier-C rules in plain English", () => {
+    expect(ruleLabel("registry.f144_near_name@1")).toMatch(/Form 144/i);
+    expect(ruleLabel("registry.i408_near_name@1")).toMatch(/Trading-plan/i);
+    expect(ruleLabel("registry.official_insider@1")).toMatch(/Congress/i);
+  });
+  it("marks searchable identity keys", () => {
+    expect(isLookupKey("cik:1234")).toBe(true);
+    expect(isLookupKey("bioguide:P000197")).toBe(true);
+    expect(isLookupKey("f144:1:JOHN SMITH")).toBe(false);
   });
 });

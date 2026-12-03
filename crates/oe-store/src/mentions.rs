@@ -9,13 +9,21 @@
 //!   those of exactly one Form 3/4/5 owner of the same company.
 //! * `registry.i408_insider@1` (tier B): the same for the person a 10-Q or
 //!   10-K names in its Item 408 plan disclosure.
+//! * `registry.f144_near_name@1` and `registry.i408_near_name@1` (tier C,
+//!   review only — never auto-linked): when exact matching finds no owner at
+//!   the same company, suggests owners whose name differs only by a
+//!   non-conflicting middle initial, an initial matching a middle name, or a
+//!   first-name nickname (excluding organisation words and generational
+//!   conflicts such as Jr. vs Sr.). Double surnames ("Smith-Jones" vs "Smith")
+//!   are not suggested; initials are compared as an unordered set.
 //!
 //! Two insiders with the name, or two filer numbers, make a review item and
-//! no link. Nothing is matched across companies or by similar spelling.
+//! no link. Nothing is matched across companies.
 //! The identity is `f144:<company CIK>:<name tokens>` or `i408:...`.
 
 use crate::db::StoreError;
-use crate::registry::{name_key, Link, Registry, ReviewItem};
+use crate::registry::{generation_suffix, is_entity_word, name_key, Link, Registry, ReviewItem};
+use oe_core::text::{name_alternatives, name_tokens};
 use postgres::Client;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -42,23 +50,140 @@ pub struct MentionReport {
     pub f144_by_name: usize,
     pub i408_by_name: usize,
     pub for_review: usize,
+    /// Tier-C near-name suggestions (middle initial or nickname, review only).
+    pub near_for_review: usize,
     pub unmatched: usize,
 }
 
 /// A name with more words than this is not a person's.
 const MAX_NAME_WORDS: usize = 8;
 
+/// Cap on candidates attached to one near-name review item to avoid noise.
+pub const MAX_NEAR_CANDIDATES: usize = 5;
+
 pub struct Insiders {
     /// (company, owner CIK) pairs of Form 3/4/5 owners.
     pub owners: HashSet<(i64, i64)>,
     /// (company, name tokens) → owner CIKs filed under that name.
     pub names: HashMap<(i64, String), BTreeSet<i64>>,
+    /// company → distinct `(owner CIK, raw owner name)` pairs for tier-C
+    /// near-name matching when exact tokens find nobody.
+    pub by_company: HashMap<i64, Vec<(i64, String)>>,
     /// Reviewed `split` corrections: (identity key, identity key of the
     /// investor's anchor), in either order.
     pub forbidden: HashSet<(String, String)>,
     /// Reviewed `link` corrections of a notice or report identity:
     /// identity key → (investor identity key, proof).
     pub forced: HashMap<String, (String, String)>,
+}
+
+/// Pre-parsed person name for fast tier-C near-name comparisons.
+struct ParsedName {
+    gen: Option<&'static str>,
+    core: Vec<String>,
+    init: Vec<String>,
+}
+
+/// Splits `name_tokens` into sorted core words (length >= 2) and sorted
+/// single-letter initials (length == 1), along with any generational suffix.
+/// Returns `None` if any token is an organisation word (`ENTITY_WORDS`) or
+/// fewer than 2 core words exist.
+fn parse_near(raw: &str) -> Option<ParsedName> {
+    let toks = name_tokens(raw);
+    if toks.iter().any(|t| is_entity_word(t)) {
+        return None;
+    }
+    let mut core = Vec::new();
+    let mut init = Vec::new();
+    for t in toks {
+        if t.chars().count() == 1 {
+            init.push(t);
+        } else {
+            core.push(t);
+        }
+    }
+    if core.len() < 2 {
+        return None;
+    }
+    core.sort();
+    init.sort();
+    Some(ParsedName {
+        gen: generation_suffix(raw),
+        core,
+        init,
+    })
+}
+
+/// Non-conflicting unordered initial sets: one is a subset of the other.
+fn initials_compatible(a: &[String], b: &[String]) -> bool {
+    a.iter().all(|x| b.contains(x)) || b.iter().all(|x| a.contains(x))
+}
+
+fn near_parts_match(a: &ParsedName, b: &ParsedName) -> bool {
+    if let (Some(ga), Some(gb)) = (a.gen, b.gen) {
+        if ga != gb {
+            return false;
+        }
+    }
+    if a.core == b.core && a.init == b.init {
+        return false; // exact match: handled by tier-B rules, not tier-C
+    }
+    if a.core.len() == b.core.len() {
+        if !initials_compatible(&a.init, &b.init) {
+            return false;
+        }
+        if a.core == b.core {
+            return true;
+        }
+        let only_a: Vec<&String> = a.core.iter().filter(|w| !b.core.contains(w)).collect();
+        let only_b: Vec<&String> = b.core.iter().filter(|w| !a.core.contains(w)).collect();
+        return only_a.len() == 1
+            && only_b.len() == 1
+            && name_alternatives(only_a[0])
+                .iter()
+                .any(|alt| alt == only_b[0]);
+    }
+    if a.core.len().abs_diff(b.core.len()) == 1 {
+        let (s_core, s_init, l_core, l_init) = if a.core.len() < b.core.len() {
+            (&a.core, &a.init, &b.core, &b.init)
+        } else {
+            (&b.core, &b.init, &a.core, &a.init)
+        };
+        if !s_core.iter().all(|w| l_core.contains(w)) {
+            return false;
+        }
+        let extra = l_core.iter().find(|w| !s_core.contains(w));
+        let Some(first) = extra.and_then(|w| w.chars().next()).map(|c| c.to_string()) else {
+            return false;
+        };
+        if !s_init.contains(&first) {
+            return false;
+        }
+        let rem: Vec<String> = s_init.iter().filter(|i| **i != first).cloned().collect();
+        return initials_compatible(&rem, l_init);
+    }
+    false
+}
+
+/// Tier-C near-name test (review only, never auto-linked): true when two
+/// person names are NOT exact token matches, carry no conflicting generational
+/// suffixes (`JR` vs `SR`, `II` vs `III`), contain no organisation words, and
+/// satisfy either:
+/// * same number of core words (>= 2) with non-conflicting initials, where
+///   either all core words are identical (middle initial added/dropped) or
+///   exactly one core word differs via a known first-name nickname; OR
+/// * one side has one extra core word whose first letter appears as an initial
+///   on the other side (e.g. "John A Smith" vs "John Andrew Smith") and the
+///   remaining initials do not conflict.
+///
+/// Double surnames ("Smith-Jones" vs "Smith") have an unmatched extra word
+/// with no initial and are intentionally not suggested. Initials are compared
+/// as an unordered set.
+pub fn near_name_match(a_raw: &str, b_raw: &str) -> bool {
+    let (Some(a), Some(b)) = (parse_near(a_raw), parse_near(b_raw)) else {
+        return false;
+    };
+    near_parts_match(&a, &b)
 }
 
 impl Insiders {
@@ -100,6 +225,9 @@ pub fn link_mentions(
     let mut linked = Vec::new();
     let mut review = Vec::new();
     let mut report = MentionReport::default();
+    // Lazily parsed per-company owner names so each owner name is tokenized at
+    // most once even when a company has many unmatched mentions.
+    let mut parsed_owners: HashMap<i64, Vec<(i64, ParsedName)>> = HashMap::new();
     for ((source, company, key), list) in groups {
         let identity = format!("{source}:{company}:{key}");
         let first = list.iter().filter_map(|m| m.on.clone()).min();
@@ -207,7 +335,73 @@ pub fn link_mentions(
             "registry.i408_insider@1"
         };
         match (all.len(), open.len()) {
-            (0, _) => report.unmatched += 1,
+            (0, _) => {
+                // No exact-token owner at this company: try tier-C near-name
+                // suggestions (review only, never auto-linked).
+                let mut near_all: BTreeSet<String> = BTreeSet::new();
+                if let Some(mention_parts) = parse_near(&latest.name) {
+                    let pool = parsed_owners.entry(company).or_insert_with(|| {
+                        insiders
+                            .by_company
+                            .get(&company)
+                            .map(|rows| {
+                                rows.iter()
+                                    .filter_map(|(cik, name)| Some((*cik, parse_near(name)?)))
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    });
+                    for (owner_cik, owner_parts) in pool.iter() {
+                        if near_parts_match(&mention_parts, owner_parts) {
+                            if let Some(inv) = owner_of(*owner_cik) {
+                                near_all.insert(inv);
+                            }
+                        }
+                    }
+                }
+                let mut near_open: Vec<String> = near_all
+                    .iter()
+                    .filter(|inv| !insiders.blocked(&identity, inv))
+                    .cloned()
+                    .collect();
+                if near_all.is_empty() {
+                    report.unmatched += 1;
+                } else if near_open.is_empty() {
+                    report.rejected += 1;
+                } else {
+                    let near_rule = if source == "f144" {
+                        "registry.f144_near_name@1"
+                    } else {
+                        "registry.i408_near_name@1"
+                    };
+                    let total = near_open.len();
+                    near_open.truncate(MAX_NEAR_CANDIDATES);
+                    let note = if total > MAX_NEAR_CANDIDATES {
+                        format!(
+                            "{:?} is close to {total} Form 3/4/5 owners of the same company (showing {MAX_NEAR_CANDIDATES}; middle initial or nickname, review only)",
+                            latest.name
+                        )
+                    } else if total == 1 {
+                        format!(
+                            "{:?} is close to 1 Form 3/4/5 owner of the same company (middle initial or nickname, review only)",
+                            latest.name
+                        )
+                    } else {
+                        format!(
+                            "{:?} is close to {total} Form 3/4/5 owners of the same company (middle initial or nickname, review only)",
+                            latest.name
+                        )
+                    };
+                    review.push(ReviewItem {
+                        rule_id: near_rule,
+                        identity_key: identity,
+                        candidates: near_open,
+                        note,
+                        evidence_accession: Some(latest.accession.clone()),
+                    });
+                    report.near_for_review += 1;
+                }
+            }
             // Every candidate was rejected by review: nothing left to ask.
             (_, 0) => report.rejected += 1,
             (1, 1) => {
@@ -247,16 +441,19 @@ pub fn link_mentions(
 }
 
 /// Reads the notices, the reports and the insiders and adds the links to the
-/// registry before it is written.
+/// registry before it is written. Also returns every mention identity key seen
+/// (whether linked, queued or unmatched) so correction history can tell
+/// whether a `split` matched a real mention.
 pub fn apply_mentions(
     client: &mut Client,
     reg: &mut Registry,
     forbidden: &HashSet<(String, String)>,
     forced: &HashMap<String, (String, String)>,
-) -> Result<MentionReport, StoreError> {
+) -> Result<(MentionReport, HashSet<String>), StoreError> {
     let mut insiders = Insiders {
         owners: HashSet::new(),
         names: HashMap::new(),
+        by_company: HashMap::new(),
         forbidden: forbidden.clone(),
         forced: forced.clone(),
     };
@@ -274,6 +471,11 @@ pub fn apply_mentions(
                 .entry((company, key))
                 .or_default()
                 .insert(owner);
+            insiders
+                .by_company
+                .entry(company)
+                .or_default()
+                .push((owner, name));
         }
     }
     let mut mentions: Vec<Mention> = Vec::new();
@@ -308,6 +510,14 @@ pub fn apply_mentions(
             filer_cik: None,
         });
     }
+    let known_mentions: HashSet<String> = mentions
+        .iter()
+        .filter_map(|m| {
+            let key = name_key(&m.name);
+            (!key.is_empty() && key.split(' ').count() <= MAX_NAME_WORDS)
+                .then(|| format!("{}:{}:{key}", m.source, m.company))
+        })
+        .collect();
     let owner_map: HashMap<String, String> = reg
         .identities
         .iter()
@@ -323,7 +533,7 @@ pub fn apply_mentions(
     }
     reg.identities.sort();
     reg.review.extend(review);
-    Ok(report)
+    Ok((report, known_mentions))
 }
 
 #[cfg(test)]
@@ -347,9 +557,20 @@ mod tests {
         let owners = [(1, 100), (1, 200), (1, 201), (1, 300)]
             .into_iter()
             .collect();
+        let mut by_company: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
+        by_company.insert(
+            1,
+            vec![
+                (100, "Smith John A".into()),
+                (200, "Doe Jane".into()),
+                (201, "Doe Jane".into()),
+                (300, "Cook Timothy D".into()),
+            ],
+        );
         Insiders {
             owners,
             names,
+            by_company,
             forbidden: HashSet::new(),
             forced: HashMap::new(),
         }
@@ -503,5 +724,99 @@ mod tests {
             Some("0000000003-25-000003")
         );
         assert_eq!(rep.reviewed, 1);
+    }
+
+    #[test]
+    fn near_name_handles_middle_initials_nicknames_and_rejects_conflicts() {
+        // Middle initial omitted / added.
+        assert!(near_name_match("John Smith", "SMITH JOHN A"));
+        assert!(near_name_match("John A. Smith", "Smith John"));
+        // Initial vs full middle name.
+        assert!(near_name_match("John A. Smith", "John Andrew Smith"));
+        assert!(near_name_match("John Andrew Smith", "SMITH JOHN A"));
+        // Nickname + middle initial.
+        assert!(near_name_match("Tim Cook", "COOK TIMOTHY D"));
+        assert!(near_name_match("Bill Gates", "GATES WILLIAM"));
+        // Generational suffix on one side only is allowed.
+        assert!(near_name_match("John Smith", "John A. Smith Jr."));
+        // Rejections:
+        assert!(
+            !near_name_match("John A. Smith", "SMITH JOHN A"),
+            "exact match is not near"
+        );
+        assert!(
+            !near_name_match("John A. Smith", "John B. Smith"),
+            "conflicting initials"
+        );
+        assert!(
+            !near_name_match("John Smith Jr.", "John A. Smith Sr."),
+            "father and son"
+        );
+        assert!(
+            !near_name_match("John Smith II", "John A. Smith III"),
+            "generation conflict"
+        );
+        assert!(
+            !near_name_match("John Smith", "John Smith-Jones"),
+            "double surname not suggested"
+        );
+        assert!(
+            !near_name_match("John Smith Trust", "John A. Smith Trust"),
+            "entity words excluded"
+        );
+        assert!(
+            !near_name_match("J. Smith", "John Smith"),
+            "single-word core excluded"
+        );
+    }
+
+    #[test]
+    fn near_name_mentions_queue_for_review_and_never_auto_link() {
+        let (l, r, rep) = link_mentions(
+            &[
+                m("f144", "0000000001-25-000001", "John Smith", Some(999)),
+                m("i408", "0000000002-25-000002", "Tim Cook", None),
+            ],
+            &ins(),
+            &who,
+        );
+        assert!(l.is_empty(), "tier C never links on its own");
+        assert_eq!(r.len(), 2);
+        assert_eq!(rep.near_for_review, 2);
+        let f144 = r
+            .iter()
+            .find(|x| x.rule_id == "registry.f144_near_name@1")
+            .unwrap();
+        assert_eq!(f144.candidates, ["inv:cik:100"]);
+        let i408 = r
+            .iter()
+            .find(|x| x.rule_id == "registry.i408_near_name@1")
+            .unwrap();
+        assert_eq!(i408.candidates, ["inv:cik:300"]);
+    }
+
+    #[test]
+    fn a_split_closes_a_near_name_suggestion_and_a_link_resolves_it() {
+        let mut i = ins();
+        i.forbidden
+            .insert(("f144:1:JOHN SMITH".into(), "cik:100".into()));
+        i.forced.insert(
+            "i408:1:COOK TIM".into(),
+            ("cik:300".into(), "0000000002-25-000002".into()),
+        );
+        let (l, r, rep) = link_mentions(
+            &[
+                m("f144", "0000000001-25-000001", "John Smith", Some(999)),
+                m("i408", "0000000002-25-000002", "Tim Cook", None),
+            ],
+            &i,
+            &who,
+        );
+        assert!(r.is_empty());
+        assert_eq!(rep.rejected, 1);
+        assert_eq!(rep.reviewed, 1);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].investor, "inv:cik:300");
+        assert_eq!(l[0].link.tier, 'R');
     }
 }

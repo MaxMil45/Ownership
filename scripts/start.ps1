@@ -58,6 +58,14 @@ if ($Update) {
 }
 
 # 3. oe, then the tables (cargo does nothing when nothing changed).
+$running = Get-CimInstance Win32_Process -Filter "Name = 'oe.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -eq $oe }
+if ($running) {
+    # A long job (bulk-13f, a download) holds oe.exe; Windows will not let the build replace it.
+    $what = $running | ForEach-Object { "process $($_.ProcessId): oe $($_.CommandLine -replace '^.*oe.exe\"?\s*','')" }
+    Say "oe is still running, so it cannot be rebuilt: $($what -join '; '). Wait for it to finish, or stop it (Stop-Process -Id <process>)."
+    exit 1
+}
 Say "building oe"
 cargo build --release -q -p oe-cli
 if ($LASTEXITCODE -ne 0) { Say "the build failed"; exit 1 }

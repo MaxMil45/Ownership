@@ -657,12 +657,29 @@ export interface ReviewCandidate {
   filings: number;
   first_on: string | null;
   last_on: string | null;
+  /** Form 3/4/5 roles and companies, when known. */
+  detail: string | null;
+}
+
+export interface ReviewDecision {
+  action: "link" | "split";
+  identity_a: string;
+  name_a: string;
+  identity_b: string;
+  name_b: string;
+  proof: string;
+  proof_url: string | null;
+  reviewer: string;
+  decided_on: string;
+  note: string;
+  applied: boolean;
+  outcome: string;
 }
 
 export interface ReviewItem {
   id: number;
   rule: string;
-  /** The identity the question is about (`holder:ACME FUND`, `f144:<company>:<name>`). */
+  /** The identity the question is about (`holder:ACME FUND`, `f144:<company>:<name>`, `bioguide:P000197`). */
   identity: string;
   subject: string;
   context: string;
@@ -679,6 +696,8 @@ export interface ReviewResponse {
   built_at: string | null;
   corrections_applied: number;
   items: ReviewItem[];
+  history_total: number;
+  history: ReviewDecision[];
 }
 
 /** Open questions of the investor registry. Read only: decisions are lines in `registry/corrections.tsv`. */

@@ -86,12 +86,13 @@ pub use profile::{
     Change, IndustryShare, LongHeld, ManagerProfile, PosRow, QuarterStat, SectorShare,
 };
 pub use registry::{
-    assemble as assemble_registry, build_registry, investor_view, parse_corrections, split_pairs,
-    Correction, InvestorView, RegistryReport,
+    assemble as assemble_registry, build_registry, evaluate_corrections, investor_view,
+    parse_correction_lines, parse_corrections, split_pairs, suggest_official_insiders, valid_proof,
+    Correction, CorrectionLine, InvestorView, RecordedCorrection, RegistryReport,
 };
 pub use relationships::{build_relationships, RelationshipReport};
 pub use review::{
-    describe_identity, review_queue, ReviewCandidate, ReviewEntry, ReviewPage,
+    describe_identity, review_queue, ReviewCandidate, ReviewDecision, ReviewEntry, ReviewPage,
     MAX_PAGE as REVIEW_PAGE,
 };
 pub use rows::{

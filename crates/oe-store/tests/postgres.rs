@@ -83,7 +83,8 @@ fn migrate_is_idempotent() {
             "0018_registry",
             "0019_relationships",
             "0020_f13_other_manager",
-            "0021_review_evidence"
+            "0021_review_evidence",
+            "0022_review_history"
         ]
     );
     assert!(
@@ -2562,17 +2563,38 @@ fn the_registry_is_stable_explained_and_corrected_by_review() {
         }
     }
 
-    // A reviewed link joins two investors: the older keeps its id.
+    // A reviewed link joins two investors: the older keeps its id, and the
+    // decision appears in review history alongside any unmatched correction.
     if before.len() >= 2 {
         let a = before[0].strip_prefix("inv:").unwrap().to_string();
         let b = before[1].strip_prefix("inv:").unwrap().to_string();
-        let fix = vec![oe_store::Correction::Link {
-            a: a.clone(),
-            b: b.clone(),
-            proof: "0001193125-24-012345".into(),
-        }];
+        let fix = vec![
+            oe_store::CorrectionLine {
+                line: 1,
+                correction: oe_store::Correction::Link {
+                    a: a.clone(),
+                    b: b.clone(),
+                    proof: "0001193125-24-012345".into(),
+                },
+                reviewer: "test".into(),
+                decided_on: "2026-12-03".into(),
+                note: "same investor".into(),
+            },
+            oe_store::CorrectionLine {
+                line: 2,
+                correction: oe_store::Correction::Split {
+                    a: "f144:9999999:GHOST".into(),
+                    b: "cik:9999999".into(),
+                    proof: "0001193125-24-012345".into(),
+                },
+                reviewer: "test".into(),
+                decided_on: "2026-12-02".into(),
+                note: "missing identity".into(),
+            },
+        ];
         let r = oe_store::build_registry(&mut s.client, &fix).unwrap();
         assert_eq!(r.corrections, 1);
+        assert_eq!(r.corrections_unmatched.len(), 1);
         assert_eq!(r.investors, first.investors - 1);
         let gone: Vec<String> = s
             .client
@@ -2587,6 +2609,104 @@ fn the_registry_is_stable_explained_and_corrected_by_review() {
             .unwrap();
         assert_eq!(v.redirected_from.as_deref(), Some(gone[0].as_str()));
         assert!(v.links.iter().any(|l| l.tier == "R"));
+
+        let q = oe_store::review_queue(&mut s.client, None, 20, 0).unwrap();
+        assert_eq!(q.history.len(), 2);
+        assert_eq!(q.history[0].decided_on, "2026-12-03");
+        assert!(q.history[0].applied && q.history[0].proof_url.is_some());
+        assert_eq!(q.history[1].decided_on, "2026-12-02");
+        assert!(!q.history[1].applied);
+    }
+
+    // House member sharing an exact name with a Form 3/4/5 insider within the
+    // overlap window enters the review queue (tier C) with roles and a filing;
+    // a reviewed link merges them and closes the question.
+    if let Some(r) = s
+        .client
+        .query_opt(
+            "SELECT owner_cik, owner_name FROM filing_owner_role
+             WHERE owner_name LIKE '% %' AND owner_name !~* '(inc|llc|lp|corp|trust|fund|capital|partners|holdings)'
+             ORDER BY owner_cik LIMIT 1",
+            &[],
+        )
+        .unwrap()
+    {
+        let cik: i64 = r.get(0);
+        let raw_name: String = r.get(1);
+        let parts: Vec<&str> = raw_name.split_whitespace().collect();
+        if parts.len() >= 2 {
+            let (first_n, last_n) = (parts[1], parts[0]);
+            s.client
+                .execute(
+                    "INSERT INTO official (bioguide_id, first_name, last_name, official_full)
+                     VALUES ('T000001', $1, $2, $3)",
+                    &[&first_n, &last_n, &raw_name],
+                )
+                .unwrap();
+            s.client
+                .execute(
+                    "INSERT INTO official_term (bioguide_id, chamber, start_on, end_on, state, district, party)
+                     VALUES ('T000001', 'rep', '2021-01-03', '2027-01-03', 'CA', 1, 'Independent')",
+                    &[],
+                )
+                .unwrap();
+            oe_store::build_people_index(&mut s.client, &Default::default()).unwrap();
+            let rep = oe_store::build_registry(&mut s.client, &[]).unwrap();
+            assert!(
+                rep.official_suggestions >= 1,
+                "expected an official_insider@1 suggestion for {raw_name:?}"
+            );
+            let q = oe_store::review_queue(
+                &mut s.client,
+                Some("registry.official_insider@1"),
+                20,
+                0,
+            )
+            .unwrap();
+            let item = q
+                .items
+                .iter()
+                .find(|i| i.identity_key == "bioguide:T000001")
+                .expect("official review item");
+            assert!(item.context.contains("Congress"));
+            assert!(item.evidence_accession.is_some());
+            assert!(
+                item.candidates
+                    .iter()
+                    .any(|c| c.anchor == format!("cik:{cik}") && c.detail.is_some()),
+                "candidate carries Form 3/4/5 role detail"
+            );
+            let link = vec![oe_store::CorrectionLine {
+                line: 1,
+                correction: oe_store::Correction::Link {
+                    a: "bioguide:T000001".into(),
+                    b: format!("cik:{cik}"),
+                    proof: "https://bioguide.congress.gov/search/bio/T000001".into(),
+                },
+                reviewer: "test".into(),
+                decided_on: "2026-12-03".into(),
+                note: "confirmed same person".into(),
+            }];
+            let rep2 = oe_store::build_registry(&mut s.client, &link).unwrap();
+            assert_eq!(rep2.corrections, 1);
+            let q2 = oe_store::review_queue(
+                &mut s.client,
+                Some("registry.official_insider@1"),
+                20,
+                0,
+            )
+            .unwrap();
+            assert!(
+                q2.items.iter().all(|i| i.identity_key != "bioguide:T000001"),
+                "linked official leaves the queue"
+            );
+            assert_eq!(q2.history.len(), 1);
+            assert!(q2.history[0].applied);
+            assert_eq!(
+                q2.history[0].proof_url.as_deref(),
+                Some("https://bioguide.congress.gov/search/bio/T000001")
+            );
+        }
     }
 
     let bad: i64 = s
@@ -2594,7 +2714,7 @@ fn the_registry_is_stable_explained_and_corrected_by_review() {
         .query_one(
             "SELECT count(*) FROM information_schema.columns
              WHERE table_schema = current_schema()
-               AND (table_name LIKE 'investor%' OR table_name IN ('identity', 'review_item', 'registry_build'))
+               AND (table_name LIKE 'investor%' OR table_name IN ('identity', 'review_item', 'registry_build', 'registry_correction'))
                AND column_name ~ '(cusip|street|city|zip|address|phone|birth|signature)'",
             &[],
         )

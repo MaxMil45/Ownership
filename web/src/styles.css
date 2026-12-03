@@ -865,3 +865,14 @@ ul.srcs li.old {
 .decision label { display: grid; gap: 0.25rem; font-size: 0.9em; }
 .decision input { font: inherit; padding: 0.35rem 0.5rem; }
 pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pre; border: 1px solid var(--border, #d0d7de); border-radius: 6px; }
+.candidate-detail { font-size: 0.88em; margin-top: 2px; }
+.review-history { margin-top: 1.5rem; }
+.review-history h3 { margin-top: 0; }
+.history-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.6rem; }
+.history-list li { padding-top: 0.5rem; border-top: 1px solid var(--grid); }
+.history-list li:first-child { padding-top: 0; border-top: none; }
+.history-head { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: baseline; }
+.history-meta { font-size: 0.88em; margin-top: 2px; }
+.tag.action-link { border-color: var(--buy); color: var(--buy); }
+.tag.action-split { border-style: dashed; }
+.tag.warn { border-color: var(--sell); color: var(--sell); }

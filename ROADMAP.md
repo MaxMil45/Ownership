@@ -53,7 +53,7 @@ Plan: [`docs/plans/phase-2-investor-registry.md`](docs/plans/phase-2-investor-re
 - [ ] P3 Older 13F quarters (incremental position rebuild and `bulk-13f --since` DONE 2026-12-02; the older data sets are not loaded yet): history back to the chosen year (2020 recommended)
 - [x] P4 Registry schema, `oe registry-build`, tier-A rules, stable investor ids with redirects (2026-12-02, ADR 0013)
 - [ ] P5 Tier-B link rules and relationship rules (13D/G groups, joint filers: done 2026-12-02, ADR 0013 addendum 1; 13F fund families and notices: done 2026-12-02, ADR 0013 addendum 2; Form 144 and Item 408 links to insiders: done 2026-12-02, ADR 0013 addendum 3)
-- [ ] P6 Review queue for tier-C suggestions; decisions saved as correction lines in the repository (review page DONE 2026-12-02, ADR 0013 addendum 4: exact-name questions, decisions as lines to copy; tier-C suggestions beyond exact names and a decision history are open)
+- [x] P6 Review queue for tier-C suggestions; decisions saved as correction lines in the repository (review page DONE 2026-12-02, ADR 0013 addendum 4; tier-C near-name suggestions for Form 144 / Item 408, House-member-to-insider suggestions `registry.official_insider@1`, candidate role summaries, and decision history in `registry_correction` DONE 2026-12-03, ADR 0013 addendum 5)
 - [ ] P7 App, API and extension grouped by investor, with "Why these are linked"
 - [ ] P8 Quality: hand-checked gold sample, precision and recall report
 - [ ] P9 Fund-position events and alerts (moved from Phase 3): new, added, cut and closed positions; watchlists by investor

@@ -12,13 +12,18 @@ fn connect() -> Result<oe_store::Client, String> {
     oe_store::connect(&url).map_err(|e| e.to_string())
 }
 
-/// The reviewed corrections, or none when the file does not exist.
-pub fn load_corrections(file: &str) -> Result<Vec<oe_store::Correction>, String> {
+/// The reviewed correction lines, or none when the file does not exist.
+pub fn load_correction_lines(file: &str) -> Result<Vec<oe_store::CorrectionLine>, String> {
     if !Path::new(file).exists() {
         return Ok(Vec::new());
     }
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    oe_store::parse_corrections(&text)
+    oe_store::parse_correction_lines(&text)
+}
+
+/// The reviewed corrections, or none when the file does not exist.
+pub fn load_corrections(file: &str) -> Result<Vec<oe_store::Correction>, String> {
+    load_correction_lines(file).map(|v| v.into_iter().map(|l| l.correction).collect())
 }
 
 pub fn registry_build(argv: &[String]) -> Result<(), String> {
@@ -32,24 +37,25 @@ pub fn registry_build(argv: &[String]) -> Result<(), String> {
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
-    let corrections = load_corrections(&file)?;
+    let corrections = load_correction_lines(&file)?;
     let mut client = connect()?;
     let started = std::time::Instant::now();
     let r = oe_store::build_registry(&mut client, &corrections).map_err(|e| e.to_string())?;
     println!(
-        "registry rebuilt in {:.0} s: {} investors, {} identities, {} links, {} aliases, {} for review, {} corrections applied",
+        "registry rebuilt in {:.0} s: {} investors, {} identities, {} links, {} aliases, {} for review ({} official-to-insider), {} corrections applied",
         started.elapsed().as_secs_f64(),
         r.investors,
         r.identities,
         r.links,
         r.aliases,
         r.review_items,
+        r.official_suggestions,
         r.corrections
     );
     let m = &r.mentions;
     println!(
-        "Form 144 / Item 408 names tied to insiders: {} by the filer's SEC number, {} Form 144 and {} Item 408 by name; {} for review, {} not matched",
-        m.f144_by_filer_cik, m.f144_by_name, m.i408_by_name, m.for_review, m.unmatched
+        "Form 144 / Item 408 names tied to insiders: {} by the filer's SEC number, {} Form 144 and {} Item 408 by name; {} ambiguous + {} similar-name for review, {} not matched",
+        m.f144_by_filer_cik, m.f144_by_name, m.i408_by_name, m.for_review, m.near_for_review, m.unmatched
     );
     let rel = oe_store::build_relationships(&mut client).map_err(|e| e.to_string())?;
     println!(

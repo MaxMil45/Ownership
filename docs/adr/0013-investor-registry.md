@@ -124,7 +124,38 @@ finite or `null`.
 Still open for P6: tier-C suggestions beyond exact names (middle initials: 6,152 Form 144 / Item 408 names found
 nobody), a decision history on the page, House members linked to officers.
 
+## Addendum 5 (2026-12-03): Tier-C suggestions and decision history (plan P6 finished)
+
+* **Near-name Form 144 / Item 408 suggestions (`registry.f144_near_name@1`, `registry.i408_near_name@1`, tier C —
+  review only, never auto-linked).** When a Form 144 seller or Item 408 plan holder at a company has no reviewed
+  `link`, no owner filer-CIK match, and no exact-token match (including ambiguous ones, so no duplicate queue items
+  are emitted), `oe_store::mentions::near_name_match` checks that company's Form 3/4/5 owners:
+  * requires at least two core words (length >= 2) and rejects any name containing an organisation word
+    (`ENTITY_WORDS`);
+  * rejects conflicting generational suffixes (`JR` vs `SR`, `II` vs `III`, etc. — father and son at the same
+    company); a suffix on one side only is allowed;
+  * matches either (a) the same number of core words with non-conflicting initials (unordered set; one is a subset of
+    the other) and at most one core word differing via `oe_core::text::name_alternatives` (nicknames), or (b) one
+    side having one extra core word whose first letter matches an initial on the other side ("John A Smith" vs "John
+    Andrew Smith") with non-conflicting remaining initials;
+  * double surnames ("Smith-Jones" vs "Smith") have an unmatched extra word with no initial and are intentionally not
+    suggested; candidate lists are capped at 5 per item.
+* **Members of Congress and insiders (`registry.official_insider@1`, tier C — review only).** `suggest_official_insiders`
+  matches each unlinked `bioguide:` official's clean names (`official_full`, `first + last`, `nickname + last`) by
+  exact `name_key` against person Form 3/4/5 insiders whose filing span overlaps within 10 years of the official's
+  congressional service (or when the official has House PTR reports). Generational suffix conflicts are skipped;
+  candidates are capped at 5 per official, carry each insider's top Form 3/4/5 roles and companies (`detail`), and
+  prefill `evidence_accession` with the top candidate's latest Form 3/4/5 filing. Known limit: exact `name_key` only,
+  so insiders filed with an extra middle initial ("ROE JANE A" vs "Jane Roe") are not yet suggested.
+* **Proofs and decision history (migration `0022_review_history`).** `parse_correction_lines` validates `YYYY-MM-DD`
+  dates, joins extra tabs in the note, and accepts `https://disclosures-clerk.house.gov/` and
+  `https://bioguide.congress.gov/` alongside SEC accession numbers and `https://www.sec.gov/` addresses (matching the
+  web app's `safeUrl`). `oe registry-build` writes every parsed line into the derived `registry_correction` table with
+  its exact `applied` status and `outcome` (`applied`, `identity not in registry`, `not linked`, or `still joined`).
+  `GET /v1/review` returns `history` (newest 200) and `history_total`, and `#/review` renders a **Past decisions**
+  section while `oe serve` stays read-only.
+
 ## Not in this slice
 
-House members linked to officers (reviewed, tier C only), tier-C suggestions beyond the exact-name ambiguity, registry use in the study (links only from
-their own `known_on`).
+Registry use in the study (links only from their own `known_on`), UI grouping by investor and "Why these are linked"
+(plan P7), gold sample and precision/recall report (plan P8).

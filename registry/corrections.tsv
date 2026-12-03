@@ -1,2 +1,2 @@
 action	identity_a	identity_b	proof	reviewer	date	note
-# link: two identities are one investor; split: a name must not join. A proof (accession number or https://www.sec.gov/ address) is required.
+# link: two identities are one investor; split: a name must not join. A proof (SEC accession number or an https://www.sec.gov/, https://disclosures-clerk.house.gov/, or https://bioguide.congress.gov/ address) and a YYYY-MM-DD date are required.

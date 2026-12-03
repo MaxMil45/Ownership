@@ -1607,14 +1607,15 @@ fn review_json(page: &oe_store::ReviewPage) -> String {
                 .iter()
                 .map(|c| {
                     format!(
-                        "{{\"investor_id\":{},\"anchor\":{},\"name\":{},\"kind\":{},\"filings\":{},\"first_on\":{},\"last_on\":{}}}",
+                        "{{\"investor_id\":{},\"anchor\":{},\"name\":{},\"kind\":{},\"filings\":{},\"first_on\":{},\"last_on\":{},\"detail\":{}}}",
                         json_string(&c.investor_id),
                         json_string(&c.anchor),
                         json_string(&c.display_name),
                         json_string(&c.kind),
                         c.filings,
                         opt_str(c.first_on.as_deref()),
-                        opt_str(c.last_on.as_deref())
+                        opt_str(c.last_on.as_deref()),
+                        opt_str(c.detail.as_deref())
                     )
                 })
                 .collect();
@@ -1632,13 +1633,36 @@ fn review_json(page: &oe_store::ReviewPage) -> String {
             )
         })
         .collect();
+    let history: Vec<String> = page
+        .history
+        .iter()
+        .map(|d| {
+            format!(
+                "{{\"action\":{},\"identity_a\":{},\"name_a\":{},\"identity_b\":{},\"name_b\":{},\"proof\":{},\"proof_url\":{},\"reviewer\":{},\"decided_on\":{},\"note\":{},\"applied\":{},\"outcome\":{}}}",
+                json_string(&d.action),
+                json_string(&d.identity_a),
+                json_string(&d.name_a),
+                json_string(&d.identity_b),
+                json_string(&d.name_b),
+                json_string(&d.proof),
+                opt_str(d.proof_url.as_deref()),
+                json_string(&d.reviewer),
+                json_string(&d.decided_on),
+                json_string(&d.note),
+                d.applied,
+                json_string(&d.outcome)
+            )
+        })
+        .collect();
     format!(
-        "{{\"total\":{},\"rules\":[{}],\"built_at\":{},\"corrections_applied\":{},\"items\":[{}]}}",
+        "{{\"total\":{},\"rules\":[{}],\"built_at\":{},\"corrections_applied\":{},\"items\":[{}],\"history_total\":{},\"history\":[{}]}}",
         page.total,
         rules.join(","),
         opt_str(page.built_at.as_deref()),
         page.corrections_applied,
-        items.join(",")
+        items.join(","),
+        page.history_total,
+        history.join(",")
     )
 }
 

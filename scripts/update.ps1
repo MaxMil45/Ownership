@@ -51,6 +51,16 @@ if (Test-Path $lock) {
 $busy = Get-CimInstance Win32_Process -Filter "Name = 'oe.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -match '\s(follow|daily-\S+|bulk-insider|house-ptr|recent-form4)(\s|$)' }
 if ($busy) { Say "a download is running (oe $($busy[0].CommandLine -replace '^.*oe.exe\"?\s*','')). Wait for it, or close it: they share the SEC's request limit."; exit 1 }
+# Any other oe from this folder (a long load such as bulk-13f) keeps Windows
+# from replacing oe.exe, so the build below would fail.
+$exe = Join-Path $repo "target\release\oe.exe"
+$running = Get-CimInstance Win32_Process -Filter "Name = 'oe.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -eq $exe }
+if ($running) {
+    $what = $running | ForEach-Object { "process $($_.ProcessId): oe $($_.CommandLine -replace '^.*oe.exe\"?\s*','')" }
+    Say "oe is still running, so it cannot be rebuilt: $($what -join '; '). Wait for it to finish, or stop it (Stop-Process -Id <process>)."
+    exit 1
+}
 Set-Content $lock $PID
 
 try {
