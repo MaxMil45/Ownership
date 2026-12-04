@@ -440,7 +440,7 @@ pub fn study(argv: &[String]) -> Result<(), String> {
     let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
     for def in defs {
         let run = oe_store::run_study(&mut client, def).map_err(|e| e.to_string())?;
-        let dir = out_root.join(def.name);
+        let dir = out_root.join(format!("{}.v{}", def.name, def.version));
         write_all(&dir, &run)?;
         println!(
             "{} (run {}, {:.0} s, {} cases, prices to {}):",

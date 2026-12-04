@@ -45,6 +45,8 @@ mod sharescmd;
 mod siccmd;
 #[cfg(feature = "db")]
 mod studycmd;
+#[cfg(feature = "db")]
+mod studyjson;
 
 use oe_core::FilingMeta;
 use oe_events::{detect_cluster_buys, trades_from_document, ClusterBuyParams, InsiderTrade};

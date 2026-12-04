@@ -3868,5 +3868,31 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
             .get(0);
         assert_eq!(unit.as_deref(), d.cluster, "{}", d.id());
     }
+    // What the app reads back is what was stored.
+    let def = oe_store::find_study("insider.buy_by_role@2").unwrap();
+    let run = oe_store::run_study_with(&mut s.client, def, 50).unwrap();
+    let back = oe_store::latest_run(&mut s.client, &def.id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.run_id, run.run_id);
+    assert_eq!(back.spec_sha256, def.spec_sha256());
+    assert_eq!(back.figures.len(), run.figures.len());
+    for f in &run.figures {
+        let g = back
+            .figures
+            .iter()
+            .find(|g| g.kind == f.kind && g.grp == f.grp && g.horizon == f.horizon)
+            .unwrap();
+        assert_eq!(g, f);
+    }
+    let page = oe_store::study_cases(&mut s.client, &def.id(), None, None, 10, 0).unwrap();
+    assert_eq!(page.total as usize, run.cases.len());
+    assert!(page.rows.len() <= 10 && page.rows.len() == run.cases.len().min(10));
+    assert!(
+        oe_store::study_cases(&mut s.client, "no.such@1", None, None, 10, 0)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
     s.finish();
 }

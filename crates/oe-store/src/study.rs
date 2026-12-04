@@ -49,8 +49,9 @@ pub struct StudyDef {
     pub groups: &'static [&'static str],
     /// Declared contrasts (a − b, median matched excess at 252 days).
     pub contrasts: &'static [(&'static str, &'static str)],
-    /// method@2: what a cluster is (`company`, `member`, `manager`); `None`
-    /// for method@1 studies (month bootstrap only, clusters only reported).
+    /// method@2: what a cluster is (`company` = the issuer, or `member` /
+    /// `manager` = the population's `cluster` column); `None` for method@1
+    /// studies (month bootstrap only, concentration only reported).
     pub cluster: Option<&'static str>,
     /// Returns `kind, ref, grp, issuer_cik, known_on, receipt` and, for
     /// method@2 studies, `cluster` (`$1` = the price file's last day);
@@ -318,6 +319,67 @@ pub static STUDIES: &[StudyDef] = &[
         population: PLAN_ENDED_COOLING_OFF,
     },
     StudyDef {
+        name: "insider.buy_by_role",
+        version: 2,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/insider.buy_by_role.v2.md"),
+        groups: &[
+            "ceo",
+            "cfo",
+            "other_officer",
+            "director",
+            "ten_percent_owner",
+            "other",
+        ],
+        contrasts: &[("ceo", "director"), ("cfo", "director")],
+        cluster: Some("company"),
+        population: BUY_BY_ROLE,
+    },
+    StudyDef {
+        name: "insider.buy_by_size",
+        version: 2,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/insider.buy_by_size.v2.md"),
+        groups: &["under_25k", "25k_100k", "100k_1m", "1m_plus", "unknown"],
+        contrasts: &[("1m_plus", "under_25k")],
+        cluster: Some("company"),
+        population: BUY_BY_SIZE,
+    },
+    StudyDef {
+        name: "insider.cluster_buy_by_buyers",
+        version: 2,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/insider.cluster_buy_by_buyers.v2.md"),
+        groups: &["3", "4", "5_to_9", "10_plus"],
+        contrasts: &[("5_to_9", "3")],
+        cluster: Some("company"),
+        population: CLUSTER_BY_BUYERS,
+    },
+    StudyDef {
+        name: "insider.planned_sale_first_vs_routine",
+        version: 2,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/insider.planned_sale_first_vs_routine.v2.md"),
+        groups: &["first_in_year", "some_history", "routine"],
+        contrasts: &[("first_in_year", "routine")],
+        cluster: Some("company"),
+        population: PLANNED_FIRST_VS_ROUTINE,
+    },
+    StudyDef {
+        name: "insider.plan_ended_cooling_off",
+        version: 2,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/insider.plan_ended_cooling_off.v2.md"),
+        groups: &[
+            "within_cooling_off",
+            "after_cooling_off",
+            "adoption_unknown",
+        ],
+        contrasts: &[("within_cooling_off", "after_cooling_off")],
+        cluster: Some("company"),
+        population: PLAN_ENDED_COOLING_OFF,
+    },
+    StudyDef {
         name: "activist.new_13d_by_intent",
         version: 1,
         method: METHOD_V2,
@@ -366,8 +428,15 @@ pub static STUDIES: &[StudyDef] = &[
 ];
 
 /// A study by name (`insider.buy_by_role`) or id (`insider.buy_by_role@1`).
+///
+/// A bare name is its latest version; the older ones run by id.
 pub fn find_study(name: &str) -> Option<&'static StudyDef> {
-    STUDIES.iter().find(|d| d.name == name || d.id() == name)
+    STUDIES.iter().find(|d| d.id() == name).or_else(|| {
+        STUDIES
+            .iter()
+            .filter(|d| d.name == name)
+            .max_by_key(|d| d.version)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,6 +1209,8 @@ pub struct StudyRun {
     pub seconds: f64,
     pub figures: Vec<Figure>,
     pub cases: Vec<CaseRecord>,
+    /// When the run was stored (set when read back from the database).
+    pub run_at: String,
 }
 
 const SIZE_BAND: &str = "CASE WHEN sh.shares IS NULL THEN 'unknown'
@@ -1213,10 +1284,10 @@ LEFT JOIN issuer_sic sic ON sic.cik = p.issuer_cik
 ORDER BY p.kind, p.ref",
         pop = def.population.replace("$1", "$1::text::date"),
         shares = shares_lateral("p.issuer_cik", "p.known_on"),
-        cluster = if def.two_way() {
-            "p.cluster::text"
-        } else {
-            "NULL::text"
+        cluster = match def.cluster {
+            Some("company") => "p.issuer_cik::text",
+            Some(_) => "p.cluster::text",
+            None => "NULL::text",
         },
     );
     let rows = client.query(&sql, &[&price_end])?;
@@ -1422,6 +1493,7 @@ pub fn run_study_with(
         seconds,
         figures,
         cases,
+        run_at: String::new(),
     })
 }
 

@@ -756,6 +756,19 @@ impl Worker {
             ("GET", "/v1/holdings/changes") => self.holdings_changes(req),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
+            ("GET", "/v1/studies") => {
+                let client = match self.db() {
+                    Ok(c) => c,
+                    Err(r) => return r,
+                };
+                match crate::studyjson::studies_json(client) {
+                    Ok(body) => Response::json(200, body),
+                    Err(e) => self.store_error(e),
+                }
+            }
+            ("GET", "/v1/studies/cases") => self.study_cases(req),
+            ("GET", "/v1/studies/figures.csv") => self.study_csv(req, false),
+            ("GET", "/v1/studies/cases.csv") => self.study_csv(req, true),
             ("GET", "/v1/events/counts") => {
                 let client = match self.db() {
                     Ok(c) => c,
@@ -798,7 +811,11 @@ impl Worker {
                 | "/v1/funds/search"
                 | "/v1/holdings/changes"
                 | "/v1/officials/trades"
-                | "/v1/officials/active",
+                | "/v1/officials/active"
+                | "/v1/studies"
+                | "/v1/studies/cases"
+                | "/v1/studies/figures.csv"
+                | "/v1/studies/cases.csv",
             ) => Response::error(405, "method not allowed"),
             _ => Response::error(404, "no such endpoint"),
         }
@@ -876,6 +893,82 @@ impl Worker {
         };
         match oe_store::trade_marks(client, of) {
             Ok(marks) => Response::json(200, marks_json(&marks)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// The study id of `?id=`, only one `oe study --list` knows.
+    fn study_id(req: &Request) -> Result<String, Response> {
+        let p = query_params(&req.query).unwrap_or_default();
+        p.get("id")
+            .and_then(|id| oe_store::STUDIES.iter().find(|d| d.id() == *id))
+            .map(|d| d.id())
+            .ok_or_else(|| Response::error(400, "expected ?id=<study id> (see /v1/studies)"))
+    }
+
+    fn study_cases(&mut self, req: &Request) -> Response {
+        let id = match Self::study_id(req) {
+            Ok(id) => id,
+            Err(r) => return r,
+        };
+        let p = query_params(&req.query).unwrap_or_default();
+        let word = |k: &str| {
+            p.get(k).filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 40
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        };
+        let num = |k: &str, default: i64, max: i64| {
+            p.get(k)
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(default)
+                .clamp(0, max)
+        };
+        let (limit, offset) = (num("limit", 50, 200).max(1), num("offset", 0, 10_000_000));
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match crate::studyjson::cases_json(
+            client,
+            &id,
+            word("group").map(String::as_str),
+            word("status").map(String::as_str),
+            limit,
+            offset,
+        ) {
+            Ok(body) => Response::json(200, body),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn study_csv(&mut self, req: &Request, cases: bool) -> Response {
+        let id = match Self::study_id(req) {
+            Ok(id) => id,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match crate::studyjson::csv(client, &id, cases) {
+            Ok(Some(text)) => Response {
+                status: 200,
+                content_type: "text/csv; charset=utf-8",
+                body: text.into_bytes(),
+                headers: Vec::new(),
+            }
+            .with(
+                "Content-Disposition",
+                format!(
+                    "attachment; filename=\"{}-{}.csv\"",
+                    id.replace('@', ".v"),
+                    if cases { "cases" } else { "figures" }
+                ),
+            ),
+            Ok(None) => Response::error(404, "this study has not been run (oe study <name>)"),
             Err(e) => self.store_error(e),
         }
     }

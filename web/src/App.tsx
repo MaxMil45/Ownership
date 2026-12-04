@@ -11,6 +11,7 @@ import { Overview } from "./pages/Overview";
 import { Review } from "./pages/Review";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
+import { Studies } from "./pages/Studies";
 import { useRoute } from "./router";
 import { SearchBox } from "./SearchBox";
 import { PageHead } from "./ui";
@@ -22,6 +23,7 @@ const NAV = [
   { path: "/company", label: "Companies" },
   { path: "/congress", label: "Congress" },
   { path: "/history", label: "What happened after" },
+  { path: "/studies", label: "Studies" },
   { path: "/review", label: "Review" },
   { path: "/guide", label: "Guide" },
 ];
@@ -65,6 +67,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "How stocks did after each kind of filing, from the first close after it became public, against the S&P 500. Compare each row with the yardstick, not with zero. History, not advice.",
     terms: ["vs_market", "yardstick", "known_on"],
+  },
+  "/studies": {
+    title: "Studies",
+    intro:
+      "Questions asked of the past, written down before they were run: for example, did an insider's buy do better when the buyer was the chief executive? Each shows how many cases were measured, how sure the result is, and the filings behind every case. History, not advice.",
+    terms: ["vs_market", "yardstick", "known_on", "receipt"],
   },
   "/review": {
     title: "Review",
@@ -136,6 +144,7 @@ export function App() {
       {path === "/congress" && <Congress route={route} />}
       {path === "/lookup" && <Lookup route={route} />}
       {path === "/history" && <History />}
+      {path === "/studies" && <Studies route={route} />}
       {path === "/review" && <Review route={route} />}
       {path === "/guide" && <Guide route={route} />}
       {path === "/settings" && <Settings />}

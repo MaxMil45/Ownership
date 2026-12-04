@@ -877,3 +877,125 @@ export const getReview = (rule: string, limit: number, offset: number, signal?: 
   if (rule) q.set("rule", rule);
   return request<ReviewResponse>(`/review?${q.toString()}`, { signal });
 };
+
+// ---- evidence studies (roadmap Phase 4) -----------------------------------
+
+/** `[lo, hi, adjusted lo, adjusted hi]`: the 95% range and the range adjusted for the study's comparisons. */
+export type StudyRange = [number, number, number, number];
+
+export interface StudyFigure {
+  kind: "group" | "contrast";
+  grp: string;
+  horizon: 252 | 63;
+  population: number;
+  no_series: number;
+  no_entry: number;
+  too_recent: number;
+  ended: number;
+  measured: number;
+  no_cell: number;
+  median_m: number | null;
+  m: StudyRange | null;
+  share_beat: number | null;
+  share: StudyRange | null;
+  median_x: number | null;
+  median_r: number | null;
+  median_sector_m: number | null;
+  sector_n: number;
+  ended_median_r63: number | null;
+  ended_r63_n: number;
+  /** Method 2 only: distinct clusters and the largest one's share of the cases. */
+  clusters: number | null;
+  top_cluster_share: number | null;
+  finding: boolean;
+  concentrated: boolean;
+}
+
+export interface StudyRunView {
+  run_id: number;
+  /** False when the spec text changed after this run (run it again). */
+  spec_matches: boolean;
+  spec_sha256: string;
+  ledger_date: string | null;
+  price_end: string;
+  run_at: string;
+  draws: number;
+  seed: number;
+  seconds: number;
+  figures: StudyFigure[];
+}
+
+export interface SpecSection {
+  title: string;
+  text: string;
+}
+
+export interface StudyView {
+  id: string;
+  name: string;
+  version: number;
+  method: string;
+  cluster: string | null;
+  comparisons: number;
+  groups: string[];
+  contrasts: [string, string][];
+  sections: SpecSection[];
+  run: StudyRunView | null;
+}
+
+export interface StudiesResponse {
+  studies: StudyView[];
+  methods: { id: string; sections: SpecSection[] }[];
+}
+
+export interface StudyCase {
+  group: string;
+  kind: string;
+  ref: string;
+  issuer_cik: number | null;
+  issuer_name: string | null;
+  known_on: string;
+  entry_day: string | null;
+  status: "no_series" | "no_entry" | "too_recent" | "ended" | "measured";
+  size_band: string | null;
+  receipt: string | null;
+  url: string | null;
+  cluster: string | null;
+}
+
+export const getStudies = (signal?: AbortSignal) => request<StudiesResponse>("/studies", { signal });
+export const getStudyCases = (
+  id: string,
+  opts: { group?: string; status?: string; offset?: number; limit?: number },
+  signal?: AbortSignal,
+) => {
+  const q = new URLSearchParams({ id });
+  if (opts.group) q.set("group", opts.group);
+  if (opts.status) q.set("status", opts.status);
+  q.set("limit", String(opts.limit ?? 50));
+  q.set("offset", String(opts.offset ?? 0));
+  return request<{ total: number; limit: number; offset: number; cases: StudyCase[] }>(`/studies/cases?${q}`, {
+    signal,
+  });
+};
+
+/** Downloads a study's figures or cases as CSV (no prices) through the same sign-in as every request. */
+export async function downloadStudyCsv(id: string, what: "figures" | "cases"): Promise<void> {
+  const path = `/v1/studies/${what}.csv?id=${encodeURIComponent(id)}`;
+  let url = path;
+  let headers: Record<string, string> = {};
+  if (!SERVED) {
+    const { baseUrl, token } = loadSettings();
+    if (!token) throw new ApiError(0, "No token yet: open Settings and paste the one `oe serve` prints.");
+    url = baseUrl.replace(/\/+$/, "") + path;
+    headers = { Authorization: `Bearer ${token}` };
+  }
+  const res = await fetch(url, { headers, credentials: "same-origin" });
+  if (!res.ok) throw new ApiError(res.status, "This study has not been run yet (oe study <name>).");
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${id.replace("@", ".v")}-${what}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}

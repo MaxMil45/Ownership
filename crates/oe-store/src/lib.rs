@@ -37,6 +37,7 @@ pub mod review;
 pub mod rows;
 pub mod shares;
 pub mod study;
+pub mod study_read;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use changes::{changes_from_rows, company_changes, Mover, QuarterChange, TOP_MOVERS};
@@ -134,6 +135,7 @@ pub use study::{
     Counts, Figure, FigureKind, Range, StudyDef, StudyRun, Yardstick, MAX_CLUSTER_SHARE, METHOD,
     METHOD_V2, STUDIES,
 };
+pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
 
 /// The database connection type, re-exported so callers need no driver dependency.
 pub use postgres::Client;

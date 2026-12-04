@@ -85,3 +85,23 @@ figures. Observations about the method, not the results:
   the Congress study the guard did its job: `buy_oversees` is 19 members with one holding 40.1% of the cases,
   `sale_oversees` 21 members (29.9%), `buy_unknown` 8 members (91.5%, too few to read); the 13F study is spread
   over 957 / 952 / 287 managers with no manager above 6.1%.
+
+## Addendum 2 (2026-12-04): the five insider studies rerun under `method@2`, and the Studies page
+
+* **`@2` versions** of the five `method@1` studies (specs `*.v2.md`, pushed in `caaeaba` before the run; population,
+  groups, contrasts and k unchanged; cluster = company). A bare name (`oe study insider.buy_by_role`) now means its
+  latest version, older ones run by id; reports go to `data/studies/<name>.v<N>/`; `oe study all` runs every version.
+* **Result: no finding survives.** The points are the `@1` points (same cases); only the ranges change. With
+  companies resampled too, every adjusted range includes zero: 10% owners -2.5% (adjusted -9.6% to +2.6%), `other`
+  -15.0% (-20.0% to +10.3%), `1m_plus` -3.8% (-9.6% to +2.1%), the plan-ended contrast +19.5% (-15.7% to +70.4%),
+  `10_plus` cluster buys +7.4% (-10.1% to +16.2%). So the `@1` findings (10% owners, `other`, `1m_plus`) came from
+  months being treated as the only dependence between cases. The `@1` reports are kept as run; read them next to the
+  `@2` ones.
+* **Studies page** (`#/studies`, `GET /v1/studies`, `/v1/studies/cases`, `/v1/studies/figures.csv`,
+  `/v1/studies/cases.csv`; `oe_store::study_read`, `oe-cli/src/studyjson.rs`, `web/src/pages/Studies.tsx`,
+  `web/src/studyText.ts`): per study the question, the 12-month and 3-month tables with both ranges and a one-word
+  reading, the survivorship counts, the spec sections as written before the run (expectations and caveats), the
+  method, a pageable list of the cases with a receipt link each (SEC folder or House Clerk PDF), and the two CSV
+  downloads. It warns when the spec text changed after the stored run. Only `oe study` computes; the page reads the
+  stored run. Results stay local like the data.
+
