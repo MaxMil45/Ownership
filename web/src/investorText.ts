@@ -26,12 +26,16 @@ export function linkRuleLabel(rule: string): string {
     case "registry.bioguide@1":
       return "Congressional Bioguide id";
     case "registry.holder_name@1":
+    case "registry.holder_name@2":
       return "13D/G entity name (exact match)";
     case "registry.f144_filer_cik@1":
+    case "registry.f144_filer_cik@2":
       return "Form 144 filer's SEC number";
     case "registry.f144_insider@1":
+    case "registry.f144_insider@2":
       return "Form 144 seller name (same company)";
     case "registry.i408_insider@1":
+    case "registry.i408_insider@2":
       return "Trading-plan person name (same company)";
     case "registry.correction@1":
       return "Reviewed correction";

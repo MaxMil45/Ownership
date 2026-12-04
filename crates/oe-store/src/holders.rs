@@ -17,7 +17,7 @@
 
 use crate::db::{check_schema, StoreError};
 use crate::f13::{company_holders, Outstanding};
-use oe_core::text::name_tokens;
+use oe_core::text::identity_tokens;
 use postgres::Client;
 use std::collections::HashMap;
 
@@ -79,7 +79,7 @@ pub struct RawHolder {
 }
 
 fn name_key(name: &str) -> String {
-    let mut t = name_tokens(name);
+    let mut t = identity_tokens(name);
     t.sort();
     t.join(" ")
 }
@@ -402,15 +402,16 @@ mod tests {
     fn a_name_two_investors_share_is_never_used() {
         let lines = join_holders(vec![
             raw("13f", Some(1), "Acme Capital LP", 10.0, "2026-06-30"),
-            raw("form4", Some(2), "ACME CAPITAL", 20.0, "2026-05-01"),
-            raw("13g", None, "Acme Capital", 30.0, "2026-01-01"),
+            raw("form4", Some(2), "ACME CAPITAL L.P.", 20.0, "2026-05-01"),
+            raw("13g", None, "Acme Capital, LP", 30.0, "2026-01-01"),
+            raw("13g", None, "Acme Capital II, LP", 40.0, "2026-01-01"),
         ]);
         assert_eq!(
             lines.len(),
-            3,
-            "the 13G stays alone: two investors have its name"
+            4,
+            "the 13G stays alone: two investors have its name; Fund II is another holder"
         );
-        assert_eq!(lines.iter().filter(|l| l.linked_by == "alone").count(), 1);
+        assert_eq!(lines.iter().filter(|l| l.linked_by == "alone").count(), 2);
     }
 
     #[test]

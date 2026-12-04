@@ -54,7 +54,7 @@ export function correctionLine(i: LineInput): string {
 
 /** What to run after saving the line: a split of a 13D/G name acts in the name index first. */
 export function afterSaving(rule: string, action: Action): string {
-  const nameIndex = action === "split" && rule === "registry.holder_name@1";
+  const nameIndex = action === "split" && rule.startsWith("registry.holder_name@");
   return nameIndex ? "oe people-index, then oe registry-build" : "oe registry-build";
 }
 
@@ -66,14 +66,18 @@ export function isLookupKey(key: string): boolean {
 export function ruleLabel(rule: string): string {
   switch (rule) {
     case "registry.holder_name@1":
+    case "registry.holder_name@2":
       return "13D/G names without an SEC number";
     case "registry.f144_insider@1":
+    case "registry.f144_insider@2":
       return "Form 144 sellers by name";
     case "registry.f144_filer_cik@1":
+    case "registry.f144_filer_cik@2":
       return "Form 144 sellers by filer number";
     case "registry.f144_near_name@1":
       return "Form 144 sellers (similar name)";
     case "registry.i408_insider@1":
+    case "registry.i408_insider@2":
       return "Trading-plan people by name";
     case "registry.i408_near_name@1":
       return "Trading-plan people (similar name)";

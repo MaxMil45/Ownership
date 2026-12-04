@@ -3,11 +3,15 @@
 //! next to a company and gives no SEC number of its own; these rules tie that
 //! name to an insider the SEC already knows, only on evidence:
 //!
-//! * `registry.f144_filer_cik@1` (tier B): the Form 144's filer number is a
-//!   Form 3/4/5 owner of the same company. The SEC states the number.
-//! * `registry.f144_insider@1` (tier B): the seller's name tokens equal
+//! * `registry.f144_filer_cik@2` (tier B): the Form 144's filer number is a
+//!   Form 3/4/5 owner of the same company, and the seller's name is that
+//!   owner's own (person to person, organisation to organisation; see
+//!   [`seller_is_filer`]). The SEC states the number. @1 took the number
+//!   alone and so tied family trusts and companies filed under an insider's
+//!   number to the insider (ADR 0013 addendum 10); those now go to review.
+//! * `registry.f144_insider@2` (tier B): the seller's name tokens equal
 //!   those of exactly one Form 3/4/5 owner of the same company.
-//! * `registry.i408_insider@1` (tier B): the same for the person a 10-Q or
+//! * `registry.i408_insider@2` (tier B): the same for the person a 10-Q or
 //!   10-K names in its Item 408 plan disclosure.
 //! * `registry.f144_near_name@1` and `registry.i408_near_name@1` (tier C,
 //!   review only — never auto-linked): when exact matching finds no owner at
@@ -19,11 +23,12 @@
 //!
 //! Two insiders with the name, or two filer numbers, make a review item and
 //! no link. Nothing is matched across companies.
-//! The identity is `f144:<company CIK>:<name tokens>` or `i408:...`.
+//! The identity is `f144:<company CIK>:<name key>` or `i408:...` (the name key
+//! of an organisation keeps its fund number and legal form; @2).
 
 use crate::db::StoreError;
 use crate::registry::{generation_suffix, is_entity_word, name_key, Link, Registry, ReviewItem};
-use oe_core::text::{name_alternatives, name_tokens};
+use oe_core::text::{is_organisation_name, name_alternatives, name_tokens};
 use postgres::Client;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -186,6 +191,83 @@ pub fn near_name_match(a_raw: &str, b_raw: &str) -> bool {
     near_parts_match(&a, &b)
 }
 
+/// Whether a Form 144 seller's name is the filer's own name: both people or
+/// both organisations, and the same identity key, a near name (initials,
+/// nicknames) or, for people, every word of the shorter name in the longer
+/// one (a middle name given once). A trust or company filed under an
+/// insider's own SEC number is not that insider (`registry.f144_filer_cik@2`).
+pub fn seller_is_filer(seller: &str, filer_names: &[&str]) -> bool {
+    // "Intrepid Production Corporation c/o Robert P. Jornayvaz III": sold by
+    // the company, in the insider's care.
+    if seller.to_ascii_uppercase().contains("C/O") {
+        return false;
+    }
+    let org = is_organisation_name(seller);
+    filer_names.iter().any(|n| {
+        if is_organisation_name(n) != org {
+            return false;
+        }
+        if name_key(seller) == name_key(n) {
+            return true;
+        }
+        if org {
+            return false;
+        }
+        if near_name_match(seller, n) {
+            return true;
+        }
+        let words = |s: &str| -> Vec<String> {
+            name_tokens(s)
+                .into_iter()
+                .filter(|t| t.chars().count() > 1)
+                .collect()
+        };
+        let (a, b) = (words(seller), words(n));
+        let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        if short.len() >= 2
+            && long.len() <= short.len() + 1
+            && short.iter().all(|w| long.contains(w))
+        {
+            return true;
+        }
+        same_person_spelled_otherwise(&name_tokens(seller), &name_tokens(n))
+    })
+}
+
+/// Two people's names that differ only in how a given name is written: a
+/// shared surname word (3+ letters), and every other word of each name meets
+/// a word of the other that shares its first two letters or is a known short
+/// form (Kim / Kimberley, Avi / Avraham, Vic / Vicente); a middle initial may
+/// be left out. "John Doe" and "Jane Doe" do not meet (one letter only), so a
+/// spouse's sale filed under the insider's number still goes to review.
+fn same_person_spelled_otherwise(a: &[String], b: &[String]) -> bool {
+    let shared: Vec<&String> = a
+        .iter()
+        .filter(|t| t.chars().count() >= 3 && b.contains(t))
+        .collect();
+    if shared.is_empty() {
+        return false;
+    }
+    let meets = |x: &str, y: &str| {
+        let common = x.chars().zip(y.chars()).take_while(|(p, q)| p == q).count();
+        common >= 2 || name_alternatives(x).iter().any(|alt| alt == y)
+    };
+    let rest = |v: &[String]| -> Vec<String> {
+        v.iter()
+            .filter(|t| !shared.contains(t) && t.chars().count() > 1)
+            .cloned()
+            .collect()
+    };
+    let (ra, rb) = (rest(a), rest(b));
+    if ra.is_empty() && rb.is_empty() {
+        return true;
+    }
+    !ra.is_empty()
+        && !rb.is_empty()
+        && ra.iter().all(|x| rb.iter().any(|y| meets(x, y)))
+        && rb.iter().all(|y| ra.iter().any(|x| meets(x, y)))
+}
+
 impl Insiders {
     /// A reviewed split says this identity is not that investor.
     fn blocked(&self, identity: &str, investor: &str) -> bool {
@@ -274,11 +356,30 @@ pub fn link_mentions(
         // Filer numbers that are owners of this company.
         let mut by_cik: BTreeMap<String, &Mention> = BTreeMap::new();
         let mut blocked_by_review = 0usize;
+        // Filer numbers that are owners of the company but whose own names
+        // are not the seller's (a trust or company filed under them).
+        let mut not_seller: BTreeSet<String> = BTreeSet::new();
         for m in &list {
             if let Some(c) = m
                 .filer_cik
                 .filter(|c| insiders.owners.contains(&(company, *c)))
             {
+                let own: Vec<&str> = insiders
+                    .by_company
+                    .get(&company)
+                    .map(|rows| {
+                        rows.iter()
+                            .filter(|(cik, _)| *cik == c)
+                            .map(|(_, n)| n.as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !seller_is_filer(&m.name, &own) {
+                    if let Some(inv) = owner_of(c) {
+                        not_seller.insert(inv);
+                    }
+                    continue;
+                }
                 if let Some(inv) = owner_of(c) {
                     if insiders.blocked(&identity, &inv) {
                         blocked_by_review += 1;
@@ -294,21 +395,32 @@ pub fn link_mentions(
         if by_cik.len() == 1 && blocked_by_review == 0 {
             let (inv, proof) = by_cik.into_iter().next().expect("one");
             decide(
-                "registry.f144_filer_cik@1",
+                "registry.f144_filer_cik@2",
                 'B',
                 inv,
                 &proof.accession,
                 format!(
-                    "Form 144 for {:?}: the filer's SEC number is a Form 3/4/5 owner of the same company",
+                    "Form 144 for {:?}: filed under the SEC number of a Form 3/4/5 owner of the same company with that name",
                     proof.name
                 ),
             );
             report.f144_by_filer_cik += 1;
             continue;
         }
+        if by_cik.is_empty() && !not_seller.is_empty() {
+            review.push(ReviewItem {
+                rule_id: "registry.f144_filer_cik@2",
+                identity_key: identity,
+                candidates: not_seller.into_iter().collect(),
+                note: "Form 144 filed under the SEC number of an owner of the company, but the seller's name is not that owner's (a trust, company or another person)".into(),
+                evidence_accession: Some(latest.accession.clone()),
+            });
+            report.for_review += 1;
+            continue;
+        }
         if by_cik.len() > 1 || (by_cik.len() == 1 && blocked_by_review > 0) {
             review.push(ReviewItem {
-                rule_id: "registry.f144_filer_cik@1",
+                rule_id: "registry.f144_filer_cik@2",
                 identity_key: identity,
                 candidates: by_cik.into_keys().collect(),
                 note: "Form 144 notices under this name have different filer numbers that are owners of the company".into(),
@@ -330,9 +442,9 @@ pub fn link_mentions(
             .cloned()
             .collect();
         let rule = if source == "f144" {
-            "registry.f144_insider@1"
+            "registry.f144_insider@2"
         } else {
-            "registry.i408_insider@1"
+            "registry.i408_insider@2"
         };
         match (all.len(), open.len()) {
             (0, _) => {
@@ -592,16 +704,69 @@ mod tests {
     }
 
     #[test]
-    fn a_filer_number_that_is_an_owner_of_the_company_links_whatever_the_spelling() {
+    fn a_filer_number_links_only_the_filer_s_own_name() {
+        // A trust filed under an insider's own number is not the insider.
+        let (l, r, _) = link_mentions(
+            &[m(
+                "f144",
+                "0000000001-25-000002",
+                "Cook Family Trust",
+                Some(300),
+            )],
+            &ins(),
+            &who,
+        );
+        assert!(l.is_empty());
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].rule_id, "registry.f144_filer_cik@2");
+        assert_eq!(r[0].candidates, ["inv:cik:300"]);
+        assert!(seller_is_filer("Timothy D. Cook", &["Cook Timothy D"]));
+        assert!(
+            seller_is_filer("Julie Ann O'Neill", &["O'Neill Julie"]),
+            "a middle name given once"
+        );
+        assert!(!seller_is_filer(
+            "Michael D. Goldberg Family Trust",
+            &["Goldberg Michael D"]
+        ));
+        assert!(!seller_is_filer(
+            "Intrepid Production Corp c/o Robert Jornayvaz",
+            &["Jornayvaz Robert P III"]
+        ));
+        assert!(!seller_is_filer("Daniel E. Pinto", &["Petno Douglas B"]));
+        assert!(!seller_is_filer(
+            "INTREPID PRODUCTION CORPORATIONC/O ROBERT P JORNAYVAZ III",
+            &["Jornayvaz Robert P III"]
+        ));
+        assert!(
+            !seller_is_filer("Robert Jornayvaz Smith Jones", &["Jornayvaz Robert"]),
+            "two extra words: another name"
+        );
+        assert!(seller_is_filer("DME Advisors, LP", &["DME Advisors, L.P."]));
+        assert!(seller_is_filer("K. Kim Nero", &["Nero Kimberley"]));
+        assert!(seller_is_filer("Avi Gabay", &["Gabay Avraham"]));
+        assert!(seller_is_filer("Elyahu Tendler", &["Tendler Ely D"]));
+        assert!(seller_is_filer("Vicente S. Angoco", &["Angoco Vic S Jr"]));
+        assert!(
+            !seller_is_filer("Jane Doe", &["Doe John"]),
+            "a spouse is not the filer"
+        );
+        assert!(!seller_is_filer("Kuo Ting Tsong", &["Tsong Andy"]));
+
         let (l, r, rep) = link_mentions(
-            &[m("f144", "0000000001-25-000001", "Trust of Doe", Some(300))],
+            &[m(
+                "f144",
+                "0000000001-25-000001",
+                "Timothy D Cook",
+                Some(300),
+            )],
             &ins(),
             &who,
         );
         assert_eq!(l.len(), 1);
         assert_eq!(
             (l[0].investor.as_str(), l[0].link.rule_id),
-            ("inv:cik:300", "registry.f144_filer_cik@1")
+            ("inv:cik:300", "registry.f144_filer_cik@2")
         );
         assert!(l[0].identity.starts_with("f144:1:"));
         assert!(r.is_empty());
@@ -633,10 +798,10 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert!(l
             .iter()
-            .any(|x| x.link.rule_id == "registry.f144_insider@1"));
+            .any(|x| x.link.rule_id == "registry.f144_insider@2"));
         assert!(l
             .iter()
-            .any(|x| x.link.rule_id == "registry.i408_insider@1"
+            .any(|x| x.link.rule_id == "registry.i408_insider@2"
                 && x.identity.starts_with("i408:1:")));
         assert_eq!((rep.f144_by_name, rep.i408_by_name), (1, 1));
     }

@@ -203,6 +203,34 @@ Trust Company, $4 M the filer's own; its Apple holding splits the same way (API 
 shown as "reports for", never as ownership. Families that file separate reports (Vanguard's trust companies) are not
 combined; there is no filing that says they are one.
 
+## Addendum 7 (2026-12-04): NEW HOLDINGS amendments that repeat the report
+
+Found by the Gate 3 cross-check: of 150 holder lines in 30 companies, checked against each manager's own
+information table on sec.gov, 3 were exactly twice the filing (First Eagle in BXP and trivago, CRCM in
+Avidity). Each manager had filed a 13F-HR/A marked NEW HOLDINGS that repeated holdings of the report it
+amends, and positions added every NEW HOLDINGS amendment on top of the report.
+
+Measured over every loaded quarter (2020-2026): 2,278 NEW HOLDINGS amendments; 463 repeat 90% or more
+of the report they amend, 237 repeat 50-90%; 235,894 amendment lines repeat a security the report
+already lists with the same share count, and 32,627 more list it with another count.
+
+Decision: a NEW HOLDINGS amendment adds only securities not reported before. A security already in the
+report it amends (the latest original or restatement), or in an earlier NEW HOLDINGS amendment, keeps
+that earlier filing's lines (`rebuild_positions` and `rebuild_positions_for`, `lines` / `first` in the
+position query). The 32,627 lines with another count are therefore not taken either: an amendment that
+means to change a count must be a RESTATEMENT, as the form's instructions say. Nothing stored changes
+(holdings stay append-only); only the derived positions.
+
+Result: 2026-06-30 value $81.993 T -> $81.801 T ($192 B counted twice in that quarter); the three lines
+now equal their filings. Cross-check after the fix: 144 of 150 lines equal the filing; the other 6 are
+right as built (3 SPAC rights lines are not shares; Starwood's name in the filings needed the CUSIP to
+match) or the cross-check's own limits. All 30 companies' shares outstanding equal the source
+(XBRL facts for 130 lines, the cover page read by hand for 20).
+
+Known limit, not changed: holders of American depositary shares (trivago, Lufax) report ADSs while the
+count is ordinary shares, so their percent of the company is too low by the ADS ratio, which the SEC data
+do not give.
+
 ## Consequences
 
 - About 1.3 GB of database per data set (holdings and positions); five data sets about 6 GB.

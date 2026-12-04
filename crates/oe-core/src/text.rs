@@ -184,6 +184,113 @@ pub fn name_tokens(name: &str) -> Vec<String> {
     }
 }
 
+/// Words that make a name an organisation's: legal forms and the words funds,
+/// managers and holding companies use. A name with one of them is keyed by
+/// [`identity_tokens`] with its legal form and fund number kept.
+const ORG_WORDS: &[&str] = &[
+    "INC",
+    "INCORPORATED",
+    "LLC",
+    "LP",
+    "LLLP",
+    "LLP",
+    "LTD",
+    "LIMITED",
+    "CORP",
+    "CORPORATION",
+    "CO",
+    "COMPANY",
+    "PLC",
+    "NV",
+    "SA",
+    "AG",
+    "GMBH",
+    "SARL",
+    "SCSP",
+    "DAC",
+    "TRUST",
+    "FUND",
+    "FUNDS",
+    "PARTNERS",
+    "PARTNERSHIP",
+    "CAPITAL",
+    "HOLDINGS",
+    "HOLDING",
+    "GROUP",
+    "MANAGEMENT",
+    "ADVISORS",
+    "ADVISERS",
+    "INVESTMENTS",
+    "INVESTMENT",
+    "INVESTORS",
+    "FOUNDATION",
+    "VENTURES",
+    "VENTURE",
+    "ASSOCIATES",
+    "GP",
+    "ACQUISITION",
+    "EQUITY",
+    "SECURITIES",
+    "FINANCIAL",
+    "BANK",
+];
+
+/// Whether a name reads as an organisation's (it has an [`ORG_WORDS`] word).
+pub fn is_organisation_name(name: &str) -> bool {
+    raw_tokens(name)
+        .iter()
+        .any(|t| ORG_WORDS.contains(&t.as_str()))
+}
+
+fn raw_tokens(name: &str) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for c in name.chars() {
+        let c = fold_accent(c);
+        if c.is_alphanumeric() {
+            word.extend(c.to_uppercase());
+        } else if !matches!(c, '.' | '\'' | '\u{2019}') {
+            if !word.is_empty() && !all.contains(&word) {
+                all.push(std::mem::take(&mut word));
+            }
+            word.clear();
+        }
+    }
+    if !word.is_empty() && !all.contains(&word) {
+        all.push(word);
+    }
+    all
+}
+
+/// The tokens that identify who a name is, for identity keys (registry,
+/// name index, holder view). A person's name is [`name_tokens`] (suffixes,
+/// honorifics and degrees dropped, so "John A. Smith, Jr." meets "SMITH JOHN
+/// A"). An organisation's name keeps its fund number and its legal form,
+/// written one way (`L.P.` = `LP`, `Limited` = `LTD`, `Corporation` = `CORP`,
+/// `Incorporated` = `INC`, `Company` = `CO`): fund families have siblings
+/// that differ only there (Fund II and Fund III, the onshore L.P. and the
+/// offshore Ltd., a fund L.P. and its general partner LLC).
+pub fn identity_tokens(name: &str) -> Vec<String> {
+    if !is_organisation_name(name) {
+        return name_tokens(name);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for t in raw_tokens(name) {
+        let t = match t.as_str() {
+            "LIMITED" => "LTD".to_string(),
+            "CORPORATION" => "CORP".to_string(),
+            "INCORPORATED" => "INC".to_string(),
+            "COMPANY" => "CO".to_string(),
+            "THE" => continue,
+            _ => t,
+        };
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// Whether every token of `query` matches a token of `candidate`: equal, or
 /// a one-letter query token (an initial) that starts a candidate token.
 pub fn tokens_match(query: &[String], candidate: &[String]) -> bool {
@@ -331,6 +438,42 @@ mod tests {
         assert_eq!(t("The Co"), ["THE", "CO"], "only dropped words: kept");
         assert_eq!(t("Smith smith SMITH"), ["SMITH"]);
         assert!(t("  ,. ").is_empty());
+    }
+
+    #[test]
+    fn organisations_keep_fund_number_and_legal_form_people_do_not() {
+        let k = |s: &str| {
+            let mut v = identity_tokens(s);
+            v.sort();
+            v.join(" ")
+        };
+        // Fund generations and legal forms stay apart.
+        assert_ne!(
+            k("Lightyear Fund III GP, L.P."),
+            k("Lightyear Fund II GP, L.P.")
+        );
+        assert_ne!(k("Snow Phipps Group LLC"), k("Snow Phipps Group LP"));
+        assert_ne!(
+            k("Basswood Financial Fund, L.P."),
+            k("Basswood Financial Fund, Ltd.")
+        );
+        assert_ne!(
+            k("ARCH Venture Partners XIII, L.P."),
+            k("ARCH Venture Partners XIII, LLC")
+        );
+        // One form written several ways is one form.
+        assert_eq!(k("Elliott Associates, L.P."), k("ELLIOTT ASSOCIATES LP"));
+        assert_eq!(k("Acme Holdings Limited"), k("ACME HOLDINGS LTD."));
+        assert_eq!(k("The Acme Corporation"), k("ACME CORP"));
+        assert_eq!(k("DKRT Investments Corp."), k("DKRT INVESTMENTS CORP"));
+        // People: suffixes still dropped, order free.
+        assert_eq!(k("John A. Smith, Jr."), k("SMITH JOHN A"));
+        assert_eq!(
+            identity_tokens("Robert P. Jornayvaz III"),
+            name_tokens("Robert P. Jornayvaz III")
+        );
+        assert!(is_organisation_name("Michael D. Goldberg Family Trust"));
+        assert!(!is_organisation_name("Goldberg Michael D"));
     }
 
     #[test]

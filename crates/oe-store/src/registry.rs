@@ -12,10 +12,12 @@
 //!   CIK) is one investor, whichever forms it filed: Forms 3/4/5, 13D/G,
 //!   13F, contested proxies. The SEC states it.
 //! * `registry.bioguide@1` (tier A): a member of Congress is one Bioguide id.
-//! * `registry.holder_name@1` (tier B): a 13D/G reporting person that is an
+//! * `registry.holder_name@2` (tier B): a 13D/G reporting person that is an
 //!   entity and gives no SEC number joins the one investor whose filed names
 //!   include exactly its name. Two investors with that name: not joined,
-//!   put in the review queue.
+//!   put in the review queue. @2: names are compared by [`name_key`], which
+//!   keeps an organisation's fund number and legal form (Lightyear Fund III
+//!   GP, L.P. no longer meets Lightyear Fund II GP, L.P.; ADR 0013 addendum 10).
 //! * `registry.sec_former_name@1` (tier A): names a company had before, from
 //!   the SEC's filing list (aliases).
 //! * `registry.correction@1` (tier R): a reviewed line of
@@ -27,7 +29,7 @@
 
 use crate::db::{check_schema, StoreError};
 use crate::rows::copy_field;
-use oe_core::text::name_tokens;
+use oe_core::text::identity_tokens;
 use postgres::Client;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
@@ -274,8 +276,10 @@ pub struct Registry {
     pub corrections_unmatched: Vec<String>,
 }
 
+/// The identity key of a name: [`identity_tokens`], sorted (an
+/// organisation keeps its fund number and legal form; ADR 0013 addendum 10).
 pub fn name_key(name: &str) -> String {
-    let mut t = name_tokens(name);
+    let mut t = identity_tokens(name);
     t.sort();
     t.join(" ")
 }
@@ -499,7 +503,7 @@ pub fn assemble(
         .flatten()
         .collect();
 
-    // `registry.holder_name@1`: an entity that gave no number.
+    // `registry.holder_name@2`: an entity that gave no number.
     let mut seen_holders: HashSet<String> = HashSet::new();
     for h in holder_names {
         if h.person_type.as_deref() == Some("IN") {
@@ -523,7 +527,7 @@ pub fn assemble(
                 .collect();
             if open.len() > 1 && !decided.contains(identity.as_str()) {
                 r.review.push(ReviewItem {
-                    rule_id: "registry.holder_name@1",
+                    rule_id: "registry.holder_name@2",
                     evidence_accession: Some(h.accession.clone()),
                     identity_key: identity,
                     candidates: open.iter().map(|k| format!("inv:{k}")).collect(),
@@ -550,7 +554,7 @@ pub fn assemble(
             r.links.push(Link {
                 investor_id: id,
                 identity_key: identity,
-                rule_id: "registry.holder_name@1",
+                rule_id: "registry.holder_name@2",
                 tier: 'B',
                 evidence_url: None,
                 evidence_accession: Some(h.accession.clone()),
@@ -562,7 +566,7 @@ pub fn assemble(
             });
         } else if cands.len() > 1 && !decided.contains(identity.as_str()) {
             r.review.push(ReviewItem {
-                rule_id: "registry.holder_name@1",
+                rule_id: "registry.holder_name@2",
                 evidence_accession: Some(h.accession.clone()),
                 identity_key: identity,
                 candidates: cands.iter().map(|k| format!("inv:{k}")).collect(),
@@ -1770,7 +1774,8 @@ mod tests {
         let cs = vec![
             cand("cik:1", "BlackRock, Inc.", &["fund"], "2015-01-01"),
             cand("cik:2", "Acme Capital LP", &["holder"], "2018-01-01"),
-            cand("cik:3", "ACME CAPITAL", &["insider"], "2019-01-01"),
+            cand("cik:3", "ACME CAPITAL L.P.", &["insider"], "2019-01-01"),
+            cand("cik:4", "Acme Capital II LP", &["holder"], "2019-01-01"),
         ];
         let holders = vec![
             HolderName {
@@ -1780,7 +1785,7 @@ mod tests {
                 known_on: Some("2026-02-01".into()),
             },
             HolderName {
-                name: "Acme Capital".into(),
+                name: "Acme Capital, L.P.".into(),
                 person_type: Some("PN".into()),
                 accession: "0000000002-26-000002".into(),
                 known_on: None,
@@ -1796,7 +1801,7 @@ mod tests {
         let join = r
             .links
             .iter()
-            .find(|l| l.rule_id == "registry.holder_name@1")
+            .find(|l| l.rule_id == "registry.holder_name@2")
             .unwrap();
         assert_eq!((join.investor_id.as_str(), join.tier), ("inv:cik:1", 'B'));
         assert_eq!(
@@ -1806,7 +1811,7 @@ mod tests {
         assert_eq!(
             r.links
                 .iter()
-                .filter(|l| l.rule_id == "registry.holder_name@1")
+                .filter(|l| l.rule_id == "registry.holder_name@2")
                 .count(),
             1
         );
@@ -1836,7 +1841,7 @@ mod tests {
             known_on: None,
         }];
         let split = vec![Correction::Split {
-            a: "holder:BLACKROCK".into(),
+            a: "holder:BLACKROCK INC".into(),
             b: "cik:1".into(),
             proof: "0000000001-26-000001".into(),
         }];
@@ -1844,7 +1849,7 @@ mod tests {
         assert!(r
             .links
             .iter()
-            .all(|l| l.rule_id != "registry.holder_name@1"));
+            .all(|l| l.rule_id != "registry.holder_name@2"));
     }
 
     #[test]
@@ -1938,7 +1943,7 @@ mod tests {
             cand("cik:1", "BlackRock, Inc.", &["fund"], "2015-01-01"),
             cand("cik:2", "BlackRock Inc", &["holder"], "2016-01-01"),
             cand(
-                "holder:BLACKROCK",
+                "holder:BLACKROCK INC",
                 "BlackRock Inc",
                 &["holder"],
                 "2017-01-01",
@@ -1966,7 +1971,7 @@ mod tests {
             &[],
         );
         assert_eq!(r.review.len(), 1);
-        assert_eq!(r.review[0].identity_key, "holder:BLACKROCK");
+        assert_eq!(r.review[0].identity_key, "holder:BLACKROCK INC");
         assert_eq!(r.review[0].candidates, ["inv:cik:1", "inv:cik:2"]);
         assert_eq!(
             r.review[0].evidence_accession.as_deref(),
@@ -1977,7 +1982,7 @@ mod tests {
     #[test]
     fn a_reviewed_split_or_link_closes_the_question() {
         let one_split = [Correction::Split {
-            a: "holder:BLACKROCK".into(),
+            a: "holder:BLACKROCK INC".into(),
             b: "cik:1".into(),
             proof: "0000000001-26-000001".into(),
         }];
@@ -1993,12 +1998,12 @@ mod tests {
         // The same split written the other way round counts too.
         let swapped = [Correction::Split {
             a: "cik:1".into(),
-            b: "holder:BLACKROCK".into(),
+            b: "holder:BLACKROCK INC".into(),
             proof: "0000000001-26-000001".into(),
         }];
-        assert!(split_pairs(&swapped).contains(&("holder:BLACKROCK".into(), "cik:1".into())));
+        assert!(split_pairs(&swapped).contains(&("holder:BLACKROCK INC".into(), "cik:1".into())));
         let linked = [Correction::Link {
-            a: "holder:BLACKROCK".into(),
+            a: "holder:BLACKROCK INC".into(),
             b: "cik:2".into(),
             proof: "0000000001-26-000001".into(),
         }];

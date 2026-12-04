@@ -21,6 +21,7 @@ describe("investor labels", () => {
     expect(tierLabel("A")).toMatch(/SEC/i);
     expect(tierLabel("R")).toBe("Reviewed");
     expect(linkRuleLabel("registry.holder_name@1")).toMatch(/13D\/G/);
+    expect(linkRuleLabel("registry.f144_filer_cik@2")).toMatch(/Form 144/);
     expect(kindByLabel("organisation", "13f_manager")).toBe("Organisation (13F fund manager)");
   });
 });

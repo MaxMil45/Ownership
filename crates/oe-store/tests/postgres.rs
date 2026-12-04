@@ -1970,7 +1970,9 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
         500,
         5,
     );
-    // The amendment adds a holding it had left out.
+    // The amendment repeats a holding already reported (as many real ones
+    // do: it must not count twice) and adds one it had left out.
+    info += &row("0000001001-26-000003", &name, "AAAAAA101", 1500, 150);
     info += &row(
         "0000001001-26-000003",
         "SECOND THING CORP",
@@ -1995,7 +1997,7 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
         &index.sec_only,
     )
     .unwrap();
-    assert_eq!((r.filings, r.holdings, r.linked), (5, 6, 4));
+    assert_eq!((r.filings, r.holdings, r.linked), (5, 7, 5));
     assert!(
         oe_store::load_data_set(&mut s.client, &ds, "x", &read, &links, &index.sec_only)
             .unwrap()
@@ -2107,7 +2109,7 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     oe_store::replace_fund_trusts(&mut s.client, &[]).unwrap();
     let links = oe_store::link_holdings(&read.holdings, &index.names);
     let rl = oe_store::relink_data_set(&mut s.client, &ds, &read, &links, &index.sec_only).unwrap();
-    assert_eq!((rl.holdings, rl.linked, rl.by_sec_list), (6, 6, 2));
+    assert_eq!((rl.holdings, rl.linked, rl.by_sec_list), (7, 7, 2));
     oe_store::rebuild_positions(&mut s.client).unwrap();
     let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
         .unwrap()
@@ -2209,7 +2211,7 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
             &mut s.client,
             "SELECT count(*) FROM f13_holding WHERE issuer_cik IS NOT NULL"
         ),
-        4
+        5
     );
 
     // Shares outstanding from frames: the quarter's own frame first; a

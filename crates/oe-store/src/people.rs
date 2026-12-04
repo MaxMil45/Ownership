@@ -17,7 +17,7 @@
 //! Form 144 sellers and Item 408 names are not indexed yet.
 
 use crate::db::StoreError;
-use oe_core::text::{name_alternatives, name_tokens, tokens_match_nick};
+use oe_core::text::{identity_tokens, name_alternatives, name_tokens, tokens_match_nick};
 use postgres::Client;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -184,7 +184,7 @@ pub fn build_people_index(
             // Individuals inside a group filing, and persons of no stated
             // type, are not searchable on their own.
             None if !person_type.is_empty() && person_type != "IN" => {
-                let mut t = name_tokens(name);
+                let mut t = identity_tokens(name);
                 if t.is_empty() {
                     continue;
                 }
@@ -260,7 +260,7 @@ pub fn build_people_index(
             continue;
         }
         for name in b.names.keys() {
-            let mut t = name_tokens(name);
+            let mut t = identity_tokens(name);
             t.sort();
             let list = by_name.entry(t.join(" ")).or_default();
             if !list.contains(key) {

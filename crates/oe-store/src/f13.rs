@@ -739,21 +739,33 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
              WHERE NOT is_amendment OR coalesce(amendment_type, '') <> 'NEW HOLDINGS'
              ORDER BY filer_cik, period, filed_on DESC, accession DESC
          )
-         SELECT b.accession, b.filer_cik, b.period, b.filed_on, b.accession AS base FROM base b
+         SELECT b.accession, b.filer_cik, b.period, b.filed_on, b.accession AS base, 0::bigint AS rk FROM base b
          UNION ALL
-         SELECT r.accession, r.filer_cik, r.period, r.filed_on, b.accession
+         SELECT r.accession, r.filer_cik, r.period, r.filed_on, b.accession,
+                row_number() OVER (PARTITION BY r.filer_cik, r.period ORDER BY r.filed_on, r.accession)
          FROM reports r JOIN base b USING (filer_cik, period)
          WHERE r.is_amendment AND r.amendment_type = 'NEW HOLDINGS'
            AND (r.filed_on, r.accession) > (b.filed_on, b.accession);
          INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title,
                                    put_call, share_type, shares, value_usd, filed_on, accession)
-         SELECT e.filer_cik, e.period, l.security_key, max(l.issuer_cik), min(h.issuer_name),
-                min(h.class_title), min(h.put_call), min(h.share_type), sum(h.shares), sum(h.value_usd),
-                max(e.filed_on), min(e.base)
-         FROM f13_effective e
-         JOIN f13_holding h USING (accession)
-         JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
-         GROUP BY e.filer_cik, e.period, l.security_key;
+         -- A NEW HOLDINGS amendment adds only securities not reported before
+         -- (ADR 0012 addendum 7): a security already in the report it amends,
+         -- or in an earlier amendment, keeps that earlier filing's lines; many
+         -- such amendments repeat the whole report.
+         WITH lines AS (
+             SELECT e.filer_cik, e.period, e.filed_on, e.base, e.rk, l.security_key, l.issuer_cik,
+                    h.issuer_name, h.class_title, h.put_call, h.share_type, h.shares, h.value_usd
+             FROM f13_effective e
+             JOIN f13_holding h USING (accession)
+             JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
+         ), first AS (
+             SELECT filer_cik, period, security_key, min(rk) AS rk FROM lines GROUP BY 1, 2, 3
+         )
+         SELECT x.filer_cik, x.period, x.security_key, max(x.issuer_cik), min(x.issuer_name),
+                min(x.class_title), min(x.put_call), min(x.share_type), sum(x.shares), sum(x.value_usd),
+                max(x.filed_on), min(x.base)
+         FROM lines x JOIN first f USING (filer_cik, period, security_key, rk)
+         GROUP BY x.filer_cik, x.period, x.security_key;
          ANALYZE f13_position;
          -- A value a thousand times too small (or large) against what the
          -- other managers wrote for the same security that quarter was filed
@@ -866,9 +878,10 @@ pub fn rebuild_positions_for(
              WHERE NOT is_amendment OR coalesce(amendment_type, '') <> 'NEW HOLDINGS'
              ORDER BY filer_cik, period, filed_on DESC, accession DESC
          )
-         SELECT b.accession, b.filer_cik, b.period, b.filed_on, b.accession AS base FROM base b
+         SELECT b.accession, b.filer_cik, b.period, b.filed_on, b.accession AS base, 0::bigint AS rk FROM base b
          UNION ALL
-         SELECT r.accession, r.filer_cik, r.period, r.filed_on, b.accession
+         SELECT r.accession, r.filer_cik, r.period, r.filed_on, b.accession,
+                row_number() OVER (PARTITION BY r.filer_cik, r.period ORDER BY r.filed_on, r.accession)
          FROM reports r JOIN base b USING (filer_cik, period)
          WHERE r.is_amendment AND r.amendment_type = 'NEW HOLDINGS'
            AND (r.filed_on, r.accession) > (b.filed_on, b.accession);",
@@ -876,13 +889,24 @@ pub fn rebuild_positions_for(
     let positions = tx.execute(
         "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title,
                                    put_call, share_type, shares, value_usd, filed_on, accession)
-         SELECT e.filer_cik, e.period, l.security_key, max(l.issuer_cik), min(h.issuer_name),
-                min(h.class_title), min(h.put_call), min(h.share_type), sum(h.shares), sum(h.value_usd),
-                max(e.filed_on), min(e.base)
-         FROM f13_effective e
-         JOIN f13_holding h USING (accession)
-         JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
-         GROUP BY e.filer_cik, e.period, l.security_key",
+         -- A NEW HOLDINGS amendment adds only securities not reported before
+         -- (ADR 0012 addendum 7): a security already in the report it amends,
+         -- or in an earlier amendment, keeps that earlier filing's lines; many
+         -- such amendments repeat the whole report.
+         WITH lines AS (
+             SELECT e.filer_cik, e.period, e.filed_on, e.base, e.rk, l.security_key, l.issuer_cik,
+                    h.issuer_name, h.class_title, h.put_call, h.share_type, h.shares, h.value_usd
+             FROM f13_effective e
+             JOIN f13_holding h USING (accession)
+             JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
+         ), first AS (
+             SELECT filer_cik, period, security_key, min(rk) AS rk FROM lines GROUP BY 1, 2, 3
+         )
+         SELECT x.filer_cik, x.period, x.security_key, max(x.issuer_cik), min(x.issuer_name),
+                min(x.class_title), min(x.put_call), min(x.share_type), sum(x.shares), sum(x.value_usd),
+                max(x.filed_on), min(x.base)
+         FROM lines x JOIN first f USING (filer_cik, period, security_key, rk)
+         GROUP BY x.filer_cik, x.period, x.security_key",
         &[],
     )?;
     tx.batch_execute(

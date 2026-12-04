@@ -47,6 +47,7 @@ describe("what to run next", () => {
     expect(afterSaving("registry.holder_name@1", "split")).toContain("people-index");
     expect(afterSaving("registry.holder_name@1", "link")).toBe("oe registry-build");
     expect(afterSaving("registry.i408_insider@1", "split")).toBe("oe registry-build");
+    expect(afterSaving("registry.holder_name@2", "split")).toContain("people-index");
     expect(afterSaving("registry.official_insider@1", "split")).toBe("oe registry-build");
   });
 });

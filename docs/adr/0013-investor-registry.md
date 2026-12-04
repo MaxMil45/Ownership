@@ -242,6 +242,39 @@ nobody), a decision history on the page, House members linked to officers.
 * **Decision on wrong links.** A wrong automatic link (tier A or B) is fixed twice: a `split` line for the case, and,
   if the rule is at fault, a new rule version (`registry.holder_name@2`); never a silent change.
 
+## Addendum 10 (2026-12-04): Wrong links found by the gold sample, and the @2 rules
+
+A first full gold sample (281 pairs, checked by Claude against the filings and public records, not yet by the
+maintainer) found five wrong automatic links:
+
+* Lightyear Fund III GP, L.P. (13D/G) joined to Lightyear Fund II GP, L.P.; MSD Aqua Partners L.P. joined to the LLC.
+  Cause: the name key dropped fund numbers (II, III, IV) and legal forms, so two entities of one family had one key.
+* A family trust, a corporation "c/o" the insider, and Mark J. Weikel, LP: Form 144 sellers joined to the insider
+  because the notice was filed under the insider's SEC number. Cause: `registry.f144_filer_cik@1` did not look at the
+  seller's name.
+
+Decisions:
+
+* **Identity key for organisations.** `oe_core::text::identity_tokens` keeps fund numbers and the legal form for
+  organisation names (`is_organisation_name`), with LIMITED→LTD, CORPORATION→CORP, INCORPORATED→INC, COMPANY→CO and
+  THE dropped; people keep `name_tokens`. Used by the registry name key, the people index holder keys and the holder
+  view.
+* **The seller must be the filer.** `mentions::seller_is_filer`: never for a "C/O" seller; person vs organisation must
+  agree; organisations only on an equal key; people on an equal key, a near-name match, at most one extra word, or the
+  same surname (3+ letters) with the other words sharing a two-letter prefix or a nickname. A filer number whose owner
+  names do not fit becomes a review item (`registry.f144_filer_cik@2`) instead of a link.
+* New rule versions, since the results change: `registry.f144_filer_cik@2`, `registry.f144_insider@2`,
+  `registry.holder_name@2`, `registry.i408_insider@2` (the first build after them needs `--allow-jump`).
+
+Measured on the real database: Form 144 links by filer number 27,655 → 26,142; 13D/G name links 5,516 → 6,426
+(names that shared a key now have one each); 13D/G names sent for review 529 → 56; Form 144 review items 1,558.
+
+Gold sample after the fix: 0 wrong automatic links. Because the rules were fixed on that same sample, a second
+sample the fixes never saw was drawn (`oe registry-sample --seed holdout-2026-12-04`, 90 tier-B links, 30 per rule)
+and checked by hand: 90 right, 0 wrong (one "Jeff" vs "Jeffrey", 14 fund names with numbers and legal forms checked
+against the filing's own list). Both are in `registry/gold.tsv` (371 pairs): tier B 216/216 right; recall 80.6%
+automatic, 98.9% with tier-C suggestions. Gate 2 still needs the maintainer's own spot-check of these verdicts.
+
 ## Not in this slice
 
 Gate 2 itself: the maintainer's hand-checked verdicts in `registry/gold.tsv` (`oe registry-score --strict` must show
