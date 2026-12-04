@@ -19,6 +19,8 @@ mod excerpt;
 #[cfg(feature = "db")]
 mod fund_events;
 #[cfg(feature = "db")]
+mod gate3cmd;
+#[cfg(feature = "db")]
 mod history_db;
 #[cfg(feature = "net")]
 mod live;
@@ -148,6 +150,11 @@ USAGE:
         One investor id over the name index, with every link explained (ADR 0013). Run after
         `oe people-index`. Stops before changing the tables if any tier-A/B rule's count jumps
         more than 3x compared to the previous build (--allow-jump overrides).
+
+    oe gate3-check [--companies 30] [--top 5] [--min-holders 20] [--seed 2026] [--out data/review/gate3-worksheet.tsv]
+        Roadmap Gate 3: print how many companies have a holder view (holders, shares outstanding,
+        name), the quarters since 2020 and any gap, then write a worksheet of companies (spread
+        over three size bands) with their largest holders, each with the SEC filing to check.
 
     oe registry-sample [--per-rule 30] [--seed 2026] [--out data/review/gold-worksheet.tsv]
                        [--gold registry/gold.tsv] [--corrections registry/corrections.tsv]
@@ -440,6 +447,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("registry-build") => registrycmd::registry_build(&args[1..]),
         #[cfg(feature = "db")]
+        Some("gate3-check") => gate3cmd::gate3_check(&args[1..]),
+        #[cfg(feature = "db")]
         Some("registry-sample") => registrycmd::registry_sample(&args[1..]),
         #[cfg(feature = "db")]
         Some("registry-score") => registrycmd::registry_score(&args[1..]),
@@ -472,6 +481,7 @@ fn main() -> ExitCode {
         | Some("f13-families")
         | Some("f13-members")
         | Some("registry-build")
+        | Some("gate3-check")
         | Some("registry-sample")
         | Some("registry-score")
         | Some("investor") => {

@@ -3668,3 +3668,42 @@ fn fund_reports_are_linked_and_only_the_latest_per_fund_counts() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn gate3_coverage_and_sample_use_the_latest_complete_quarter() {
+    let mut s = Scratch::new("gate3");
+    migrate(&mut s.client).unwrap();
+    assert!(oe_store::gate3_coverage(&mut s.client).unwrap().is_none());
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+             VALUES ('2026q1', 'https://www.sec.gov/1', '2026-03-01', '2026-05-31', 2, 3, 3);
+             INSERT INTO f13_period (period, managers, positions, value_usd)
+             VALUES ('2026-03-31', 2, 3, 1e9), ('2026-06-30', 2, 3, 1e9);
+             INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, amendment_type, data_set)
+             VALUES ('0000001001-26-000001', 1001, 'Invented One', '2026-06-30', '2026-08-10', '13F-HR', '13F HOLDINGS REPORT', false, NULL, '2026q1'),
+                    ('0000001002-26-000001', 1002, 'Invented Two', '2026-06-30', '2026-08-11', '13F-HR', '13F HOLDINGS REPORT', false, NULL, '2026q1');
+             INSERT INTO f13_manager (filer_cik, name, first_period, latest_period, latest_filed_on, positions, value_usd)
+             VALUES (1001, 'Invented One', '2026-03-31', '2026-06-30', '2026-08-10', 1, 1000),
+                    (1002, 'Invented Two', '2026-06-30', '2026-06-30', '2026-08-11', 1, 500);
+             INSERT INTO issuer_directory (cik, name, ticker, source, filings) VALUES (7001, 'Invented Co', 'INVC', 'sec_list', 0);
+             INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES (7001, '2026-06-30', 1000, '2026-07-20', 'dei', 'x');
+             INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, put_call, share_type, shares, value_usd, filed_on, accession)
+             VALUES (1001, '2026-06-30', 'k1', 7001, 'INVENTED CO', 'COM', NULL, 'SH', 100, 1000, '2026-08-10', '0000001001-26-000001'),
+                    (1002, '2026-06-30', 'k1', 7001, 'INVENTED CO', 'COM', NULL, 'SH', 50, 500, '2026-08-11', '0000001002-26-000001'),
+                    (1001, '2026-03-31', 'k1', 7001, 'INVENTED CO', 'COM', NULL, 'SH', 90, 900, '2026-05-10', '0000001001-26-000000');",
+        )
+        .unwrap();
+    let c = oe_store::gate3_coverage(&mut s.client).unwrap().unwrap();
+    assert_eq!(c.period, "2026-06-30");
+    assert_eq!((c.companies, c.with_outstanding, c.with_name), (1, 1, 1));
+    assert_eq!(c.changes_possible, 1, "held the quarter before too");
+    assert_eq!(c.lines_without_receipt, 0);
+    assert!(c.missing_quarters.contains(&"2020-03-31".to_string()));
+    let lines = oe_store::gate3_sample(&mut s.client, 3, 5, 2, "x").unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].manager_cik, 1001);
+    assert_eq!(lines[0].pct_of_company, Some(10.0));
+}

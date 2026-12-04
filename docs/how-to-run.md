@@ -432,3 +432,12 @@ $env:OE_BENCH_ISSUERS = "3000"; cargo test --release -p oe-events --test bench_c
 ## 6. Reading the output
 
 Every event line starts with `known_on`: the US Eastern date the SEC accepted the filing, the earliest the public could have known. The rules and their limits are written up in `events/specs/`; what each form contains and its traps are in `docs/field-guide/`. Nothing here is investment advice.
+
+### Gate 3 check
+
+```powershell
+& $oe gate3-check            # coverage numbers, then data\review\gate3-worksheet.tsv (30 companies, 5 largest holders each)
+& $oe gate3-check --companies 30 --top 5 --min-holders 20 --seed 2026
+```
+
+Open the worksheet, follow `report_url` (the manager's 13F, information table) and `outstanding_url` (the company's cover page), check the shares and `shares / outstanding = pct_of_company`, and write `OK` or the difference in `verdict`. Another `--seed` draws other companies.
