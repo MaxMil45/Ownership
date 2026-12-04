@@ -349,6 +349,78 @@ pub fn f13_families(argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe f13-members [--dir data/13f] [--since YEAR] [--redo]`: reads which
+/// included manager each information-table line is for from the kept zips of
+/// the data sets that are loaded (migration 0026). Safe to repeat.
+pub fn f13_members(argv: &[String]) -> Result<(), String> {
+    let mut dir = PathBuf::from(DEFAULT_DIR);
+    let mut since: Option<i32> = None;
+    let mut redo = false;
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => dir = PathBuf::from(it.next().ok_or("--dir needs a folder")?),
+            "--since" => {
+                since = Some(
+                    it.next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|y| (2013..=2100).contains(y))
+                        .ok_or("--since needs a year such as 2020")?,
+                )
+            }
+            "--redo" => redo = true,
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let done = oe_store::member_sets(&mut client).map_err(|e| e.to_string())?;
+    let loaded: std::collections::HashSet<String> = client
+        .query("SELECT name FROM f13_data_set", &[])
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    let mut sets: Vec<(DataSet, PathBuf)> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter_map(|p| {
+            let stem = p.file_name()?.to_string_lossy().into_owned();
+            let ds = stem.strip_suffix("_form13f.zip").and_then(DataSet::parse)?;
+            Some((ds, p))
+        })
+        .filter(|(ds, _)| loaded.contains(&ds.name))
+        .filter(|(ds, _)| since.is_none_or(|y| ds.end.ymd().0 >= y))
+        .collect();
+    sets.sort();
+    let (mut rows, mut read) = (0u64, 0usize);
+    for (ds, path) in &sets {
+        if !redo && done.contains(&ds.name) {
+            println!("{ds}: already read, skipped");
+            continue;
+        }
+        let t = std::time::Instant::now();
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let data =
+            oe_bulk::f13::read_data_set(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        drop(bytes);
+        let n = oe_store::load_member_parts(&mut client, ds, &data).map_err(|e| e.to_string())?;
+        println!(
+            "{ds}: {n} line part(s) naming an included manager ({:.0} s)",
+            t.elapsed().as_secs_f64()
+        );
+        rows += n;
+        read += 1;
+    }
+    println!(
+        "{} data set(s) read, {rows} line part(s); the other {} skipped",
+        read,
+        sets.len() - read
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

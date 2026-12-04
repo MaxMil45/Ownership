@@ -64,6 +64,17 @@ export const GLOSSARY: GlossaryEntry[] = [
       "SEC's quarterly 13F data sets and links each holding to its company by name.",
   },
   {
+    id: "nport",
+    term: "Form N-PORT",
+    group: "filings",
+    short: "A mutual fund's or ETF's monthly list of everything it holds, made public once a quarter.",
+    long:
+      "Each fund (a series of a fund company) reports its holdings as of each month end; the SEC publishes one " +
+      "report per quarter about 60 days later. Unlike a 13F it is per fund, not per manager, and it includes " +
+      "short positions and foreign shares. The app reads only stock held in shares from the SEC's quarterly " +
+      "N-PORT data sets. The same shares also appear in the fund manager's 13F, so the two must never be added.",
+  },
+  {
     id: "proxy",
     term: "Contested proxy",
     group: "filings",

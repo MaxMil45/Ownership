@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getStatus, loadSettings, SERVED } from "./api";
 import { Company } from "./pages/Company";
+import { Fund } from "./pages/Fund";
 import { Congress } from "./pages/Congress";
 import { Events } from "./pages/Events";
 import { Guide } from "./pages/Guide";
@@ -48,6 +49,11 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events.",
     terms: ["insider", "open_market", "form4", "13f", "ptr"],
+  },
+  "/fund": {
+    title: "Fund",
+    intro: "One mutual fund or ETF: the stock it held at its latest Form N-PORT report.",
+    terms: ["nport"],
   },
   "/congress": {
     title: "Members of Congress",
@@ -126,6 +132,7 @@ export function App() {
       {path === "/search" && <Search route={route} />}
       {path === "/events" && <Events route={route} />}
       {path === "/company" && <Company route={route} />}
+      {path === "/fund" && <Fund route={route} />}
       {path === "/congress" && <Congress route={route} />}
       {path === "/lookup" && <Lookup route={route} />}
       {path === "/history" && <History />}

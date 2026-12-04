@@ -1131,6 +1131,9 @@ pub struct HolderRow {
     pub prev_shares: Option<f64>,
     pub filed_on: String,
     pub accession: String,
+    /// The report names the managers each line is for (a combination
+    /// report): see `family_view`.
+    pub has_members: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1252,7 +1255,8 @@ pub fn company_holders(
                    AND NOT q.shares_suspect
                  GROUP BY q.filer_cik
              )
-             SELECT n.filer_cik, m.name, n.shares, n.value, b.shares, n.filed_on, n.accession
+             SELECT n.filer_cik, m.name, n.shares, n.value, b.shares, n.filed_on, n.accession,
+                    EXISTS (SELECT 1 FROM f13_holding_member x WHERE x.accession = n.accession)
              FROM now n JOIN f13_manager m USING (filer_cik) LEFT JOIN before b USING (filer_cik)
              ORDER BY n.shares DESC, n.filer_cik LIMIT $4",
             &[&issuer_cik, &period, &p_prev, &limit],
@@ -1266,6 +1270,7 @@ pub fn company_holders(
             prev_shares: r.get(4),
             filed_on: r.get(5),
             accession: r.get(6),
+            has_members: r.get(7),
         })
         .collect();
     let (new_holders, sold_out) = if prev.is_some() {

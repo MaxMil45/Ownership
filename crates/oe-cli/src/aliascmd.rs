@@ -75,6 +75,27 @@ pub fn aliases(argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe company-directory`: one name per known company (migration 0025).
+pub fn company_directory(argv: &[String]) -> Result<(), String> {
+    if let Some(arg) = argv.first() {
+        return Err(format!("unexpected argument {arg:?}"));
+    }
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let started = std::time::Instant::now();
+    let c = oe_store::replace_issuer_directory(&mut client).map_err(|e| e.to_string())?;
+    println!(
+        "{} companies: {} from their own Forms 3/4/5, {} from the SEC's ticker list, {} named only by funds ({:.0} s)",
+        c.forms345 + c.sec_list + c.f13,
+        c.forms345,
+        c.sec_list,
+        c.f13,
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

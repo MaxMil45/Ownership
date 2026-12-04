@@ -135,12 +135,18 @@ try {
     if ($LASTEXITCODE -ne 0) { Say "13F data sets: not updated (see above); the rest goes on" }
     Say "13F fund families (other managers)"
     & $oe f13-families | Select-Object -Last 1
+    Say "13F lines by included manager (fund families)"
+    & $oe f13-members | Select-Object -Last 1
+    Say "mutual fund and ETF holdings (Form N-PORT data sets)"
+    & $oe bulk-nport | Select-Object -Last 1
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding | Select-Object -Last 1
     Say "industry codes of held companies (fund pages)"
     & $oe sic-codes | Select-Object -Last 1
     Say "former company names (search and company pages)"
     & $oe aliases | Select-Object -Last 1
+    Say "company directory (search and pages for every issuer)"
+    & $oe company-directory
     Say "rebuilding the name index"
     & $oe people-index
     Say "investor registry"

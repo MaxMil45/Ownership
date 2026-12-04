@@ -6,7 +6,7 @@ Thanks for helping. The most valuable contributions are often not code.
 
 1. **A real filing that breaks the parser.** Add it to `fixtures/form4/real/`, describe the edge case in `fixtures/README.md`, and open an issue or a pull request with a failing test.
 2. **A Field Guide correction.** If `docs/field-guide/` gets a rule wrong, fix it and cite the SEC source.
-3. **Registry corrections** (from Phase 2): a wrong or missing link between filer identities, with the filing that proves it.
+3. **Registry corrections**: a wrong or missing link between filer identities, as one line in `registry/corrections.tsv` with the filing that proves it. See [`docs/corrections-guide.md`](docs/corrections-guide.md) for the format, the accepted proofs and what counts as evidence. `cargo test --workspace` checks the file.
 
 ## Before opening a pull request
 

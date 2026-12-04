@@ -895,3 +895,7 @@ pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pr
 .tag.tier-B { border-color: var(--s2); color: var(--s2); }
 .tag.tier-R { border-color: var(--buy); color: var(--buy); }
 .tag.tier-S { border-style: dashed; }
+
+.family {
+  padding: 0.25rem 0 0.5rem 1rem;
+}

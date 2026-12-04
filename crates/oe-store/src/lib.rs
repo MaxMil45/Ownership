@@ -20,8 +20,10 @@ pub mod f13;
 pub mod f13_events;
 pub mod holders;
 pub mod house;
+pub mod members;
 pub mod mentions;
 pub mod notices;
+pub mod nport;
 pub mod officials;
 pub mod other;
 pub mod people;
@@ -38,8 +40,9 @@ pub use amend::{compare, RowShape, Verdict};
 pub use changes::{changes_from_rows, company_changes, Mover, QuarterChange, TOP_MOVERS};
 pub use company::{
     company, find_companies, find_companies_by_former_name, former_names, issuers_for_aliases,
-    replace_fund_trusts, replace_issuer_aliases, replace_sec_companies, trade_marks, Company,
-    CompanyInsider, CompanyTrade, FormerNameRow, TradeMark, TradesOf,
+    replace_fund_trusts, replace_issuer_aliases, replace_issuer_directory, replace_sec_companies,
+    trade_marks, Company, CompanyInsider, CompanyTrade, DirectoryCounts, FormerNameRow, TradeMark,
+    TradesOf,
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,
@@ -66,7 +69,15 @@ pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
     HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
 };
+pub use members::{
+    family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
+};
 pub use notices::{investor_notices, Form144Item, InvestorNotices, PlanItem};
+pub use nport::{
+    company_funds, find_funds, fund_series, link_fund_holdings, load_nport_set, nport_sets,
+    rebuild_nport_current, ticker_index, CompanyFunds, FundRow, FundSeries, NportLoadReport,
+    SeriesHolding,
+};
 pub use oe_core::sha256_hex;
 pub use officials::{
     find_officials, load_house_reports, load_members, official_by_id, HouseReportRow,

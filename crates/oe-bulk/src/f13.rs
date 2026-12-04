@@ -167,10 +167,29 @@ pub struct Holding {
     pub rows: u32,
 }
 
+/// The part of one summed holding that the filing attributes to other
+/// included managers (the information table's `OTHERMANAGER` column: the
+/// sequence numbers of the filing's own list of included managers, for
+/// example `21` or `2,3`). Rows with the column empty belong to the filer
+/// itself and are not listed here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberPart {
+    /// Index into `Read13f::holdings`.
+    pub holding: usize,
+    /// The column as filed, numbers normalised to `2,3` (sorted, no spaces).
+    pub managers: String,
+    pub shares: f64,
+    /// Dollars.
+    pub value: f64,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Read13f {
     pub filings: Vec<Filing13f>,
     pub holdings: Vec<Holding>,
+    /// Which included managers' accounts each holding line came from, summed
+    /// per holding and manager list (see [`MemberPart`]).
+    pub members: Vec<MemberPart>,
     /// Rows of the information table read before summing.
     pub table_rows: usize,
     /// Rows left out: no filing, an unreadable number or an empty CUSIP.
@@ -290,14 +309,14 @@ pub fn read_other_managers(zip_bytes: &[u8]) -> Result<Vec<OtherManager>, BulkEr
 
 /// A header-indexed view of one tab-separated text, read line by line (the
 /// information table has millions of rows; nothing is copied up front).
-struct Tsv<'a> {
+pub(crate) struct Tsv<'a> {
     cols: HashMap<&'a str, usize>,
     lines: std::str::Lines<'a>,
     width: usize,
 }
 
 impl<'a> Tsv<'a> {
-    fn new(text: &'a str, name: &str) -> Result<Tsv<'a>, BulkError> {
+    pub(crate) fn new(text: &'a str, name: &str) -> Result<Tsv<'a>, BulkError> {
         let mut lines = text.lines();
         let header = lines
             .next()
@@ -315,14 +334,14 @@ impl<'a> Tsv<'a> {
         })
     }
 
-    fn col(&self, name: &str, table: &str) -> Result<usize, BulkError> {
+    pub(crate) fn col(&self, name: &str, table: &str) -> Result<usize, BulkError> {
         self.cols
             .get(name)
             .copied()
             .ok_or_else(|| BulkError(format!("{table}: column {name} is missing")))
     }
 
-    fn opt(&self, name: &str) -> Option<usize> {
+    pub(crate) fn opt(&self, name: &str) -> Option<usize> {
         self.cols.get(name).copied()
     }
 }
@@ -342,12 +361,12 @@ impl<'a> Iterator for Tsv<'a> {
     }
 }
 
-fn field<'a>(row: &[&'a str], i: Option<usize>) -> &'a str {
+pub(crate) fn field<'a>(row: &[&'a str], i: Option<usize>) -> &'a str {
     i.and_then(|i| row.get(i))
         .map_or("", |s| s.trim().trim_matches('"'))
 }
 
-fn num(s: &str) -> Option<f64> {
+pub(crate) fn num(s: &str) -> Option<f64> {
     if s.is_empty() {
         return Some(0.0);
     }
@@ -475,6 +494,8 @@ pub fn read_tables(
         i.opt("VOTING_AUTH_SHARED"),
         i.opt("VOTING_AUTH_NONE"),
     );
+    let i_om = i.opt("OTHERMANAGER");
+    let mut parts: HashMap<(usize, String), (f64, f64)> = HashMap::new();
     let mut at: HashMap<(usize, String, Option<String>, String), usize> = HashMap::new();
     for row in i {
         out.table_rows += 1;
@@ -507,8 +528,14 @@ pub fn read_tables(
         let put_call = (!pc.is_empty()).then_some(pc);
         let share_type = field(&row, Some(i_type)).to_ascii_uppercase();
         let key = (filing, cusip.clone(), put_call.clone(), share_type.clone());
+        let om = managers_list(field(&row, i_om));
         match at.get(&key) {
             Some(&k) => {
+                if !om.is_empty() {
+                    let p = parts.entry((k, om)).or_default();
+                    p.0 += shares;
+                    p.1 += value;
+                }
                 let h = &mut out.holdings[k];
                 h.shares += shares;
                 h.value += value;
@@ -518,6 +545,11 @@ pub fn read_tables(
                 h.rows += 1;
             }
             None => {
+                if !om.is_empty() {
+                    let p = parts.entry((out.holdings.len(), om)).or_default();
+                    p.0 += shares;
+                    p.1 += value;
+                }
                 at.insert(key, out.holdings.len());
                 let figi = field(&row, i_figi);
                 out.holdings.push(Holding {
@@ -538,7 +570,41 @@ pub fn read_tables(
             }
         }
     }
+    let mut members: Vec<MemberPart> = parts
+        .into_iter()
+        .map(|((holding, managers), (shares, value))| MemberPart {
+            holding,
+            managers,
+            shares,
+            value,
+        })
+        .collect();
+    members.sort_by(|a, b| (a.holding, &a.managers).cmp(&(b.holding, &b.managers)));
+    out.members = members;
     Ok(out)
+}
+
+/// `" 3, 2 "` or `2;3` -> `2,3`; anything that is not a list of numbers is
+/// kept as filed (trimmed), an empty column stays empty.
+fn managers_list(s: &str) -> String {
+    let t = s.trim();
+    let parts: Vec<&str> = t
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut nums: Vec<u32> = Vec::new();
+    for p in &parts {
+        match p.parse::<u32>() {
+            Ok(n) => nums.push(n),
+            Err(_) => return t.to_string(),
+        }
+    }
+    nums.sort_unstable();
+    nums.dedup();
+    nums.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[cfg(test)]
@@ -585,6 +651,24 @@ mod tests {
             (OtherKind::Included, Some(5678), 4)
         );
         assert!(read_other_manager_tables("", "").unwrap().is_empty());
+    }
+
+    #[test]
+    fn lines_naming_included_managers_are_kept_per_holding() {
+        let r = read_tables(SUB, COVER, SUMMARY, INFO).unwrap();
+        // Only the second line names a manager ("1"); the first and third
+        // (the filer's own) do not. Lines are summed per holding.
+        assert_eq!(r.members.len(), 1);
+        let m = &r.members[0];
+        assert_eq!(r.holdings[m.holding].issuer_name, "EXAMPLE CORP");
+        assert_eq!(
+            (m.managers.as_str(), m.shares, m.value),
+            ("1", 20.0, 2000.0)
+        );
+        assert_eq!(managers_list(" 3, 2 "), "2,3");
+        assert_eq!(managers_list("2;3;2"), "2,3");
+        assert_eq!(managers_list(""), "");
+        assert_eq!(managers_list("ALL"), "ALL");
     }
 
     #[test]

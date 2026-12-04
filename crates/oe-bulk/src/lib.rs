@@ -15,6 +15,7 @@
 //! files; this crate never reads those columns.
 
 pub mod f13;
+pub mod nport;
 pub mod zip;
 
 use oe_core::{

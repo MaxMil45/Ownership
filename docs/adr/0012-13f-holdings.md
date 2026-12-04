@@ -169,6 +169,40 @@ every loaded quarter (shares only, no options or bonds, no share count marked su
   funds and foreign companies); the page says how much of the value has one. SIC is coarse ("Manufacturing"
   holds chips, drugs and cars), and the page says so.
 
+## Addendum 6 (2026-12-04): fund families split by whose accounts (roadmap Phase 3)
+
+**What the data says, measured first.** The "other managers" lists (ADR 0013 addendum 2) do not tell a corporate
+family from a working arrangement. Of 7,226 `reports_for` pairs, 2,700 are named from both sides, and even those
+include small advisers shown as the "parent" of a manager 60 times their size (a sub-adviser listing, or a filer's
+own error: Samalin Investment Counsel's 2025 report lists BlackRock, Inc. as an included manager). Where a parent
+and a member both file holdings, the same share count appears on 20 or more of the same securities in only 13 pairs
+(2026-06-30). So a rollup that adds a "parent" to its "children" would claim ownership the filings do not state, and
+the double counting it fears is rare. It is not built.
+
+**What the filings do state.** Every line of a combination report's information table says which included manager it
+is for (`OTHERMANAGER`: the number on the filing's own list, `21`, or `2,3` when several share the account; empty =
+the filer itself). BlackRock's `2026-06-30` report: 49,968 lines, nearly all for exactly one of 30 included managers;
+JPMorgan's the same with 17. A line belongs to one list, so the parts add up to the report and nothing is counted
+twice.
+
+**Built.** Migration `0026_f13_members`: `f13_holding_member` (accession, line, manager list as filed, shares, value;
+only lines that name a manager) and `f13_member_set` (which data sets were read). `oe-bulk` keeps the parts while it
+sums lines (`Read13f.members`); `oe f13-members [--since YEAR] [--redo]` reads the kept zips of loaded data sets
+(lines numbered as in `f13_holding`; `scripts/update.ps1` runs it). `oe_store::family_view(filer, period, issuer?)`
+splits the report (or one company's part) into the filer's own lines and each manager list, named from the filing's
+included-manager list; a part given to several managers stays one "shared" part, never split between them. Values
+follow the unit fix of the positions. API `GET /v1/holdings/family?cik=&period=&issuer=`, `has_members` on each holder
+row. Web: "Whose accounts" on a fund page and "by account" on a holder row of a company page.
+
+Measured (27 data sets, 2020 Q1 to 2026 Q3): 33.8 million line parts (5.4 GB), read in about 8 minutes; for 2026-06-30, 1,910
+managers name included managers on some line, in no case do the parts exceed the report, and 1,493 attribute every
+line. BlackRock, Inc.: $6.62 T, of which $2.74 T for BlackRock Fund Advisors, $1.62 T for BlackRock Institutional
+Trust Company, $4 M the filer's own; its Apple holding splits the same way (API 0.2 s).
+
+**Not done.** Naming families (which manager is a corporate parent of which) stays with the registry's relationships,
+shown as "reports for", never as ownership. Families that file separate reports (Vanguard's trust companies) are not
+combined; there is no filing that says they are one.
+
 ## Consequences
 
 - About 1.3 GB of database per data set (holdings and positions); five data sets about 6 GB.

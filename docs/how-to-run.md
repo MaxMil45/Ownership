@@ -274,6 +274,16 @@ API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` 
 & $oe f13-families           # after bulk-13f: who reports whose holdings, read from the kept 13F zips (a minute or two; safe to repeat)
 ```
 
+### Mutual funds and ETFs (Form N-PORT)
+
+```powershell
+& $oe bulk-nport             # newest 8 quarterly data sets (400-470 MB each, kept in data\nport\), about 40 s each to load
+& $oe bulk-nport --last 4    # fewer quarters; --offline uses only the zips already downloaded
+& $oe bulk-nport --relink    # link the loaded data sets again from the kept zips (after sec-companies or company-directory)
+```
+
+It keeps each fund's stock held in shares (no bonds, cash or derivatives) and links it to its company; no CUSIPs are stored. Company pages then show "Mutual funds and ETFs that hold it", and `#/fund?id=` one fund's holdings. A fund's shares are also in its manager's 13F, so never add the two cards together. `scripts\update.ps1` runs it. Decision and measurements: [ADR 0014](adr/0014-n-port.md).
+
 `oe registry-build` also ties Form 144 sellers and Item 408 plan holders to the insider they are (by the filer's SEC number, or by exact name among the company's Form 3/4/5 owners) and prints how many it matched, left for review or could not match.
 
 `oe investor` also lists the investors named together with it in filings (joint filers, 13D/G group members and co-reporters). That says they reported together, not that one is the other.
@@ -282,9 +292,11 @@ API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` 
 
 `oe serve`, then open the **Review** page (`#/review`). It lists the names the registry would not place by itself (a 13D/G name without an SEC number that fits several investors, a Form 144 seller or trading-plan person whose name fits several insiders of the company), each with the filing that shows the name. For each candidate choose "This is the one" or "Not this one", check the proof (the filing is prefilled), add your name and a note, and copy the line it writes. Paste it as a new line at the end of `registry/corrections.tsv`, then run `oe registry-build` (after a "Not this one" on a 13D/G name run `oe people-index` first). The page never changes anything itself; the line in the file is the decision and shows in `git diff`.
 
+`oe company-directory` gives every company one name and ticker for search (run it after `oe sec-companies` and `oe bulk-13f`; `scripts/update.ps1` does).
+
 `oe aliases` reads the former names of companies (so "Facebook" finds Meta Platforms); `scripts\update.ps1` runs it.
 
-Reviewed fixes go in `registry/corrections.tsv` (`link` or `split`, two identity keys, a proof that is an accession number or an https://www.sec.gov/ address, reviewer, date, note) and apply at the next build. `scripts/update.ps1` rebuilds it after the name index.
+Reviewed fixes go in `registry/corrections.tsv` (`link` or `split`, two identity keys, a proof that is an accession number or an https://www.sec.gov/, https://disclosures-clerk.house.gov/ or https://bioguide.congress.gov/ address, reviewer, `YYYY-MM-DD` date, note) and apply at the next build. The full guide, with examples, evidence rules and how to undo a line, is [`docs/corrections-guide.md`](corrections-guide.md). `scripts/update.ps1` rebuilds it after the name index.
 
 ### What happened after? (prices and the History page)
 

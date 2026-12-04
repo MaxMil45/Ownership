@@ -124,3 +124,39 @@ export function topShare(rows: { shares: number }[], outstanding: number, n = 10
   if (!(outstanding > 0) || rows.length === 0) return null;
   return (rows.slice(0, n).reduce((a, r) => a + r.shares, 0) / outstanding) * 100;
 }
+
+/** Who a part of a combination report is for: one manager, or the several that share the account. */
+export function partLabel(p: { managers: string; who: { number: number; name: string }[] }): string {
+  const numbers = p.managers.split(",").filter((n) => n !== "");
+  const names = numbers.map((n) => p.who.find((w) => String(w.number) === n)?.name ?? `manager no. ${n} (not named in the filing)`);
+  if (names.length === 0) return p.managers || "not named";
+  return names.length === 1 ? (names[0] as string) : `Shared by ${names.join(", ")}`;
+}
+
+export interface FamilyLine {
+  label: string;
+  value: number;
+  /** Of the whole report (or the company's part of it), 0-100. */
+  pct: number;
+  /** Several managers share these lines. */
+  shared: boolean;
+  /** The filer itself. */
+  own: boolean;
+}
+
+/** Own lines first, then each part largest first; shares of the total. */
+export function familyLines(f: {
+  total_value_usd: number;
+  own_value_usd: number;
+  parts: { managers: string; who: { number: number; name: string }[]; value_usd: number }[];
+}): FamilyLine[] {
+  const total = f.total_value_usd > 0 ? f.total_value_usd : 1;
+  const lines: FamilyLine[] = [];
+  if (f.own_value_usd > 0) {
+    lines.push({ label: "Filed under their own name", value: f.own_value_usd, pct: (f.own_value_usd / total) * 100, shared: false, own: true });
+  }
+  for (const p of [...f.parts].sort((a, b) => b.value_usd - a.value_usd)) {
+    lines.push({ label: partLabel(p), value: p.value_usd, pct: (p.value_usd / total) * 100, shared: p.managers.includes(","), own: false });
+  }
+  return lines;
+}

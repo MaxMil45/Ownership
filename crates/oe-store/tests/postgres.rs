@@ -86,7 +86,10 @@ fn migrate_is_idempotent() {
             "0021_review_evidence",
             "0022_review_history",
             "0023_event_feed_investors",
-            "0024_f13_event_cache"
+            "0024_f13_event_cache",
+            "0025_issuer_directory",
+            "0026_f13_members",
+            "0027_nport"
         ]
     );
     assert!(
@@ -2179,6 +2182,27 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
         .contains(&9_000_001));
     let found = oe_store::find_companies(&mut s.client, "ietf", 10).unwrap();
     assert_eq!(found.first().map(|f| f.0), Some(9_000_001));
+    // The directory names every company the ledger or the funds know, so
+    // search and pages do not depend on the ticker list staying the same.
+    let d = oe_store::replace_issuer_directory(&mut s.client).unwrap();
+    assert!(d.forms345 >= 1, "the company with Forms 3/4/5");
+    assert_eq!(d.sec_list, 3, "the three listed companies");
+    s.client
+        .batch_execute("DELETE FROM sec_company WHERE cik = 9000002")
+        .unwrap();
+    let again = oe_store::find_companies(&mut s.client, "second thing", 10).unwrap();
+    assert_eq!(again.first().map(|f| f.0), Some(9_000_002));
+    let c2 = oe_store::company(&mut s.client, 9_000_002)
+        .unwrap()
+        .unwrap();
+    assert_eq!((c2.name.as_str(), c2.filings), ("Second Thing Corp", 0));
+    assert_eq!(
+        oe_store::replace_issuer_directory(&mut s.client)
+            .unwrap()
+            .sec_list,
+        2,
+        "rebuilt whole from what is there now"
+    );
     // The holdings themselves were not touched.
     assert_eq!(
         count(
@@ -3485,4 +3509,162 @@ fn f13_event_cache_roundtrip_invalidation_and_race_guard() {
         .is_empty());
 
     s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn a_combination_report_is_split_by_whose_accounts_each_line_is() {
+    let mut s = Scratch::new("f13fam");
+    migrate(&mut s.client).unwrap();
+    let sub = "ACCESSION_NUMBER\tFILING_DATE\tSUBMISSIONTYPE\tCIK\tPERIODOFREPORT\n\
+        0000002001-26-000001\t14-AUG-2026\t13F-HR\t2001\t30-JUN-2026\n";
+    let cover = "ACCESSION_NUMBER\tISAMENDMENT\tAMENDMENTNO\tAMENDMENTTYPE\tFILINGMANAGER_NAME\tREPORTTYPE\n\
+        0000002001-26-000001\tN\t\t\tInvented Group Inc\t13F COMBINATION REPORT\n";
+    let summary = "ACCESSION_NUMBER\tTABLEENTRYTOTAL\tTABLEVALUETOTAL\n";
+    // One holding (AAA) has lines for manager 2 and for the filer itself;
+    // BBB is shared by managers 2 and 3 (written "3, 2"); CCC is the filer's.
+    let info = "ACCESSION_NUMBER\tNAMEOFISSUER\tTITLEOFCLASS\tCUSIP\tPUTCALL\tVALUE\tSSHPRNAMT\tSSHPRNAMTTYPE\tFIGI\tOTHERMANAGER\tVOTING_AUTH_SOLE\tVOTING_AUTH_SHARED\tVOTING_AUTH_NONE\n\
+        0000002001-26-000001\tAAA CORP\tCOM\tAAAAAA101\t\t600\t60\tSH\t\t2\t0\t0\t0\n\
+        0000002001-26-000001\tAAA CORP\tCOM\tAAAAAA101\t\t100\t10\tSH\t\t\t0\t0\t0\n\
+        0000002001-26-000001\tBBB CORP\tCOM\tBBBBBB102\t\t300\t30\tSH\t\t3, 2\t0\t0\t0\n\
+        0000002001-26-000001\tCCC CORP\tCOM\tCCCCCC103\t\t100\t10\tSH\t\t\t0\t0\t0\n";
+    let read = oe_bulk::f13::read_tables(sub, cover, summary, info).unwrap();
+    assert_eq!(read.holdings.len(), 3);
+    assert_eq!(read.members.len(), 2);
+    let ds = oe_bulk::f13::DataSet::parse("01jun2026-31aug2026").unwrap();
+    let index = oe_store::issuer_name_index(&mut s.client).unwrap();
+    let links = oe_store::link_holdings(&read.holdings, &index.names);
+    oe_store::load_data_set(&mut s.client, &ds, "x", &read, &links, &index.sec_only).unwrap();
+    oe_store::load_other_managers(
+        &mut s.client,
+        &[
+            oe_bulk::f13::OtherManager {
+                accession: "0000002001-26-000001".into(),
+                kind: oe_bulk::f13::OtherKind::Included,
+                sequence: 2,
+                cik: Some(2002),
+                name: "Invented Fund Advisors".into(),
+            },
+            oe_bulk::f13::OtherManager {
+                accession: "0000002001-26-000001".into(),
+                kind: oe_bulk::f13::OtherKind::Included,
+                sequence: 3,
+                cik: Some(2003),
+                name: "Invented Trust Co".into(),
+            },
+        ],
+    )
+    .unwrap();
+    oe_store::rebuild_positions(&mut s.client).unwrap();
+    assert!(oe_store::family_view(&mut s.client, 2001, None, None)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        oe_store::load_member_parts(&mut s.client, &ds, &read).unwrap(),
+        2
+    );
+    assert_eq!(
+        oe_store::load_member_parts(&mut s.client, &ds, &read).unwrap(),
+        2,
+        "a repeat replaces, it does not add"
+    );
+    assert!(oe_store::member_sets(&mut s.client)
+        .unwrap()
+        .contains(&ds.name));
+    let v = oe_store::family_view(&mut s.client, 2001, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.period, "2026-06-30");
+    assert_eq!(v.total_value_usd, 1100.0);
+    assert_eq!(v.own_value_usd, 200.0, "100 of AAA and all of CCC");
+    assert_eq!(v.parts.len(), 2);
+    assert_eq!(
+        (v.parts[0].managers.as_str(), v.parts[0].value_usd),
+        ("2", 600.0)
+    );
+    assert_eq!(v.parts[0].who[0].name, "Invented Fund Advisors");
+    assert_eq!(
+        (v.parts[1].managers.as_str(), v.parts[1].value_usd),
+        ("2,3", 300.0)
+    );
+    assert_eq!(v.parts[1].who.len(), 2, "a shared list names both managers");
+    let parts: f64 = v.parts.iter().map(|p| p.value_usd).sum();
+    assert_eq!(parts + v.own_value_usd, v.total_value_usd, "nothing twice");
+    assert_eq!(v.listed.len(), 2);
+    assert!(oe_store::family_view(&mut s.client, 9999, None, None)
+        .unwrap()
+        .is_none());
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn fund_reports_are_linked_and_only_the_latest_per_fund_counts() {
+    let mut s = Scratch::new("nport");
+    migrate(&mut s.client).unwrap();
+    s.client
+        .batch_execute(
+            "INSERT INTO sec_company (cik, ticker, name) VALUES (3001, 'EXM', 'Example Corp');
+             INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES (3001, '2026-06-30', 10000, '2026-07-31', 'dei', 'x');",
+        )
+        .unwrap();
+    // Fund S1 reports May and June (June counts); fund S2 is short in June.
+    let sub = "ACCESSION_NUMBER\tFILING_DATE\tFILE_NUM\tSUB_TYPE\tREPORT_ENDING_PERIOD\tREPORT_DATE\tIS_LAST_FILING\n\
+        0000000001-26-000001\t24-JUN-2026\t\tNPORT-P\t31-DEC-2026\t31-MAY-2026\tN\n\
+        0000000001-26-000002\t24-JUL-2026\t\tNPORT-P\t31-DEC-2026\t30-JUN-2026\tN\n\
+        0000000002-26-000003\t25-JUL-2026\t\tNPORT-P\t31-DEC-2026\t30-JUN-2026\tN\n";
+    let reg = "ACCESSION_NUMBER\tCIK\tREGISTRANT_NAME\n\
+        0000000001-26-000001\t1100\tInvented Index Trust\n\
+        0000000001-26-000002\t1100\tInvented Index Trust\n\
+        0000000002-26-000003\t1200\tMade Up Funds\n";
+    let info = "ACCESSION_NUMBER\tSERIES_NAME\tSERIES_ID\tNET_ASSETS\n\
+        0000000001-26-000001\tInvented 500 ETF\tS000000001\t900000\n\
+        0000000001-26-000002\tInvented 500 ETF\tS000000001\t1000000\n\
+        0000000002-26-000003\tMade Up Bear Fund\tS000000002\t5000\n";
+    let hold = "ACCESSION_NUMBER\tHOLDING_ID\tISSUER_NAME\tISSUER_TITLE\tISSUER_CUSIP\tBALANCE\tUNIT\tCURRENCY_VALUE\tPERCENTAGE\tPAYOFF_PROFILE\tASSET_CAT\tINVESTMENT_COUNTRY\n\
+        0000000001-26-000001\t1\tExample Corp.\tCommon\t000000AA1\t100\tNS\t5000\t.5\tLong\tEC\tUS\n\
+        0000000001-26-000002\t2\tExample Corp.\tCommon\t000000AA1\t150\tNS\t7500\t.75\tLong\tEC\tUS\n\
+        0000000001-26-000002\t3\tUnknown Co\tCommon\t999999ZZ9\t10\tNS\t100\t.01\tLong\tEC\tUS\n\
+        0000000002-26-000003\t4\tExample Corp.\tCommon\t000000AA1\t20\tNS\t1000\t20\tShort\tEC\tUS\n";
+    let ids = "HOLDING_ID\tIDENTIFIERS_ID\tIDENTIFIER_ISIN\tIDENTIFIER_TICKER\n\
+        2\t10\tUS000000AA16\tEXM\n";
+    let read = oe_bulk::nport::read_nport_tables(sub, reg, info, hold, ids).unwrap();
+    assert_eq!((read.filings.len(), read.holdings.len()), (3, 4));
+    let index = oe_store::issuer_name_index(&mut s.client).unwrap();
+    let tickers = oe_store::ticker_index(&mut s.client).unwrap();
+    let links = oe_store::link_fund_holdings(&read.holdings, &index, &tickers);
+    let linked: Vec<Option<i64>> = links.iter().map(|l| l.0).collect();
+    assert_eq!(linked, [Some(3001), Some(3001), None, Some(3001)]);
+    let r = oe_store::load_nport_set(&mut s.client, "2026q3", "x", &read, &links, false).unwrap();
+    assert_eq!((r.filings, r.holdings, r.linked), (3, 4, 3));
+    let again =
+        oe_store::load_nport_set(&mut s.client, "2026q3", "x", &read, &links, false).unwrap();
+    assert!(again.already_loaded);
+    assert_eq!(oe_store::rebuild_nport_current(&mut s.client).unwrap(), 3);
+
+    let c = oe_store::company_funds(&mut s.client, 3001, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!((c.funds, c.shares, c.value_usd), (1, 150.0, 7500.0));
+    assert_eq!((c.short_funds, c.short_shares), (1, 20.0));
+    assert_eq!(c.latest_report, "2026-06-30");
+    assert_eq!(c.outstanding, Some((10000.0, "2026-07-31".to_string())));
+    assert_eq!(c.rows.len(), 1);
+    assert_eq!(c.rows[0].series_key, "S000000001");
+    assert!(oe_store::company_funds(&mut s.client, 9999, 10)
+        .unwrap()
+        .is_none());
+
+    let f = oe_store::fund_series(&mut s.client, "S000000001", 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!((f.report_date.as_str(), f.holdings), ("2026-06-30", 2));
+    assert_eq!(f.reports.len(), 2, "May and June");
+    assert_eq!(f.rows[0].issuer_cik, Some(3001));
+    let found = oe_store::find_funds(&mut s.client, "invented", 5).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(oe_store::find_funds(&mut s.client, "in", 5)
+        .unwrap()
+        .is_empty());
 }

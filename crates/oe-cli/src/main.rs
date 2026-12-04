@@ -7,6 +7,8 @@ mod args;
 #[cfg(feature = "db")]
 mod bulk13f;
 mod bulkcmd;
+#[cfg(feature = "db")]
+mod bulknport;
 mod dashboard;
 #[cfg(feature = "db")]
 mod dbcmd;
@@ -129,6 +131,19 @@ USAGE:
         Read who reports whose holdings from the kept 13F zips (fund families). Run after
         `oe bulk-13f`; safe to repeat.
 
+    oe bulk-nport [--last 8] [--dir data/nport] [--offline] [--no-load] [--relink]
+        What each mutual fund and ETF held: the SEC's quarterly Form N-PORT Data Sets (ADR 0014;
+        about 450 MB a quarter, downloaded once into data/nport/). Stock only (common and
+        preferred, in shares), linked to companies like 13F holdings; the newest 8 quarters by
+        default. --relink loads data sets already loaded again from the kept zips.
+
+    oe f13-members [--dir data/13f] [--since YEAR] [--redo]
+        Whose accounts each line of a combination report is for (BlackRock's report names its
+        included managers and says which one each line belongs to), from the kept 13F zips, so
+        a manager's page and a company's holder list can split a family's holdings by member
+        without counting a line twice. Needs the data sets loaded first; skips data sets already
+        read unless --redo; about a minute a data set.
+
     oe registry-build [--corrections registry/corrections.tsv] [--allow-jump]
         One investor id over the name index, with every link explained (ADR 0013). Run after
         `oe people-index`. Stops before changing the tables if any tier-A/B rule's count jumps
@@ -234,6 +249,11 @@ USAGE:
         The former names of companies (formerNames of the SEC's filing list of each company,
         shared with `oe sic-codes`), so an old name finds the company in search (Facebook finds
         Meta Platforms) and company pages say what it was called.
+
+    oe company-directory
+        One name per company the ledger or the funds know (own Forms 3/4/5, else the SEC's
+        ticker list, else the name funds filed), so company search and company pages cover
+        every issuer, not only those with events. Run after `oe sec-companies` and `oe bulk-13f`.
 
     oe sic-codes [--offline] [--quarters 2]
         Each held company's SIC code (standard industry classification) and its words, from the
@@ -402,6 +422,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("bulk-13f") => bulk13f::bulk_13f(&args[1..]),
         #[cfg(feature = "db")]
+        Some("bulk-nport") => bulknport::bulk_nport(&args[1..]),
+        #[cfg(feature = "db")]
         Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
         #[cfg(feature = "db")]
         Some("shares-outstanding") => sharescmd::shares_outstanding(&args[1..]),
@@ -410,7 +432,11 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("aliases") => aliascmd::aliases(&args[1..]),
         #[cfg(feature = "db")]
+        Some("company-directory") => aliascmd::company_directory(&args[1..]),
+        #[cfg(feature = "db")]
         Some("f13-families") => bulk13f::f13_families(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("f13-members") => bulk13f::f13_members(&args[1..]),
         #[cfg(feature = "db")]
         Some("registry-build") => registrycmd::registry_build(&args[1..]),
         #[cfg(feature = "db")]
@@ -437,11 +463,14 @@ fn main() -> ExitCode {
         | Some("prices-import")
         | Some("outcomes-build")
         | Some("bulk-13f")
+        | Some("bulk-nport")
         | Some("sec-companies")
         | Some("shares-outstanding")
         | Some("sic-codes")
         | Some("aliases")
+        | Some("company-directory")
         | Some("f13-families")
+        | Some("f13-members")
         | Some("registry-build")
         | Some("registry-sample")
         | Some("registry-score")

@@ -1,6 +1,6 @@
 # Phase 3 decision: Form N-PORT (holdings of each mutual fund and ETF)
 
-**Status:** recommendation for the maintainer (2026-12-02). Nothing is built. Everything below was measured on
+**Status:** decided 2026-12-04 (the recommendation below) and built: see [ADR 0014](../adr/0014-n-port.md). Written 2026-12-02 as a recommendation. Everything below was measured on
 the SEC's 2026 Q3 data set (downloaded 2026-12-02, deleted after counting) and its readme.
 
 ## What it is

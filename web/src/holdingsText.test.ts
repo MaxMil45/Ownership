@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FundPosition } from "./api";
 import { compact } from "./format";
-import { biggestMoves, change, changeText, dateLabel, pct, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
+import { biggestMoves, change, changeText, dateLabel, familyLines, partLabel, pct, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
 
 const pos = (o: Partial<FundPosition>): FundPosition => ({
   issuer_cik: 1,
@@ -74,5 +74,32 @@ describe("holder sources", () => {
     expect(yearsBetween("2024-12-01", "2026-12-02")).toBe(2);
     expect(yearsBetween("2025-12-31", "2026-12-02")).toBe(0);
     expect(yearsBetween("2027-01-01", "2026-12-02")).toBe(0);
+  });
+});
+
+describe("combination reports", () => {
+  const advisors = { number: 2, name: "Fund Advisors" };
+  const trust = { number: 3, name: "Trust Company" };
+  const who = [advisors, trust];
+  it("names the managers a part is for", () => {
+    expect(partLabel({ managers: "2", who: [advisors] })).toBe("Fund Advisors");
+    expect(partLabel({ managers: "2,3", who })).toBe("Shared by Fund Advisors, Trust Company");
+    expect(partLabel({ managers: "9", who: [] })).toBe("manager no. 9 (not named in the filing)");
+  });
+  it("lists the filer's own lines first and shares of the total", () => {
+    const lines = familyLines({
+      total_value_usd: 1000,
+      own_value_usd: 100,
+      parts: [
+        { managers: "3", who: [trust], value_usd: 300 },
+        { managers: "2", who: [advisors], value_usd: 600 },
+      ],
+    });
+    expect(lines.map((l) => [l.label, Math.round(l.pct)])).toEqual([
+      ["Filed under their own name", 10],
+      ["Fund Advisors", 60],
+      ["Trust Company", 30],
+    ]);
+    expect(lines.reduce((a, l) => a + l.pct, 0)).toBeCloseTo(100);
   });
 });

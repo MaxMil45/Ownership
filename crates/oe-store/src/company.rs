@@ -84,12 +84,21 @@ pub fn company(client: &mut Client, cik: i64) -> Result<Option<Company>, StoreEr
             &[&cik],
         )?;
         let former = former_names(client, cik)?;
-        return Ok(listed.map(|r| Company {
+        // Not on the list either: the directory knows it from the funds that
+        // report holding it (a delisted or renamed company).
+        let listed = match listed {
+            Some(r) => Some((r.get::<_, String>(0), r.get::<_, Option<String>>(1))),
+            None => client
+                .query_opt(
+                    "SELECT name, ticker FROM issuer_directory WHERE cik = $1",
+                    &[&cik],
+                )?
+                .map(|r| (r.get(0), r.get(1))),
+        };
+        return Ok(listed.map(|(name, tickers)| Company {
             cik,
-            name: r.get(0),
-            ticker: r
-                .get::<_, Option<String>>(1)
-                .and_then(|t| t.split(' ').next().map(str::to_string)),
+            name,
+            ticker: tickers.and_then(|t| t.split(' ').next().map(str::to_string)),
             former_names: former,
             filings: 0,
             first_on: None,
@@ -346,6 +355,13 @@ pub fn find_companies(
                                  ELSE 2 END
                      FROM sec_company s
                      WHERE s.name ILIKE $4 OR upper(s.ticker) = upper($2)
+                     UNION ALL
+                     SELECT d.cik, d.name, d.ticker, 0,
+                            CASE WHEN upper(d.ticker) = upper($2) THEN 0
+                                 WHEN d.name ILIKE $1 THEN 1
+                                 ELSE 2 END
+                     FROM issuer_directory d
+                     WHERE d.name ILIKE $4 OR upper(d.ticker) = upper($2)
                  ) x
                  ORDER BY cik, rank, (ticker IS NULL), n DESC
              ) y
@@ -362,6 +378,57 @@ pub fn find_companies(
             )
         })
         .collect())
+}
+
+/// What `replace_issuer_directory` stored, by source.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DirectoryCounts {
+    pub forms345: u64,
+    pub sec_list: u64,
+    pub f13: u64,
+}
+
+/// Rebuilds the directory of every company the ledger or the funds know:
+/// the latest name and ticker its own Forms 3/4/5 filed, else the ticker
+/// list of the SEC, else the name funds filed for a linked holding.
+pub fn replace_issuer_directory(client: &mut Client) -> Result<DirectoryCounts, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    tx.batch_execute("TRUNCATE issuer_directory")?;
+    let forms345 = tx.execute(
+        &format!(
+            "INSERT INTO issuer_directory (cik, name, ticker, source, filings, last_on)
+             SELECT i.issuer_cik,
+                    (array_agg(i.issuer_name ORDER BY f.accepted_at DESC))[1],
+                    (array_agg(i.ticker ORDER BY f.accepted_at DESC) FILTER (WHERE i.ticker IS NOT NULL))[1],
+                    'forms345', count(*), max({DAY})
+             FROM ownership_issuer i JOIN filing f USING (accession)
+             GROUP BY i.issuer_cik"
+        ),
+        &[],
+    )?;
+    let sec_list = tx.execute(
+        "INSERT INTO issuer_directory (cik, name, ticker, source)
+         SELECT cik, min(name), min(ticker), 'sec_list' FROM sec_company
+         WHERE cik NOT IN (SELECT cik FROM issuer_directory) GROUP BY cik",
+        &[],
+    )?;
+    let f13 = tx.execute(
+        "INSERT INTO issuer_directory (cik, name, source)
+         SELECT DISTINCT ON (l.issuer_cik) l.issuer_cik, h.issuer_name, 'f13'
+         FROM f13_holding_link l JOIN f13_holding h USING (accession, line)
+         WHERE l.issuer_cik IS NOT NULL AND btrim(h.issuer_name) <> ''
+           AND l.issuer_cik NOT IN (SELECT cik FROM issuer_directory)
+         ORDER BY l.issuer_cik, h.accession DESC, h.line",
+        &[],
+    )?;
+    tx.commit()?;
+    client.batch_execute("ANALYZE issuer_directory")?;
+    Ok(DirectoryCounts {
+        forms345,
+        sec_list,
+        f13,
+    })
 }
 
 /// Replaces the list of fund trusts: (CIK, number of fund series).

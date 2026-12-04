@@ -1,6 +1,6 @@
 # ADR 0013: The investor registry
 
-Status: accepted (2026-12-02), first slice (plan P4). Plan: `docs/plans/phase-2-investor-registry.md`.
+Status: accepted (2026-12-02), built in slices P4 to P9 (addenda 1 to 8) and summarised in addendum 9 (plan P10). Plan: `docs/plans/phase-2-investor-registry.md`. How to correct the registry: `docs/corrections-guide.md`.
 
 ## Decision
 
@@ -19,8 +19,9 @@ explained. All derived: `oe registry-build` empties and fills the tables in one 
 - **Kind** (person or organisation) with the signal that decided it (`kind_by`): official, 13F manager, 13D/G
   person type, entity words in the name, contest filer, else insider default.
 - **Corrections** are a reviewed file, `registry/corrections.tsv` (`link` / `split`, two identities, a proof that is
-  an accession number or an https://www.sec.gov/ address, reviewer, date, note); a line without a proof fails the
-  build. A `link` keeps the older investor's id and records a redirect (`investor_redirect`), so old ids still
+  an accession number or an https://www.sec.gov/, https://disclosures-clerk.house.gov/ or
+  https://bioguide.congress.gov/ address, reviewer, `YYYY-MM-DD` date, note); a line without a proof fails the
+  build and `cargo test --workspace`. A `link` keeps the older investor's id and records a redirect (`investor_redirect`), so old ids still
   resolve; a `split` stops a name join. Corrections naming an identity the registry lacks are reported, not applied.
 - Surfaces: `oe investor <id|key>`, `GET /v1/investor?id=`. No address, CUSIP or birth data in any table (database
   test).
@@ -227,7 +228,23 @@ nobody), a decision history on the page, House members linked to officers.
   rebuilds `event_feed` after `bulk-13f` and `registry-build` (a standalone `oe registry-build` that splits an investor
   needs a subsequent `oe events-build` to refresh `event_feed.investor_ids`).
 
+## Addendum 9 (2026-12-04): Docs and the corrections guide (plan P10)
+
+* **What the registry is, in one place.** Every name in the filings is an *identity* (`cik:`, `bioguide:`, `holder:`,
+  `f144:`, `i408:`); every identity belongs to one investor id (`inv:` + its anchor); every link has a rule id, a tier
+  (A stated by the SEC, B stated by a filing, R reviewed by a person, S standing alone; tier C suggestions exist only
+  as review items) and a proof. Relationships (joint filers, 13D/G groups, fund families, co-reporters) are a separate
+  table and never identity. Everything is derived: `oe people-index`, then `oe registry-build`, then `oe events-build`.
+* **Corrections guide.** `docs/corrections-guide.md` explains the identity keys, `link` and `split`, which proofs are
+  accepted, what counts as evidence, the workflow, how to read the outcome of a line (`applied`, `identity not in
+  registry`, `not linked`, `still joined`), how to undo one, and how the gold sample checks the whole registry.
+  `CONTRIBUTING.md` points to it and `docs/how-to-run.md` lists the accepted proofs.
+* **Decision on wrong links.** A wrong automatic link (tier A or B) is fixed twice: a `split` line for the case, and,
+  if the rule is at fault, a new rule version (`registry.holder_name@2`); never a silent change.
+
 ## Not in this slice
 
-Maintainer's hand-checked verdicts in `registry/gold.tsv`, registry use in the study (links only from their own
-`known_on`), company-page 13F fund-family rollup without double counting (Phase 3).
+Gate 2 itself: the maintainer's hand-checked verdicts in `registry/gold.tsv` (`oe registry-score --strict` must show
+no wrong automatic link), registry use in the studies (links only from their own `known_on`), company-page 13F
+fund-family rollup without double counting (Phase 3), older 13F quarters (P3) and the rest of P1 (renamed companies
+from the submissions names).

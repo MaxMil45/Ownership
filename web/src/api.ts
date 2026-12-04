@@ -515,10 +515,103 @@ export interface CompanyHoldersResponse {
       value_usd: number;
       prev_shares: number | null;
       filed_on: string;
+      /** The report names whose accounts each line is for: see `getFamily`. */
+      has_members?: boolean;
       receipt: string;
     }[];
   } | null;
 }
+
+/** One list of included managers' share of a combination report. */
+export interface FamilyPart {
+  /** As filed: "21", or "2,3" when several share the account. */
+  managers: string;
+  who: { number: number; cik: number | null; name: string }[];
+  value_usd: number;
+}
+
+export interface FamilyResponse {
+  family: {
+    cik: number;
+    period: string;
+    total_value_usd: number;
+    own_value_usd: number;
+    /** Managers the filing lists as included. */
+    listed: number;
+    receipt: string;
+    parts: FamilyPart[];
+  } | null;
+}
+
+/** A mutual fund or ETF (fund series) holding a company's stock, from Form N-PORT. */
+export interface FundRow {
+  /** Series id (S000004310) or the key the API gave. */
+  id: string;
+  name: string;
+  registrant_cik: number;
+  registrant: string;
+  report_date: string;
+  filed_on: string;
+  shares: number;
+  value_usd: number;
+  /** Percent of the fund's net assets, as filed. */
+  pct_of_fund: number | null;
+  net_assets: number | null;
+  receipt: string;
+}
+
+export interface CompanyFundsResponse {
+  funds: {
+    cik: number;
+    latest_report: string;
+    /** Reports older than this are not counted (the fund stopped reporting). */
+    counted_from: string;
+    count: number;
+    shares: number;
+    value_usd: number;
+    short_funds: number;
+    short_shares: number;
+    outstanding: { shares: number; as_of: string } | null;
+    rows: FundRow[];
+  } | null;
+}
+
+export interface FundSeriesResponse {
+  fund: {
+    id: string;
+    series_id: string | null;
+    name: string;
+    registrant_cik: number;
+    registrant: string;
+    report_date: string;
+    filed_on: string;
+    net_assets: number | null;
+    holdings: number;
+    stock_value_usd: number;
+    receipt: string;
+    reports: { report_date: string; net_assets: number | null; holdings: number }[];
+    rows: {
+      issuer_cik: number | null;
+      issuer_name: string;
+      title: string;
+      short: boolean;
+      shares: number;
+      value_usd: number;
+      pct_of_fund: number | null;
+      country: string | null;
+    }[];
+  } | null;
+}
+
+export const getCompanyFunds = (cik: number, signal?: AbortSignal) =>
+  request<CompanyFundsResponse>(`/funds/company?cik=${cik}&limit=25`, { signal });
+export const getFundSeries = (id: string, signal?: AbortSignal) =>
+  request<FundSeriesResponse>(`/funds/series?id=${encodeURIComponent(id)}&limit=100`, { signal });
+export const findFunds = (q: string, signal?: AbortSignal) =>
+  request<{ funds: { id: string; name: string; registrant: string; report_date: string }[] }>(
+    `/funds/search?q=${encodeURIComponent(q)}`,
+    { signal },
+  );
 
 export interface HolderSource {
   /** 13f, 13d, 13g or form4 */
@@ -623,6 +716,8 @@ export const getHolderView = (cik: number, signal?: AbortSignal) =>
   request<HolderViewResponse>(`/holders?cik=${cik}&limit=30`, { signal });
 export const getFundHoldings = (cik: number, signal?: AbortSignal) =>
   request<FundHoldingsResponse>(`/holdings/fund?cik=${cik}&limit=200`, { signal });
+export const getFamily = (cik: number, issuer?: number, signal?: AbortSignal) =>
+  request<FamilyResponse>(`/holdings/family?cik=${cik}${issuer ? `&issuer=${issuer}` : ""}`, { signal });
 export const getCompanyHolders = (cik: number, signal?: AbortSignal) =>
   request<CompanyHoldersResponse>(`/holdings/company?cik=${cik}&limit=25`, { signal });
 

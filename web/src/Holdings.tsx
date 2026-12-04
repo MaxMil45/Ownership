@@ -1,10 +1,12 @@
-import { getCompanyHolders, getFundHoldings, type FundPosition } from "./api";
+import { getCompanyHolders, getFamily, getFundHoldings, type FundPosition } from "./api";
 import { compact, count, money } from "./format";
 import { biggestMoves, change, changeText, pct, quarterName, topShare, type Change } from "./holdingsText";
+import { FamilySplit } from "./FamilySplit";
 import { FundProfile } from "./FundProfile";
 import { hashFor } from "./router";
 import { ExternalLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
+import { useState } from "react";
 
 function ChangeTag({ c }: { c: Change }) {
   const text = changeText(c);
@@ -114,9 +116,30 @@ export function CompanyHolders({ cik }: { cik: number }) {
         </thead>
         <tbody>
           {d.rows.map((r) => (
-            <tr key={r.cik}>
+            <HolderRow key={r.cik} r={r} d={d} out={out} hadPrev={hadPrev} />
+          ))}
+        </tbody>
+      </table>
+      <TableNote d={d} out={out} />
+    </div>
+  );
+}
+
+type HoldersData = NonNullable<import("./api").CompanyHoldersResponse["holders"]>;
+
+/** One manager's line; a combination report can be opened to see whose accounts it is. */
+function HolderRow({ r, d, out, hadPrev }: { r: HoldersData["rows"][number]; d: HoldersData; out: HoldersData["outstanding"]; hadPrev: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <tr>
               <td>
                 <a href={fundHref(r.cik, r.name)}>{r.name}</a>
+                {r.has_members && (
+                  <button type="button" className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
+                    {open ? " hide accounts" : " by account"}
+                  </button>
+                )}
               </td>
               <td className="num">{compact(r.shares)}</td>
               {out && <td className="num">{pct((r.shares / out.shares) * 100)}</td>}
@@ -127,10 +150,20 @@ export function CompanyHolders({ cik }: { cik: number }) {
               <td>
                 <ExternalLink url={r.receipt}>{r.filed_on}</ExternalLink>
               </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={out ? 6 : 5}>
+            <FamilySplit cik={r.cik} issuer={d.cik} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function TableNote({ d, out }: { d: HoldersData; out: HoldersData["outstanding"] }) {
+  return (
       <div className="muted">
         Shares of every class added together; options left out. Index funds show up large because they hold
         everything: a big holder is not a bet on the company. Filings that reported values in thousands by mistake
@@ -157,8 +190,14 @@ export function CompanyHolders({ cik }: { cik: number }) {
             (its value per share is far from what other managers reported).
           </>
         )}
+        {d.rows.some((r) => r.has_members) && (
+          <>
+            {" "}
+            "By account" splits a combination report by the managers it names: one line of the report is for one
+            manager or one shared list, so nothing is counted twice.
+          </>
+        )}
       </div>
-    </div>
   );
 }
 
@@ -266,6 +305,7 @@ export function FundHoldings({ cik }: { cik: number }) {
         </div>
       )}
       <FundProfile cik={cik} />
+      <FundFamily cik={cik} period={d.period} />
 
       <h3>Largest holdings</h3>
       <PositionTable rows={held.slice(0, 25)} hadPrev={hadPrev} />
@@ -286,6 +326,18 @@ export function FundHoldings({ cik }: { cik: number }) {
         change in shares between two reports, valued at this quarter's price: an estimate. Short positions are
         not reported.
       </div>
+    </>
+  );
+}
+
+/** A combination report split by whose accounts it is, when the report says. */
+function FundFamily({ cik, period }: { cik: number; period: string }) {
+  const f = useAsync((s) => getFamily(cik, undefined, s), [cik, period]);
+  if (!f.data?.family) return null;
+  return (
+    <>
+      <h3>Whose accounts</h3>
+      <FamilySplit cik={cik} />
     </>
   );
 }

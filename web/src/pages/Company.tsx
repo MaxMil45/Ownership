@@ -9,6 +9,7 @@ import { InsiderPicker } from "../InsiderPicker";
 import { TradeChart } from "../TradeChart";
 import { EventList } from "../EventList";
 import { CompanyHolders } from "../Holdings";
+import { CompanyFunds } from "../FundsHolding";
 import { HolderView } from "../HolderView";
 import { OwnershipOverTime } from "../OwnershipOverTime";
 import { count, money, today } from "../format";
@@ -195,6 +196,8 @@ export function Company({ route }: { route: Route }) {
             <HolderView cik={c.cik} />
 
             <CompanyHolders cik={c.cik} />
+
+            <CompanyFunds cik={c.cik} />
 
             <OwnershipOverTime cik={c.cik} />
 

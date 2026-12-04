@@ -113,6 +113,18 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0024_f13_event_cache",
         include_str!("../../../migrations/0024_f13_event_cache.sql"),
     ),
+    (
+        "0025_issuer_directory",
+        include_str!("../../../migrations/0025_issuer_directory.sql"),
+    ),
+    (
+        "0026_f13_members",
+        include_str!("../../../migrations/0026_f13_members.sql"),
+    ),
+    (
+        "0027_nport",
+        include_str!("../../../migrations/0027_nport.sql"),
+    ),
 ];
 
 #[derive(Debug)]
