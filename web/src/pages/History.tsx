@@ -18,6 +18,9 @@ const FAMILIES: { family: string; label: string }[] = [
   { family: "activist.new_13d", label: "New 13D (activist over 5%)" },
   { family: "activist.passive_to_active", label: "Passive to active" },
   { family: "activist.proxy_contest", label: "Proxy contest" },
+  { family: "fund.new_position", label: "A fund opens a position (13F)" },
+  { family: "fund.exit", label: "A fund exits a position (13F)" },
+  { family: "fund.big_change", label: "A fund changes a position a lot (13F)" },
 ];
 const labelOf = (f: string) => FAMILIES.find((x) => x.family === f)?.label ?? ruleLabel(f);
 
