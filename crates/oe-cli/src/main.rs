@@ -43,6 +43,8 @@ mod serve;
 mod sharescmd;
 #[cfg(feature = "db")]
 mod siccmd;
+#[cfg(feature = "db")]
+mod studycmd;
 
 use oe_core::FilingMeta;
 use oe_events::{detect_cluster_buys, trades_from_document, ClusterBuyParams, InsiderTrade};
@@ -150,6 +152,12 @@ USAGE:
         One investor id over the name index, with every link explained (ADR 0013). Run after
         `oe people-index`. Stops before changing the tables if any tier-A/B rule's count jumps
         more than 3x compared to the previous build (--allow-jump overrides).
+
+    oe study --list | oe study <name>|all [--out data/studies]
+        Run a pre-written evidence study (studies/method.v1.md, studies/specs/): groups against a
+        yardstick of ordinary companies of the same size and month, with bootstrap ranges by entry
+        month and every case counted (no series, ended, too recent). Needs prices and
+        `oe outcomes-build`. Writes report.md, figures.csv and cases.csv (no prices).
 
     oe gate3-check [--companies 30] [--top 5] [--min-holders 20] [--seed 2026] [--out data/review/gate3-worksheet.tsv]
         Roadmap Gate 3: print how many companies have a holder view (holders, shares outstanding,
@@ -456,6 +464,8 @@ fn main() -> ExitCode {
         Some("investor") => registrycmd::investor(&args[1..]),
         #[cfg(feature = "db")]
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("study") => studycmd::study(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
         | Some("db-load")
@@ -471,6 +481,7 @@ fn main() -> ExitCode {
         | Some("fund-events")
         | Some("prices-import")
         | Some("outcomes-build")
+        | Some("study")
         | Some("bulk-13f")
         | Some("bulk-nport")
         | Some("sec-companies")

@@ -36,6 +36,7 @@ pub mod relationships;
 pub mod review;
 pub mod rows;
 pub mod shares;
+pub mod study;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use changes::{changes_from_rows, company_changes, Mover, QuarterChange, TOP_MOVERS};
@@ -127,6 +128,10 @@ pub use rows::{
 pub use shares::{
     build_issuer_shares, missing_share_counts, periods_for_shares, replace_shares_frame,
     store_cover_counts, CoverCount, COVER_CONCEPT, SHARES_CONCEPTS,
+};
+pub use study::{
+    compute_figures, find_study, run_study, run_study_with, CaseInput, CaseRecord, CaseStatus,
+    Counts, Figure, FigureKind, Range, StudyDef, StudyRun, Yardstick, METHOD, STUDIES,
 };
 
 /// The database connection type, re-exported so callers need no driver dependency.

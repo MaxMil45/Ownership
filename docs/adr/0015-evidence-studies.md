@@ -1,0 +1,63 @@
+# ADR 0015: Evidence studies
+
+**Status:** accepted (2026-12-04). Roadmap Phase 4. Method: [`studies/method.v1.md`](../../studies/method.v1.md);
+specs: [`studies/specs/`](../../studies/specs/).
+
+## Context
+
+The History page (2026-11-25) shows what happened after each kind of filing, family by family, against SPY and
+a yardstick of ordinary months. Phase 4 asks finer questions (is a CEO's buy different from a director's?), and
+finer questions bring the usual ways to fool oneself: choosing the split after seeing the numbers, many
+comparisons, cases that share a market month, companies that vanish from the price file, and data that was not
+known on the day. Studies must stay history, never signals or advice (ADR 0003: prices are the user's own and
+nothing priced is published).
+
+## Decision
+
+* **Written before run.** A study is a spec (`studies/specs/<name>.v<N>.md`: question, population, groups,
+  contrasts, k, what was expected) under a shared method (`studies/method.v1.md`). Both were committed and pushed
+  (`92842d0`) before any study code existed. A spec or method changed after its first run is a new version; the
+  run records the study id, the method and the SHA-256 of the spec text compiled into `oe` (line endings
+  normalised).
+* **One measure, matched.** Primary: the median *matched excess* at 252 trading days: the case's return against
+  SPY minus the median of `baseline.any_month` rows of the same entry month and company-size band (shares
+  outstanding known 30 days to 15 months before the case × close at entry). Secondary: share beating the cell,
+  vs SPY, raw return, 63 days, sector-matched (SIC division).
+* **Ranges that respect time and count.** Bootstrap by entry month (2,000 draws, seeded from the study id), a
+  95% range and an adjusted range at 1 − 0.05/k (k = groups + contrasts). A finding is claimed only when the
+  adjusted range leaves out zero; groups under 30 measured cases get no ranges.
+* **Counted, never dropped.** Every group reports population, no price series, no entry, too recent, ended
+  (old enough but no close at 12 months, with their 3-month result) and measured.
+* **Point-in-time.** Entry is the first close after `known_on`. Insider roles come from the earliest filing that
+  reported the buy; share counts must predate `known_on` by 30 days; the event rules' own history reads only
+  earlier days. A database test (`studies_use_only_roles_and_share_counts_known_when_the_case_became_public`)
+  files a later CEO title and a too-recent share count and checks neither is used. Known look-ahead (today's SIC
+  codes, the series check) is listed in the method. Registry links are not used by `method@1`.
+* **Code.** `oe_store::study` (pure statistics: `Yardstick`, `compute_figures`, `CaseStatus`; database part:
+  `run_study`), migration `0028_studies` (`study_run`, `study_figure` for every run, `study_case` for the latest
+  run of each study), `oe study --list | <name> | all` writing `data/studies/<name>/report.md`, `figures.csv`,
+  `cases.csv` (receipts and statuses, no prices or returns). Results stay local.
+
+## First runs (2026-12-04)
+
+Five studies on the ledger to 2026-12-04 and prices to 2026-11-24: 71 s in all; a second run gave identical
+figures. Observations about the method, not the results:
+
+* **Concentration.** Month resampling keeps a month's cases together, not a company's. In
+  `insider.buy_by_role@1` the group `other` (owners who ticked only "other") is 62.6% one company family
+  (members of the Rankin family group at NACCO and its spin-offs, filing almost daily in 2018-2019), so its figure
+  reads as that family. In every other group the largest company holds under 12% of the cases, except the 910 buys without a plausible price (16.8%). The reports now carry a concentration
+  table, marked as a diagnostic added after the first run (it changes no `method@1` figure).
+* **Size known for about half the insider buys.** Share counts start at the end of 2018, so 54,499 of 118,487
+  measured insider buys (mostly before 2019) are compared with their month over all companies, as the method says.
+* **Few months for the newer forms.** Form 144 (from April 2024) and Item 408 (from late 2023) studies have only
+  about 20 to 26 entry months old enough for 12 months, so their ranges are wide. In `insider.plan_ended_cooling_off@1`
+  the contrast's adjusted range ends exactly at zero: by the rule, not a finding.
+
+## Consequences
+
+* A `method@2` should add a company-level guard: resample companies within months (two-way), or count a company
+  at most once per group and month. The `@1` studies stay as run; their reports name the concentrated group.
+* Next studies from the roadmap list (new 13Ds by Item 4 intent, members of Congress by committee, 13F new
+  positions by manager type) need their own specs first, committed before running.
+* Study pages in the web app and the rule review are not part of this step.

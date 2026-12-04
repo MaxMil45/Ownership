@@ -1,0 +1,420 @@
+//! `oe study <name>`: one evidence study (roadmap Phase 4, `studies/`).
+//! Writes `data/studies/<name>/report.md`, `figures.csv` and `cases.csv`
+//! (receipts and statuses, no prices) and stores the run in the database.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use oe_store::{Figure, FigureKind, Range, StudyRun, STUDIES};
+
+fn pct(v: Option<f64>) -> String {
+    match v {
+        Some(v) if v.is_finite() => {
+            let t = format!("{:.1}", v * 100.0);
+            if t == "0.0" || t == "-0.0" {
+                "0.0%".into()
+            } else if v > 0.0 {
+                format!("+{t}%")
+            } else {
+                format!("{t}%")
+            }
+        }
+        _ => "–".into(),
+    }
+}
+
+fn share(v: Option<f64>) -> String {
+    v.filter(|v| v.is_finite())
+        .map_or("–".into(), |v| format!("{:.1}%", v * 100.0))
+}
+
+fn range(r: Option<Range>, f: fn(Option<f64>) -> String) -> String {
+    r.map_or("too few to read".into(), |r| {
+        format!(
+            "[{}, {}] adj. [{}, {}]",
+            f(Some(r.lo)),
+            f(Some(r.hi)),
+            f(Some(r.adj_lo)),
+            f(Some(r.adj_hi))
+        )
+    })
+}
+
+fn csv(s: &str) -> String {
+    if s.contains([',', '"', '\n']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+fn opt_num(v: Option<f64>) -> String {
+    v.filter(|v| v.is_finite())
+        .map_or(String::new(), |v| format!("{v:.6}"))
+}
+
+fn group_table(out: &mut String, figs: &[&Figure], horizon: u32) {
+    let _ = writeln!(
+        out,
+        "| Group | Cases | No series | No entry | Too recent | Ended | Measured | Median matched excess, 95% and adjusted range | Beat their cell | Median vs SPY | Median return | Sector-matched (n) |"
+    );
+    let _ = writeln!(
+        out,
+        "|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---|"
+    );
+    for f in figs
+        .iter()
+        .filter(|f| f.kind == FigureKind::Group && f.horizon == horizon)
+    {
+        let c = f.counts;
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} | {} | {} | {} | {} | {} {} | {} {} | {} | {} | {} ({}) |",
+            f.grp,
+            c.population,
+            c.no_series,
+            c.no_entry,
+            c.too_recent,
+            c.ended,
+            c.measured,
+            pct(f.median_m),
+            range(f.m_range, pct),
+            share(f.share_beat),
+            range(f.share_range, share),
+            pct(f.median_x),
+            pct(f.median_r),
+            pct(f.median_sector_m),
+            f.sector_n,
+        );
+    }
+}
+
+/// Per group: measured cases, companies, and the largest single company's
+/// share (12 months). A diagnostic added after the first runs (2026-12-04):
+/// it changes no figure of method@1, but month resampling does not cover
+/// many cases of one company, so a group led by one company reads as one.
+pub fn concentration_rows(run: &StudyRun) -> Vec<(String, usize, usize, f64, Option<i64>)> {
+    use std::collections::BTreeMap;
+    let mut order: Vec<String> = run
+        .figures
+        .iter()
+        .filter(|f| f.kind == FigureKind::Group && f.horizon == 252)
+        .map(|f| f.grp.clone())
+        .collect();
+    let mut per: BTreeMap<String, BTreeMap<Option<i64>, usize>> = BTreeMap::new();
+    for c in &run.cases {
+        if !order.contains(&c.grp) {
+            order.push(c.grp.clone());
+        }
+        if c.status == oe_store::CaseStatus::Measured {
+            *per.entry(c.grp.clone())
+                .or_default()
+                .entry(c.issuer_cik)
+                .or_default() += 1;
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|g| {
+            let m = per.get(&g)?;
+            let n: usize = m.values().sum();
+            let (top_cik, top) = m
+                .iter()
+                .max_by_key(|(k, v)| (**v, std::cmp::Reverse(**k)))?;
+            Some((g, n, m.len(), *top as f64 / n.max(1) as f64, *top_cik))
+        })
+        .collect()
+}
+
+fn concentration(out: &mut String, run: &StudyRun) {
+    let _ = writeln!(
+        out,
+        "\n## Concentration (diagnostic, not a method@1 figure)\n\nResampling by month keeps a month's cases together, not one company's. A group where one company holds a large share of the cases reads mostly as that company.\n"
+    );
+    let _ = writeln!(
+        out,
+        "| Group | Measured | Companies | Largest company's share | Its CIK |"
+    );
+    let _ = writeln!(out, "|---|---:|---:|---:|---:|");
+    for (g, n, companies, top, cik) in concentration_rows(run) {
+        let flag = if top >= 0.2 { " ⚠" } else { "" };
+        let _ = writeln!(
+            out,
+            "| `{g}` | {n} | {companies} | {:.1}%{flag} | {} |",
+            top * 100.0,
+            cik.map_or("–".into(), |c| c.to_string())
+        );
+    }
+}
+
+/// The report, `report.md`.
+pub fn report(run: &StudyRun) -> String {
+    let mut out = String::new();
+    let figs: Vec<&Figure> = run.figures.iter().collect();
+    let _ = writeln!(out, "# Study `{}`: results\n", run.study_id);
+    let _ = writeln!(
+        out,
+        "History, not advice: what happened after these filings in the past, among companies in the price file. Method `{}` (`studies/method.v1.md`), spec `studies/specs/{}.md` (SHA-256 `{}`).\n",
+        run.method,
+        run.study_id.replace('@', ".v"),
+        run.spec_sha256
+    );
+    let _ = writeln!(
+        out,
+        "Run {}: ledger to {}, prices to {}, {} bootstrap draws by entry month (seed {}), {:.0} s.\n",
+        run.run_id,
+        run.ledger_date.as_deref().unwrap_or("?"),
+        run.price_end,
+        run.draws,
+        run.seed,
+        run.seconds
+    );
+    let _ = writeln!(
+        out,
+        "**{} comparisons** (groups + contrasts): with this many, about {:.1} of the plain 95% ranges would leave out zero by chance alone. A finding is claimed only when the adjusted range (each at {:.2}%) leaves out zero.\n",
+        run.comparisons,
+        0.05 * run.comparisons as f64,
+        100.0 - 5.0 / run.comparisons.max(1) as f64
+    );
+    let _ = writeln!(out, "## 12 months (252 trading days, primary)\n");
+    group_table(&mut out, &figs, 252);
+    let _ = writeln!(out, "\n## Contrasts (median matched excess at 252 days)\n");
+    let _ = writeln!(out, "| Contrast | Difference | 95% and adjusted range |");
+    let _ = writeln!(out, "|---|---:|---|");
+    for f in figs.iter().filter(|f| f.kind == FigureKind::Contrast) {
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} |",
+            f.grp,
+            pct(f.median_m),
+            range(f.m_range, pct)
+        );
+    }
+    let _ = writeln!(out, "\n## 3 months (63 trading days, secondary)\n");
+    let _ = writeln!(
+        out,
+        "At 63 days, \"too recent\" means an entry within 92 days of the price file's end, and \"ended\" a series without a close 63 trading days after entry.\n"
+    );
+    group_table(&mut out, &figs, 63);
+    concentration(&mut out, run);
+    let _ = writeln!(out, "\n## Cases that ended before 12 months\n");
+    for f in figs
+        .iter()
+        .filter(|f| f.kind == FigureKind::Group && f.horizon == 252 && f.counts.ended > 0)
+    {
+        let _ = writeln!(
+            out,
+            "* `{}`: {} ended ({:.1}% of those old enough); median 3-month return of the {} with one: {}",
+            f.grp,
+            f.counts.ended,
+            100.0 * f.counts.ended as f64 / (f.counts.ended + f.counts.measured).max(1) as f64,
+            f.ended_r63_n,
+            pct(f.ended_median_r63)
+        );
+    }
+    let no_cell: u64 = figs
+        .iter()
+        .filter(|f| f.kind == FigureKind::Group)
+        .map(|f| f.counts.no_cell)
+        .sum();
+    if no_cell > 0 {
+        let _ = writeln!(
+            out,
+            "\n{no_cell} measured case(s) had no yardstick cell for their month and are left out of the matched figures."
+        );
+    }
+    let _ = writeln!(out, "\n## Reading\n");
+    let mut any = false;
+    for f in figs.iter().filter(|f| f.horizon == 252) {
+        let Some(r) = f.m_range else { continue };
+        if r.adjusted_excludes_zero() {
+            any = true;
+            let _ = writeln!(
+                out,
+                "* `{}`: median matched excess {} at 12 months; the adjusted range [{}, {}] leaves out zero.",
+                f.grp,
+                pct(f.median_m),
+                pct(Some(r.adj_lo)),
+                pct(Some(r.adj_hi))
+            );
+        }
+    }
+    if !any {
+        let _ = writeln!(
+            out,
+            "* No group or contrast differs from its yardstick by more than chance allows (adjusted ranges)."
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nThe spec's own expectations and caveats are in the spec file; this report adds none. Cases with their receipts: `cases.csv`."
+    );
+    out
+}
+
+/// `figures.csv`: one line per figure.
+pub fn figures_csv(run: &StudyRun) -> String {
+    let mut out = String::from(
+        "study,kind,group,horizon,population,no_series,no_entry,too_recent,ended,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n\n",
+    );
+    for f in &run.figures {
+        let c = f.counts;
+        let r = |r: Option<Range>| -> [String; 4] {
+            match r {
+                Some(r) => [
+                    opt_num(Some(r.lo)),
+                    opt_num(Some(r.hi)),
+                    opt_num(Some(r.adj_lo)),
+                    opt_num(Some(r.adj_hi)),
+                ],
+                None => Default::default(),
+            }
+        };
+        let [ml, mh, mal, mah] = r(f.m_range);
+        let [sl, sh, sal, sah] = r(f.share_range);
+        let _ = writeln!(
+            out,
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            run.study_id,
+            if f.kind == FigureKind::Group {
+                "group"
+            } else {
+                "contrast"
+            },
+            csv(&f.grp),
+            f.horizon,
+            c.population,
+            c.no_series,
+            c.no_entry,
+            c.too_recent,
+            c.ended,
+            c.measured,
+            c.no_cell,
+            opt_num(f.median_m),
+            ml,
+            mh,
+            mal,
+            mah,
+            opt_num(f.share_beat),
+            sl,
+            sh,
+            sal,
+            sah,
+            opt_num(f.median_x),
+            opt_num(f.median_r),
+            opt_num(f.median_sector_m),
+            f.sector_n
+        );
+    }
+    out
+}
+
+/// `cases.csv`: receipts and statuses, no prices or returns.
+pub fn cases_csv(run: &StudyRun) -> String {
+    let mut out =
+        String::from("group,kind,ref,issuer_cik,known_on,entry_day,status_252,size_band,receipt\n");
+    for c in &run.cases {
+        let _ = writeln!(
+            out,
+            "{},{},{},{},{},{},{},{},{}",
+            csv(&c.grp),
+            c.kind,
+            csv(&c.reference),
+            c.issuer_cik.map_or(String::new(), |v| v.to_string()),
+            c.known_on,
+            c.entry_day.as_deref().unwrap_or(""),
+            c.status.as_str(),
+            c.size_band.as_deref().unwrap_or(""),
+            c.receipt.as_deref().unwrap_or("")
+        );
+    }
+    out
+}
+
+fn write_all(dir: &Path, run: &StudyRun) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for (name, text) in [
+        ("report.md", report(run)),
+        ("figures.csv", figures_csv(run)),
+        ("cases.csv", cases_csv(run)),
+    ] {
+        let p = dir.join(name);
+        std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// `oe study --list` | `oe study <name>|all [--out dir]`
+pub fn study(argv: &[String]) -> Result<(), String> {
+    let mut name: Option<String> = None;
+    let mut out_root = PathBuf::from("data/studies");
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--list" => {
+                for d in STUDIES {
+                    println!(
+                        "{:<45} {} groups, {} contrast(s), {}",
+                        d.id(),
+                        d.groups.len(),
+                        d.contrasts.len(),
+                        d.method
+                    );
+                }
+                return Ok(());
+            }
+            "--out" => out_root = PathBuf::from(it.next().ok_or("--out needs a folder")?),
+            s if s.starts_with('-') => return Err(format!("unexpected argument {s:?}")),
+            s if name.is_none() => name = Some(s.to_string()),
+            s => return Err(format!("unexpected argument {s:?}")),
+        }
+    }
+    let name = name.ok_or("which study? (oe study --list)")?;
+    let defs: Vec<&oe_store::StudyDef> = if name == "all" {
+        STUDIES.iter().collect()
+    } else {
+        vec![oe_store::find_study(&name).ok_or(format!("no study {name:?} (oe study --list)"))?]
+    };
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    for def in defs {
+        let run = oe_store::run_study(&mut client, def).map_err(|e| e.to_string())?;
+        let dir = out_root.join(def.name);
+        write_all(&dir, &run)?;
+        println!(
+            "{} (run {}, {:.0} s, {} cases, prices to {}):",
+            run.study_id,
+            run.run_id,
+            run.seconds,
+            run.cases.len(),
+            run.price_end
+        );
+        for f in run.figures.iter().filter(|f| f.horizon == 252) {
+            println!(
+                "  {:<32} measured {:>7}  median {:>7}  {}",
+                f.grp,
+                f.counts.measured,
+                pct(f.median_m),
+                range(f.m_range, pct)
+            );
+        }
+        println!("  report: {}", dir.join("report.md").display());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentages_read_plainly() {
+        assert_eq!(pct(Some(0.1234)), "+12.3%");
+        assert_eq!(pct(Some(-0.05)), "-5.0%");
+        assert_eq!(pct(Some(-0.00001)), "0.0%");
+        assert_eq!(pct(None), "–");
+        assert_eq!(share(Some(0.5)), "50.0%");
+        assert_eq!(csv("a,b"), "\"a,b\"");
+    }
+}

@@ -89,7 +89,8 @@ fn migrate_is_idempotent() {
             "0024_f13_event_cache",
             "0025_issuer_directory",
             "0026_f13_members",
-            "0027_nport"
+            "0027_nport",
+            "0028_studies"
         ]
     );
     assert!(
@@ -3709,4 +3710,147 @@ fn gate3_coverage_and_sample_use_the_latest_complete_quarter() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].manager_cik, 1001);
     assert_eq!(lines[0].pct_of_company, Some(10.0));
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
+    let mut s = Scratch::new("study");
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+    // One open-market buy of the fixtures.
+    let row = s
+        .client
+        .query_one(
+            "SELECT t.issuer_cik, t.owner_cik, t.accession,
+                    (f.accepted_at AT TIME ZONE 'America/New_York')::date::text
+             FROM insider_transaction t JOIN filing f USING (accession)
+             WHERE t.code = 'P' AND NOT t.is_derivative AND t.acquired_disposed = 'A'
+             ORDER BY t.accession LIMIT 1",
+            &[],
+        )
+        .unwrap();
+    let (issuer, owner, acc, known_on): (i64, i64, String, String) =
+        (row.get(0), row.get(1), row.get(2), row.get(3));
+    // As filed first: a director. A later filing (20 days on, after the
+    // entry day) reports the same buy and calls the owner the CEO.
+    s.client
+        .batch_execute(&format!(
+            "ALTER TABLE filing_owner_role DISABLE TRIGGER USER;
+             UPDATE filing_owner_role SET is_director = true, is_officer = false,
+                    is_ten_percent_owner = false, officer_title = NULL
+             WHERE accession = '{acc}' AND owner_cik = {owner};
+             ALTER TABLE filing_owner_role ENABLE TRIGGER USER;"
+        ))
+        .unwrap();
+    s.client
+        .batch_execute(&format!(
+            "INSERT INTO filing SELECT (jsonb_populate_record(NULL::filing, to_jsonb(f)
+                 || jsonb_build_object('accession', 'later-{acc}', 'accepted_at', f.accepted_at + interval '20 days'))).*
+             FROM filing f WHERE accession = '{acc}';
+             INSERT INTO insider_transaction SELECT (jsonb_populate_record(NULL::insider_transaction, to_jsonb(t)
+                 || jsonb_build_object('accession', 'later-{acc}', 'id', t.id + 1000000))).*
+             FROM insider_transaction t WHERE accession = '{acc}';
+             INSERT INTO filing_owner_role SELECT (jsonb_populate_record(NULL::filing_owner_role, to_jsonb(r)
+                 || jsonb_build_object('accession', 'later-{acc}', 'is_officer', true, 'is_director', false,
+                                       'officer_title', 'Chief Executive Officer'))).*
+             FROM filing_owner_role r WHERE accession = '{acc}';"
+        ))
+        .unwrap();
+    // Prices: a flat company series and a flat market, every weekday.
+    let mut days = Vec::new();
+    let mut d: oe_core::Date = "2014-01-01".parse().unwrap();
+    let end: oe_core::Date = "2028-12-31".parse().unwrap();
+    let monday: oe_core::Date = "2014-01-06".parse().unwrap();
+    while d <= end {
+        if monday.days_until(d).rem_euclid(7) < 5 {
+            days.push(d);
+        }
+        d = d.add_days(1);
+    }
+    let ten: Vec<_> = days.iter().map(|d| (*d, 10.0)).collect();
+    let flat: Vec<_> = days.iter().map(|d| (*d, 400.0)).collect();
+    oe_store::import_prices(&mut s.client, "invented", |sink| {
+        sink("x.us", &ten)?;
+        sink(oe_store::BENCHMARK, &flat)?;
+        Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO issuer_price_series (issuer_cik, symbol, compared, median_gap, status)
+             VALUES ($1, 'x.us', 1, 0, 'ok')",
+            &[&issuer],
+        )
+        .unwrap();
+    // A share count dated 10 days before the case was public: too late to
+    // have been known (method@1 wants 30 days).
+    s.client
+        .execute(
+            "INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES ($1, DATE '2000-01-01', 1e9, $2::text::date - 10, 'invented', 'x')",
+            &[&issuer, &known_on],
+        )
+        .unwrap();
+    oe_store::build_outcomes(&mut s.client).unwrap();
+
+    let def = oe_store::find_study("insider.buy_by_role").unwrap();
+    let run = oe_store::run_study_with(&mut s.client, def, 200).unwrap();
+    let ours: Vec<_> = run
+        .cases
+        .iter()
+        .filter(|c| c.reference.starts_with(&format!("{issuer}|{owner}|")))
+        .collect();
+    assert!(!ours.is_empty());
+    for c in &ours {
+        assert_eq!(
+            c.grp, "director",
+            "the role as first filed, not the later CEO title"
+        );
+        assert_eq!(c.known_on, known_on);
+        assert_eq!(c.receipt.as_deref(), Some(acc.as_str()));
+        let entry = c.entry_day.as_deref().expect("entry");
+        assert!(
+            entry > known_on.as_str(),
+            "entry strictly after the public day"
+        );
+        assert_eq!(
+            c.size_band.as_deref(),
+            Some("unknown"),
+            "a count dated 10 days before is not used"
+        );
+        assert_eq!(c.status, oe_store::CaseStatus::Measured);
+    }
+    // A count dated 40 days before: used (1e6 shares x $10 = micro).
+    s.client
+        .execute(
+            "INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES ($1, DATE '2000-03-31', 1e6, $2::text::date - 40, 'invented', 'y')",
+            &[&issuer, &known_on],
+        )
+        .unwrap();
+    let again = oe_store::run_study_with(&mut s.client, def, 200).unwrap();
+    let c = again
+        .cases
+        .iter()
+        .find(|c| c.reference.starts_with(&format!("{issuer}|{owner}|")))
+        .unwrap();
+    assert_eq!(c.size_band.as_deref(), Some("micro"));
+    // Same ledger and prices: the same figures; only the latest run's cases kept.
+    let third = oe_store::run_study_with(&mut s.client, def, 200).unwrap();
+    assert_eq!(again.figures, third.figures);
+    let kept: i64 = s
+        .client
+        .query_one("SELECT count(*) FROM study_case", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(kept as usize, third.cases.len());
+    let runs: i64 = s
+        .client
+        .query_one("SELECT count(*) FROM study_run", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(runs, 3);
+    s.finish();
 }
