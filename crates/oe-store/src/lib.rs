@@ -131,7 +131,8 @@ pub use shares::{
 };
 pub use study::{
     compute_figures, find_study, run_study, run_study_with, CaseInput, CaseRecord, CaseStatus,
-    Counts, Figure, FigureKind, Range, StudyDef, StudyRun, Yardstick, METHOD, STUDIES,
+    Counts, Figure, FigureKind, Range, StudyDef, StudyRun, Yardstick, MAX_CLUSTER_SHARE, METHOD,
+    METHOD_V2, STUDIES,
 };
 
 /// The database connection type, re-exported so callers need no driver dependency.

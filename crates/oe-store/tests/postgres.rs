@@ -90,7 +90,8 @@ fn migrate_is_idempotent() {
             "0025_issuer_directory",
             "0026_f13_members",
             "0027_nport",
-            "0028_studies"
+            "0028_studies",
+            "0029_study_clusters"
         ]
     );
     assert!(
@@ -3852,5 +3853,20 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
         .unwrap()
         .get(0);
     assert_eq!(runs, 3);
+    // Every study's population query runs on this schema; method@2 studies
+    // store their cluster unit.
+    for d in oe_store::STUDIES {
+        let run = oe_store::run_study_with(&mut s.client, d, 50)
+            .unwrap_or_else(|e| panic!("{}: {e}", d.id()));
+        let unit: Option<String> = s
+            .client
+            .query_one(
+                "SELECT cluster FROM study_run WHERE run_id = $1",
+                &[&run.run_id],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(unit.as_deref(), d.cluster, "{}", d.id());
+    }
     s.finish();
 }

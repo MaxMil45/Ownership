@@ -61,3 +61,27 @@ figures. Observations about the method, not the results:
 * Next studies from the roadmap list (new 13Ds by Item 4 intent, members of Congress by committee, 13F new
   positions by manager type) need their own specs first, committed before running.
 * Study pages in the web app and the rule review are not part of this step.
+
+## Addendum 1 (2026-12-04): `method@2` and the last three first studies
+
+* **`method@2`** (`studies/method.v2.md`, committed with the three specs below in `39b9407` before any of them
+  ran): each spec names a cluster (company, member of Congress, 13F manager); ranges come from a two-way bootstrap
+  (months and clusters picked independently, a case weighs months × cluster picks, weighted medians and shares);
+  ranges need 30 measured cases from 10 clusters; a finding also needs the largest cluster to hold at most 20% of
+  the group (for a contrast, of each group), otherwise the report says "concentrated". Point figures are as in
+  `method@1`. The five `@1` studies are unchanged: their figures after this change are identical to before.
+* **Code:** `StudyDef.cluster`, `compute_figures(.., two_way)`, `Figure.{clusters, top_cluster_share,
+  is_finding, is_concentrated}`, `weighted_median`, migration `0029_study_clusters` (`study_run.cluster`,
+  `study_figure.clusters`/`top_cluster_share`, `study_case.cluster`); reports of `@2` studies carry a Clusters
+  table instead of the `@1` diagnostic; `cases.csv` and `figures.csv` gained the cluster columns. The DB test runs
+  every study's population query on the test schema.
+* **Studies:** `activist.new_13d_by_intent@1` (Item 4 text sorted by a word rule tried on the texts alone: about
+  30 of 40 read by hand clearly right), `official.trade_by_committee@1` (House trades made public from 2025-02-01
+  against the one committee snapshot, with a committee-to-SIC list written from jurisdictions),
+  `fund.new_position_by_manager@1` (lines in the 13F that made the position public: under 50, 50-499, 500+).
+* **First runs** (prices to 2026-11-24; 16 s, 13 s, 51 s; a repeat run gave identical figures): no finding in any
+  of the three. Observations about the method: the 13D study has 11 entry months and 369 measured cases (most
+  deal and insider filers have no price series: SPACs, foreign and new issuers), so its ranges are very wide; in
+  the Congress study the guard did its job: `buy_oversees` is 19 members with one holding 40.1% of the cases,
+  `sale_oversees` 21 members (29.9%), `buy_unknown` 8 members (91.5%, too few to read); the 13F study is spread
+  over 957 / 952 / 287 managers with no manager above 6.1%.

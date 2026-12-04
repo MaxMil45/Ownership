@@ -1,5 +1,6 @@
 //! Evidence studies (roadmap Phase 4): the common method is
-//! `studies/method.v1.md`, each study's question, groups and contrasts are in
+//! `studies/method.v1.md` (`method@2` adds a cluster guard,
+//! `studies/method.v2.md`), each study's question, groups and contrasts are in
 //! `studies/specs/<name>.v<N>.md`. The specs are compiled in, so a run records
 //! the SHA-256 of the exact text it followed.
 //!
@@ -21,6 +22,15 @@ use crate::rows::copy_field;
 pub const METHOD: &str = "method@1";
 /// Its text (`studies/method.v1.md`).
 pub const METHOD_SPEC: &str = include_str!("../../../studies/method.v1.md");
+/// `method@2`: `method@1` plus a two-way (month × cluster) bootstrap and a
+/// concentration rule.
+pub const METHOD_V2: &str = "method@2";
+/// Its text (`studies/method.v2.md`).
+pub const METHOD_V2_SPEC: &str = include_str!("../../../studies/method.v2.md");
+/// method@2: ranges need this many distinct clusters among the measured cases.
+pub const MIN_CLUSTERS: usize = 10;
+/// method@2: no finding when one cluster holds more of a group's measured cases.
+pub const MAX_CLUSTER_SHARE: f64 = 0.20;
 /// Bootstrap draws per figure (method@1).
 pub const DRAWS: usize = 2000;
 /// Groups with fewer measured cases get no ranges (method@1).
@@ -39,8 +49,12 @@ pub struct StudyDef {
     pub groups: &'static [&'static str],
     /// Declared contrasts (a − b, median matched excess at 252 days).
     pub contrasts: &'static [(&'static str, &'static str)],
-    /// Returns `kind, ref, grp, issuer_cik, known_on, receipt` (`$1` = the
-    /// price file's last day); `kind, ref` are the keys of `outcome`.
+    /// method@2: what a cluster is (`company`, `member`, `manager`); `None`
+    /// for method@1 studies (month bootstrap only, clusters only reported).
+    pub cluster: Option<&'static str>,
+    /// Returns `kind, ref, grp, issuer_cik, known_on, receipt` and, for
+    /// method@2 studies, `cluster` (`$1` = the price file's last day);
+    /// `kind, ref` are the keys of `outcome`.
     population: &'static str,
 }
 
@@ -64,6 +78,20 @@ impl StudyDef {
     /// The seed of the bootstrap: FNV-1a of the study id.
     pub fn seed(&self) -> u64 {
         fnv1a(&self.id())
+    }
+
+    /// Two-way bootstrap and the concentration rule (method@2).
+    pub fn two_way(&self) -> bool {
+        self.cluster.is_some()
+    }
+
+    /// The method's text.
+    pub fn method_spec(&self) -> &'static str {
+        if self.method == METHOD_V2 {
+            METHOD_V2_SPEC
+        } else {
+            METHOD_SPEC
+        }
     }
 }
 
@@ -154,6 +182,78 @@ SELECT 'event'::text AS kind, e.alert_key AS ref,
 FROM event_feed e
 WHERE e.rule_id = 'insider.plan_terminated@2' AND e.known_on <= $1";
 
+const NEW_13D_BY_INTENT: &str = "
+SELECT 'event'::text AS kind, e.alert_key AS ref,
+       CASE WHEN s.purpose_of_transaction ~* '(nominat\\w*.{0,80}(director|board|candidate)|cooperation agreement|settlement agreement|special (general )?meeting|proxy (contest|fight|solicitation)|solicit\\w* (of )?proxies|(delivered|sent|submitted) (a|an open) letter|letter to the (board|issuer|company)|dissatisfied|disappointed|board representation|replace\\w* .{0,40}(directors|board|management|chief executive)|encourag\\w* the (issuer|company|board))'
+                 THEN 'engagement'
+            WHEN s.purpose_of_transaction ~* '(business combination|merger agreement|plan of merger|in connection with the (closing|consummation|merger|acquisition|spin-?off|reorganization|initial public offering|ipo|offering|private placement)|tender offer|founder shares|sponsor|private placement|subscription agreement|securities purchase agreement|share purchase agreement|stock purchase agreement|exchange agreement|as consideration)'
+                 THEN 'deal_or_placement'
+            WHEN s.purpose_of_transaction ~* '(in (his|her) capacity as|serves? as (a |the )?(member of the board|director|officer|chief|chairman|president|ceo)|(director|officer|chairman|chief executive officer|founder) of the (issuer|company)|employment agreement|equity awards?|compensat|exercise control|controlling (shareholder|stockholder)|majority (shareholder|stockholder)|pre-ipo)'
+                 THEN 'insider_or_controller'
+            WHEN s.purpose_of_transaction IS NULL OR length(trim(s.purpose_of_transaction)) < 10
+                 THEN 'no_text'
+            ELSE 'investment_only' END AS grp,
+       e.issuer_cik, e.known_on, e.body::jsonb -> 'receipts' -> 0 ->> 'accession' AS receipt,
+       e.issuer_cik::text AS cluster
+FROM event_feed e
+LEFT JOIN schedule13_filing s ON s.accession = e.body::jsonb -> 'receipts' -> 0 ->> 'accession'
+WHERE e.rule_id = 'activist.new_13d@1' AND e.known_on <= $1";
+
+const TRADE_BY_COMMITTEE: &str = "
+WITH map (committee, lo, hi) AS (VALUES
+    ('HSAG', 100, 999), ('HSAG', 2000, 2099), ('HSAG', 2870, 2879), ('HSAG', 3523, 3523), ('HSAG', 5150, 5159),
+    ('HSAS', 3480, 3489), ('HSAS', 3720, 3732), ('HSAS', 3760, 3769), ('HSAS', 3795, 3795), ('HSAS', 3812, 3812),
+    ('HSBA', 6000, 6799),
+    ('HSIF', 1300, 1399), ('HSIF', 2830, 2836), ('HSIF', 2900, 2999), ('HSIF', 3710, 3716), ('HSIF', 3841, 3845),
+    ('HSIF', 3851, 3851), ('HSIF', 4800, 4999), ('HSIF', 7370, 7379), ('HSIF', 8000, 8099),
+    ('HSII', 800, 899), ('HSII', 1000, 1499),
+    ('HSPW', 1600, 1699), ('HSPW', 3743, 3743), ('HSPW', 4000, 4799),
+    ('HSSY', 3760, 3769), ('HSSY', 8731, 8731),
+    ('HSWM', 6324, 6324), ('HSWM', 8000, 8099),
+    ('HSHM', 7381, 7382),
+    ('HSED', 8200, 8299)
+),
+mem AS (
+    SELECT DISTINCT m.bioguide_id, coalesce(c.parent_id, c.committee_id) AS committee
+    FROM committee_membership m JOIN committee c USING (committee_id)
+    WHERE m.taken_on = (SELECT max(taken_on) FROM committee_membership)
+),
+t AS (
+    SELECT CASE WHEN h.tx_type = 'P' THEN 'official_buy' ELSE 'official_sale' END AS kind,
+           h.doc_id || '|' || h.line_no AS ref, h.issuer_cik, r.filed_on AS known_on, l.bioguide_id,
+           CASE WHEN h.tx_type = 'P' THEN 'buy' ELSE 'sale' END AS side, h.doc_id
+    FROM house_transaction h
+    JOIN house_report r USING (doc_id)
+    JOIN house_report_link l USING (doc_id)
+    WHERE h.issuer_cik IS NOT NULL AND h.tx_type IN ('P', 'S', 'S (partial)')
+      AND l.bioguide_id IS NOT NULL
+      AND r.filed_on >= DATE '2025-02-01' AND r.filed_on <= $1
+)
+SELECT t.kind, t.ref,
+       t.side || '_' || CASE
+           WHEN NOT EXISTS (SELECT 1 FROM mem WHERE mem.bioguide_id = t.bioguide_id)
+                OR sic.sic IS NULL OR sic.sic !~ '^[0-9]{1,4}$' THEN 'unknown'
+           WHEN EXISTS (SELECT 1 FROM mem JOIN map ON map.committee = mem.committee
+                        WHERE mem.bioguide_id = t.bioguide_id
+                          AND sic.sic::int BETWEEN map.lo AND map.hi) THEN 'oversees'
+           ELSE 'other' END AS grp,
+       t.issuer_cik, t.known_on, t.doc_id AS receipt, t.bioguide_id AS cluster
+FROM t
+LEFT JOIN issuer_sic sic ON sic.cik = t.issuer_cik";
+
+const NEW_POSITION_BY_MANAGER: &str = "
+SELECT 'event'::text AS kind, e.alert_key AS ref,
+       CASE WHEN n.lines < 50 THEN 'focused' WHEN n.lines < 500 THEN 'mid' ELSE 'broad' END AS grp,
+       e.issuer_cik, e.known_on, e.body::jsonb -> 'receipts' -> 0 ->> 'accession' AS receipt,
+       split_part(e.alert_key, '|', 2) AS cluster
+FROM event_feed e
+CROSS JOIN LATERAL (
+    SELECT count(*) AS lines FROM f13_holding h
+    WHERE h.accession = e.body::jsonb -> 'receipts' -> 0 ->> 'accession'
+      AND h.share_type = 'SH' AND h.put_call IS NULL
+) n
+WHERE e.rule_id = 'fund.new_position@1' AND e.known_on <= $1";
+
 /// Every study `oe study` knows, in the order of the roadmap.
 pub static STUDIES: &[StudyDef] = &[
     StudyDef {
@@ -170,6 +270,7 @@ pub static STUDIES: &[StudyDef] = &[
             "other",
         ],
         contrasts: &[("ceo", "director"), ("cfo", "director")],
+        cluster: None,
         population: BUY_BY_ROLE,
     },
     StudyDef {
@@ -179,6 +280,7 @@ pub static STUDIES: &[StudyDef] = &[
         spec: include_str!("../../../studies/specs/insider.buy_by_size.v1.md"),
         groups: &["under_25k", "25k_100k", "100k_1m", "1m_plus", "unknown"],
         contrasts: &[("1m_plus", "under_25k")],
+        cluster: None,
         population: BUY_BY_SIZE,
     },
     StudyDef {
@@ -188,6 +290,7 @@ pub static STUDIES: &[StudyDef] = &[
         spec: include_str!("../../../studies/specs/insider.cluster_buy_by_buyers.v1.md"),
         groups: &["3", "4", "5_to_9", "10_plus"],
         contrasts: &[("5_to_9", "3")],
+        cluster: None,
         population: CLUSTER_BY_BUYERS,
     },
     StudyDef {
@@ -197,6 +300,7 @@ pub static STUDIES: &[StudyDef] = &[
         spec: include_str!("../../../studies/specs/insider.planned_sale_first_vs_routine.v1.md"),
         groups: &["first_in_year", "some_history", "routine"],
         contrasts: &[("first_in_year", "routine")],
+        cluster: None,
         population: PLANNED_FIRST_VS_ROUTINE,
     },
     StudyDef {
@@ -210,7 +314,54 @@ pub static STUDIES: &[StudyDef] = &[
             "adoption_unknown",
         ],
         contrasts: &[("within_cooling_off", "after_cooling_off")],
+        cluster: None,
         population: PLAN_ENDED_COOLING_OFF,
+    },
+    StudyDef {
+        name: "activist.new_13d_by_intent",
+        version: 1,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/activist.new_13d_by_intent.v1.md"),
+        groups: &[
+            "engagement",
+            "deal_or_placement",
+            "insider_or_controller",
+            "investment_only",
+            "no_text",
+        ],
+        contrasts: &[("engagement", "investment_only")],
+        cluster: Some("company"),
+        population: NEW_13D_BY_INTENT,
+    },
+    StudyDef {
+        name: "official.trade_by_committee",
+        version: 1,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/official.trade_by_committee.v1.md"),
+        groups: &[
+            "buy_oversees",
+            "buy_other",
+            "buy_unknown",
+            "sale_oversees",
+            "sale_other",
+            "sale_unknown",
+        ],
+        contrasts: &[
+            ("buy_oversees", "buy_other"),
+            ("sale_oversees", "sale_other"),
+        ],
+        cluster: Some("member"),
+        population: TRADE_BY_COMMITTEE,
+    },
+    StudyDef {
+        name: "fund.new_position_by_manager",
+        version: 1,
+        method: METHOD_V2,
+        spec: include_str!("../../../studies/specs/fund.new_position_by_manager.v1.md"),
+        groups: &["focused", "mid", "broad"],
+        contrasts: &[("focused", "broad")],
+        cluster: Some("manager"),
+        population: NEW_POSITION_BY_MANAGER,
     },
 ];
 
@@ -261,6 +412,8 @@ pub struct CaseInput {
     /// Size band at entry (`micro`, `small`, `mid`, `large`, `unknown`).
     pub band: Option<String>,
     pub sic: Option<String>,
+    /// method@2 cluster key (company, member, manager); `None` = its own.
+    pub cluster: Option<String>,
     pub r252: Option<f64>,
     pub x252: Option<f64>,
     pub r63: Option<f64>,
@@ -458,6 +611,32 @@ pub struct Figure {
     /// Of the cases that ended: median 63-day return, where it exists.
     pub ended_median_r63: Option<f64>,
     pub ended_r63_n: u64,
+    /// Distinct clusters among the cases with a matched excess (for a
+    /// contrast: the smaller of its two groups).
+    pub clusters: u64,
+    /// The largest cluster's share of those cases (for a contrast: the larger
+    /// of its two groups).
+    pub top_cluster_share: Option<f64>,
+}
+
+impl Figure {
+    /// A finding: the adjusted range leaves out zero and, under method@2,
+    /// no cluster holds more than 20% of the cases.
+    pub fn is_finding(&self, two_way: bool) -> bool {
+        self.m_range.is_some_and(|r| r.adjusted_excludes_zero())
+            && (!two_way
+                || self
+                    .top_cluster_share
+                    .is_some_and(|t| t <= MAX_CLUSTER_SHARE))
+    }
+
+    /// method@2: the adjusted range leaves out zero but one cluster holds
+    /// more than 20% of the cases.
+    pub fn is_concentrated(&self, two_way: bool) -> bool {
+        two_way
+            && self.m_range.is_some_and(|r| r.adjusted_excludes_zero())
+            && !self.is_finding(two_way)
+    }
 }
 
 /// SplitMix64: small, seeded, the same everywhere.
@@ -509,9 +688,111 @@ fn range_of(mut draws: Vec<f64>, k: usize) -> Option<Range> {
     })
 }
 
-/// Every figure of a study (method@1): per group at 252 and 63 days, then
-/// the contrasts at 252 days. Groups found in the cases but not declared are
-/// reported after the declared ones, never dropped.
+/// Weighted median of values sorted ascending (`w` parallel); with every
+/// weight 1 it is the plain median. `None` when the weights sum to zero.
+fn weighted_median(sorted: &[f64], w: &[u32]) -> Option<f64> {
+    let total: u64 = w.iter().map(|&w| u64::from(w)).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut cum: u64 = 0;
+    for (i, &wi) in w.iter().enumerate() {
+        if wi == 0 {
+            continue;
+        }
+        cum += u64::from(wi);
+        if cum * 2 > total {
+            return Some(sorted[i]);
+        }
+        if cum * 2 == total {
+            let next = (i + 1..sorted.len()).find(|&j| w[j] > 0)?;
+            return Some((sorted[i] + sorted[next]) / 2.0);
+        }
+    }
+    None
+}
+
+/// Per group: the cases with a matched excess as (m, month index, cluster
+/// index), sorted by m, for the two-way bootstrap.
+type Members = Vec<(f64, usize, usize)>;
+
+/// The two-way bootstrap of method@2: per draw, months and clusters are
+/// picked with replacement; a case weighs (month picks) × (cluster picks).
+/// Returns per group the draws of the median and of the share above zero,
+/// and per contrast the draws of the difference of medians.
+#[allow(clippy::type_complexity)]
+fn two_way_draws(
+    members: &[Members],
+    n_months: usize,
+    n_clusters: usize,
+    enough: &[bool],
+    pairs: &[(usize, usize)],
+    draws: usize,
+    seed: u64,
+) -> (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let g_n = members.len();
+    let mut med = vec![Vec::new(); g_n];
+    let mut share = vec![Vec::new(); g_n];
+    let mut diff = vec![Vec::new(); pairs.len()];
+    if n_months == 0 || n_clusters == 0 {
+        return (med, share, diff);
+    }
+    let values: Vec<Vec<f64>> = members
+        .iter()
+        .map(|m| m.iter().map(|c| c.0).collect())
+        .collect();
+    let mut rng = Rng(seed);
+    let mut month_w = vec![0u32; n_months];
+    let mut cluster_w = vec![0u32; n_clusters];
+    let mut w: Vec<u32> = Vec::new();
+    let mut this_draw = vec![f64::NAN; g_n];
+    for _ in 0..draws {
+        month_w.iter_mut().for_each(|v| *v = 0);
+        cluster_w.iter_mut().for_each(|v| *v = 0);
+        for _ in 0..n_months {
+            month_w[rng.below(n_months)] += 1;
+        }
+        for _ in 0..n_clusters {
+            cluster_w[rng.below(n_clusters)] += 1;
+        }
+        for g in 0..g_n {
+            this_draw[g] = f64::NAN;
+            if !enough[g] {
+                continue;
+            }
+            w.clear();
+            let mut total: u64 = 0;
+            let mut above: u64 = 0;
+            for &(m, mo, cl) in &members[g] {
+                let wi = month_w[mo] * cluster_w[cl];
+                w.push(wi);
+                total += u64::from(wi);
+                if m > 0.0 {
+                    above += u64::from(wi);
+                }
+            }
+            if total == 0 {
+                continue;
+            }
+            share[g].push(above as f64 / total as f64);
+            if let Some(m) = weighted_median(&values[g], &w) {
+                med[g].push(m);
+                this_draw[g] = m;
+            }
+        }
+        for (i, &(a, b)) in pairs.iter().enumerate() {
+            diff[i].push(this_draw[a] - this_draw[b]);
+        }
+    }
+    (med, share, diff)
+}
+
+/// Every figure of a study: per group at 252 and 63 days, then the
+/// contrasts at 252 days. Groups found in the cases but not declared are
+/// reported after the declared ones, never dropped. `two_way` selects
+/// method@2's month × cluster bootstrap and its cluster minimum; otherwise
+/// method@1's month bootstrap.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_figures(
     groups: &[&str],
     contrasts: &[(&str, &str)],
@@ -520,6 +801,7 @@ pub fn compute_figures(
     draws: usize,
     seed: u64,
     k: usize,
+    two_way: bool,
 ) -> Vec<Figure> {
     let mut names: Vec<String> = groups.iter().map(|g| g.to_string()).collect();
     for c in cases {
@@ -543,6 +825,8 @@ pub fn compute_figures(
         let mut ended63: Vec<Vec<f64>> = vec![Vec::new(); g_n];
         // month -> per group m values
         let mut by_month: BTreeMap<String, Vec<Vec<f64>>> = BTreeMap::new();
+        // per group: (m, month, cluster) of the cases with a matched excess
+        let mut keyed: Vec<Vec<(f64, String, String)>> = vec![Vec::new(); g_n];
         for c in cases {
             let g = index[c.group.as_str()];
             let n = &mut counts[g];
@@ -575,6 +859,11 @@ pub fn compute_figures(
                         Some(cell) => {
                             let m = x - cell;
                             ms[g].push(m);
+                            let cluster = match &c.cluster {
+                                Some(k) => format!("k:{k}"),
+                                None => format!("case:{g}:{}", keyed[g].len()),
+                            };
+                            keyed[g].push((m, month.to_string(), cluster));
                             by_month
                                 .entry(month.to_string())
                                 .or_insert_with(|| vec![Vec::new(); g_n])[g]
@@ -585,9 +874,82 @@ pub fn compute_figures(
                 }
             }
         }
-        // Bootstrap by entry month.
+        // Clusters per group: how many, and the largest one's share.
+        let cluster_stats: Vec<(u64, Option<f64>)> = keyed
+            .iter()
+            .map(|cases| {
+                let mut n: HashMap<&str, usize> = HashMap::new();
+                for (_, _, k) in cases {
+                    *n.entry(k.as_str()).or_default() += 1;
+                }
+                let top = n.values().max().copied();
+                (
+                    n.len() as u64,
+                    top.map(|t| t as f64 / cases.len().max(1) as f64),
+                )
+            })
+            .collect();
+        let enough: Vec<bool> = ms
+            .iter()
+            .zip(&cluster_stats)
+            .map(|(v, (cl, _))| {
+                v.len() >= MIN_FOR_RANGES && (!two_way || *cl as usize >= MIN_CLUSTERS)
+            })
+            .collect();
+        let pairs: Vec<(usize, usize)> = if horizon == 252 {
+            contrasts
+                .iter()
+                .map(|(a, b)| (index[a], index[b]))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if two_way {
+            let mut month_ix: HashMap<String, usize> = HashMap::new();
+            let mut cluster_ix: HashMap<String, usize> = HashMap::new();
+            let mut members: Vec<Members> = vec![Vec::new(); g_n];
+            for (g, cases) in keyed.iter().enumerate() {
+                for (m, month, cl) in cases {
+                    let n = month_ix.len();
+                    let mo = *month_ix.entry(month.clone()).or_insert(n);
+                    let n = cluster_ix.len();
+                    let ci = *cluster_ix.entry(cl.clone()).or_insert(n);
+                    members[g].push((*m, mo, ci));
+                }
+                members[g].sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+            let (meds, shares, diffs) = two_way_draws(
+                &members,
+                month_ix.len(),
+                cluster_ix.len(),
+                &enough,
+                &pairs,
+                draws,
+                seed ^ u64::from(horizon),
+            );
+            push_figures(
+                &mut out,
+                &names,
+                horizon,
+                &counts,
+                &mut ms,
+                &mut xs,
+                &mut rs,
+                &mut sectors,
+                &mut ended63,
+                &enough,
+                &cluster_stats,
+                meds,
+                shares,
+                diffs,
+                contrasts,
+                &pairs,
+                k,
+            );
+            continue;
+        }
+        // Bootstrap by entry month (method@1).
         let months: Vec<&Vec<Vec<f64>>> = by_month.values().collect();
-        let enough: Vec<bool> = ms.iter().map(|v| v.len() >= MIN_FOR_RANGES).collect();
         let mut med_draws: Vec<Vec<f64>> = vec![Vec::new(); g_n];
         let mut share_draws: Vec<Vec<f64>> = vec![Vec::new(); g_n];
         let mut contrast_draws: Vec<Vec<f64>> = vec![Vec::new(); contrasts.len()];
@@ -625,72 +987,120 @@ pub fn compute_figures(
                 }
             }
         }
-        let mut medians: Vec<Option<f64>> = Vec::with_capacity(g_n);
-        for g in 0..g_n {
-            let m = median(&mut ms[g]);
-            medians.push(m);
-            out.push(Figure {
-                kind: FigureKind::Group,
-                grp: names[g].clone(),
-                horizon,
-                counts: counts[g],
-                median_m: m,
-                m_range: if enough[g] {
-                    range_of(std::mem::take(&mut med_draws[g]), k)
-                } else {
-                    None
-                },
-                share_beat: share_above_zero(&ms[g]),
-                share_range: if enough[g] {
-                    range_of(std::mem::take(&mut share_draws[g]), k)
-                } else {
-                    None
-                },
-                median_x: median(&mut xs[g]),
-                median_r: median(&mut rs[g]),
-                median_sector_m: median(&mut sectors[g]),
-                sector_n: sectors[g].len() as u64,
-                ended_median_r63: median(&mut ended63[g]),
-                ended_r63_n: ended63[g].len() as u64,
-            });
-        }
-        if horizon == 252 {
-            for (i, (a, b)) in contrasts.iter().enumerate() {
-                let (ia, ib) = (index[a], index[b]);
-                let both = enough[ia] && enough[ib];
-                let mut c = counts[ia];
-                let cb = counts[ib];
-                c.population += cb.population;
-                c.no_series += cb.no_series;
-                c.no_entry += cb.no_entry;
-                c.too_recent += cb.too_recent;
-                c.ended += cb.ended;
-                c.measured += cb.measured;
-                c.no_cell += cb.no_cell;
-                out.push(Figure {
-                    kind: FigureKind::Contrast,
-                    grp: format!("{a} - {b}"),
-                    horizon,
-                    counts: c,
-                    median_m: medians[ia].zip(medians[ib]).map(|(x, y)| x - y),
-                    m_range: if both {
-                        range_of(std::mem::take(&mut contrast_draws[i]), k)
-                    } else {
-                        None
-                    },
-                    share_beat: None,
-                    share_range: None,
-                    median_x: None,
-                    median_r: None,
-                    median_sector_m: None,
-                    sector_n: 0,
-                    ended_median_r63: None,
-                    ended_r63_n: 0,
-                });
-            }
-        }
+        push_figures(
+            &mut out,
+            &names,
+            horizon,
+            &counts,
+            &mut ms,
+            &mut xs,
+            &mut rs,
+            &mut sectors,
+            &mut ended63,
+            &enough,
+            &cluster_stats,
+            med_draws,
+            share_draws,
+            contrast_draws,
+            contrasts,
+            &pairs,
+            k,
+        );
     }
     out
+}
+
+/// The figures of one horizon from the collected values and draws.
+#[allow(clippy::too_many_arguments)]
+fn push_figures(
+    out: &mut Vec<Figure>,
+    names: &[String],
+    horizon: u32,
+    counts: &[Counts],
+    ms: &mut [Vec<f64>],
+    xs: &mut [Vec<f64>],
+    rs: &mut [Vec<f64>],
+    sectors: &mut [Vec<f64>],
+    ended63: &mut [Vec<f64>],
+    enough: &[bool],
+    cluster_stats: &[(u64, Option<f64>)],
+    mut med_draws: Vec<Vec<f64>>,
+    mut share_draws: Vec<Vec<f64>>,
+    mut contrast_draws: Vec<Vec<f64>>,
+    contrasts: &[(&str, &str)],
+    pairs: &[(usize, usize)],
+    k: usize,
+) {
+    let g_n = names.len();
+    let mut medians: Vec<Option<f64>> = Vec::with_capacity(g_n);
+    for g in 0..g_n {
+        let m = median(&mut ms[g]);
+        medians.push(m);
+        out.push(Figure {
+            kind: FigureKind::Group,
+            grp: names[g].clone(),
+            horizon,
+            counts: counts[g],
+            median_m: m,
+            m_range: if enough[g] {
+                range_of(std::mem::take(&mut med_draws[g]), k)
+            } else {
+                None
+            },
+            share_beat: share_above_zero(&ms[g]),
+            share_range: if enough[g] {
+                range_of(std::mem::take(&mut share_draws[g]), k)
+            } else {
+                None
+            },
+            median_x: median(&mut xs[g]),
+            median_r: median(&mut rs[g]),
+            median_sector_m: median(&mut sectors[g]),
+            sector_n: sectors[g].len() as u64,
+            ended_median_r63: median(&mut ended63[g]),
+            ended_r63_n: ended63[g].len() as u64,
+            clusters: cluster_stats[g].0,
+            top_cluster_share: cluster_stats[g].1,
+        });
+    }
+    for (i, ((a, b), &(ia, ib))) in contrasts.iter().zip(pairs).enumerate() {
+        let both = enough[ia] && enough[ib];
+        let mut c = counts[ia];
+        let cb = counts[ib];
+        c.population += cb.population;
+        c.no_series += cb.no_series;
+        c.no_entry += cb.no_entry;
+        c.too_recent += cb.too_recent;
+        c.ended += cb.ended;
+        c.measured += cb.measured;
+        c.no_cell += cb.no_cell;
+        let top = match (cluster_stats[ia].1, cluster_stats[ib].1) {
+            (Some(x), Some(y)) => Some(x.max(y)),
+            _ => None,
+        };
+        out.push(Figure {
+            kind: FigureKind::Contrast,
+            grp: format!("{a} - {b}"),
+            horizon,
+            counts: c,
+            median_m: medians[ia].zip(medians[ib]).map(|(x, y)| x - y),
+            m_range: if both {
+                range_of(std::mem::take(&mut contrast_draws[i]), k)
+            } else {
+                None
+            },
+            share_beat: None,
+            share_range: None,
+            median_x: None,
+            median_r: None,
+            median_sector_m: None,
+            sector_n: 0,
+            ended_median_r63: None,
+            ended_r63_n: 0,
+            clusters: cluster_stats[ia].0.min(cluster_stats[ib].0),
+            top_cluster_share: top,
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -709,6 +1119,8 @@ pub struct CaseRecord {
     pub status: CaseStatus,
     pub size_band: Option<String>,
     pub receipt: Option<String>,
+    /// method@2 cluster key (company CIK, Bioguide id, manager CIK).
+    pub cluster: Option<String>,
 }
 
 /// The result of `run_study`.
@@ -723,6 +1135,8 @@ pub struct StudyRun {
     pub draws: usize,
     pub seed: u64,
     pub comparisons: usize,
+    /// method@2: the study's cluster unit.
+    pub cluster: Option<String>,
     pub seconds: f64,
     pub figures: Vec<Figure>,
     pub cases: Vec<CaseRecord>,
@@ -789,7 +1203,7 @@ SELECT p.kind, p.ref, p.grp, p.issuer_cik, p.known_on::text, p.receipt,
        coalesce(o.entry_day <= $1::text::date - 92, false),
        o.r252, o.x252, o.r63, o.x63, to_char(o.entry_day, 'YYYY-MM'),
        CASE WHEN o.entry_day IS NULL OR en.close IS NULL THEN NULL ELSE {SIZE_BAND} END,
-       sic.sic
+       sic.sic, {cluster}
 FROM pop p
 LEFT JOIN issuer_price_series ips ON ips.issuer_cik = p.issuer_cik AND ips.status = 'ok'
 LEFT JOIN outcome o ON o.kind = p.kind AND o.ref = p.ref
@@ -799,6 +1213,11 @@ LEFT JOIN issuer_sic sic ON sic.cik = p.issuer_cik
 ORDER BY p.kind, p.ref",
         pop = def.population.replace("$1", "$1::text::date"),
         shares = shares_lateral("p.issuer_cik", "p.known_on"),
+        cluster = if def.two_way() {
+            "p.cluster::text"
+        } else {
+            "NULL::text"
+        },
     );
     let rows = client.query(&sql, &[&price_end])?;
     Ok(rows
@@ -818,6 +1237,7 @@ ORDER BY p.kind, p.ref",
                 month: r.get(14),
                 band: r.get(15),
                 sic: r.get(16),
+                cluster: r.get(17),
             };
             let record = CaseRecord {
                 grp: input.group.clone(),
@@ -829,6 +1249,7 @@ ORDER BY p.kind, p.ref",
                 status: input.status(252),
                 size_band: input.band.clone(),
                 receipt: r.get(5),
+                cluster: input.cluster.clone(),
             };
             LoadedCase { input, record }
         })
@@ -871,7 +1292,16 @@ pub fn run_study_with(
     let inputs: Vec<CaseInput> = loaded.iter().map(|c| c.input.clone()).collect();
     let k = def.comparisons();
     let seed = def.seed();
-    let figures = compute_figures(def.groups, def.contrasts, &inputs, &yard, draws, seed, k);
+    let figures = compute_figures(
+        def.groups,
+        def.contrasts,
+        &inputs,
+        &yard,
+        draws,
+        seed,
+        k,
+        def.two_way(),
+    );
     let cases: Vec<CaseRecord> = loaded.into_iter().map(|c| c.record).collect();
     let seconds = started.elapsed().as_secs_f64();
 
@@ -879,8 +1309,8 @@ pub fn run_study_with(
     let run_id: i64 = tx
         .query_one(
             "INSERT INTO study_run (study_id, method, spec_sha256, ledger_date, price_end, draws, seed,
-                                    comparisons, seconds)
-             VALUES ($1, $2, $3, $4::text::date, $5::text::date, $6, $7, $8, $9) RETURNING run_id",
+                                    comparisons, seconds, cluster)
+             VALUES ($1, $2, $3, $4::text::date, $5::text::date, $6, $7, $8, $9, $10) RETURNING run_id",
             &[
                 &def.id(),
                 &def.method,
@@ -891,6 +1321,7 @@ pub fn run_study_with(
                 &(seed as i64),
                 &(k as i32),
                 &seconds,
+                &def.cluster,
             ],
         )?
         .get(0);
@@ -908,9 +1339,9 @@ pub fn run_study_with(
             "INSERT INTO study_figure (run_id, kind, grp, horizon, population, no_series, no_entry,
                  too_recent, ended, measured, no_cell, median_m, m_lo, m_hi, m_adj_lo, m_adj_hi,
                  share_beat, share_lo, share_hi, share_adj_lo, share_adj_hi, median_x, median_r,
-                 median_sector_m, sector_n, ended_median_r63, ended_r63_n)
+                 median_sector_m, sector_n, ended_median_r63, ended_r63_n, clusters, top_cluster_share)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
-                     $23,$24,$25,$26,$27)",
+                     $23,$24,$25,$26,$27,$28,$29)",
             &[
                 &run_id,
                 &kind,
@@ -939,6 +1370,8 @@ pub fn run_study_with(
                 &(f.sector_n as i64),
                 &f.ended_median_r63,
                 &(f.ended_r63_n as i64),
+                &(f.clusters as i64),
+                &f.top_cluster_share,
             ],
         )?;
     }
@@ -950,7 +1383,7 @@ pub fn run_study_with(
         use std::io::Write as _;
         let mut w = tx.copy_in(
             "COPY study_case (run_id, grp, kind, ref, issuer_cik, known_on, entry_day, status,
-                              size_band, receipt) FROM STDIN",
+                              size_band, receipt, cluster) FROM STDIN",
         )?;
         let opt = |v: &Option<String>| v.as_deref().map_or("\\N".to_string(), copy_field);
         let mut line = String::new();
@@ -958,7 +1391,7 @@ pub fn run_study_with(
             line.clear();
             let _ = writeln!(
                 line,
-                "{run_id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{run_id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 copy_field(&c.grp),
                 copy_field(&c.kind),
                 copy_field(&c.reference),
@@ -968,6 +1401,7 @@ pub fn run_study_with(
                 c.status.as_str(),
                 opt(&c.size_band),
                 opt(&c.receipt),
+                opt(&c.cluster),
             );
             w.write_all(line.as_bytes())?;
         }
@@ -984,6 +1418,7 @@ pub fn run_study_with(
         draws,
         seed,
         comparisons: k,
+        cluster: def.cluster.map(str::to_string),
         seconds,
         figures,
         cases,
@@ -1004,6 +1439,7 @@ mod tests {
             month: Some(month.into()),
             band: Some("small".into()),
             sic: Some("3570".into()),
+            cluster: None,
             r252: Some(x + 0.05),
             x252: Some(x),
             r63: Some(x / 4.0),
@@ -1028,7 +1464,17 @@ mod tests {
     #[test]
     fn every_spec_names_its_study_and_method() {
         assert!(METHOD_SPEC.contains(&format!("`{METHOD}`")));
+        assert!(METHOD_V2_SPEC.contains(&format!("`{METHOD_V2}`")));
         for d in STUDIES {
+            assert!(d.method == METHOD || d.method == METHOD_V2, "{}", d.name);
+            assert_eq!(d.two_way(), d.method == METHOD_V2, "{}", d.name);
+            if let Some(c) = d.cluster {
+                assert!(
+                    d.spec.contains("**Cluster:**") && d.spec.contains(c),
+                    "{}: the spec names its cluster",
+                    d.name
+                );
+            }
             let first = d.spec.lines().next().unwrap_or("");
             assert_eq!(first, format!("# Study `{}`", d.id()), "{}", d.name);
             assert!(
@@ -1155,8 +1601,8 @@ mod tests {
 
         let groups = ["good", "plain", "empty"];
         let contrasts = [("good", "plain")];
-        let a = compute_figures(&groups, &contrasts, &cases, &y, 500, 42, 4);
-        let b = compute_figures(&groups, &contrasts, &cases, &y, 500, 42, 4);
+        let a = compute_figures(&groups, &contrasts, &cases, &y, 500, 42, 4, false);
+        let b = compute_figures(&groups, &contrasts, &cases, &y, 500, 42, 4, false);
         assert_eq!(a, b, "same input and seed, same figures");
 
         let good = a
@@ -1198,7 +1644,7 @@ mod tests {
         );
 
         // Another seed moves the ranges a little, not the medians.
-        let other = compute_figures(&groups, &contrasts, &cases, &y, 500, 7, 4);
+        let other = compute_figures(&groups, &contrasts, &cases, &y, 500, 7, 4, false);
         let g2 = other
             .iter()
             .find(|f| f.grp == "good" && f.horizon == 252)
@@ -1212,12 +1658,113 @@ mod tests {
         let cases: Vec<CaseInput> = (0..10)
             .map(|i| case(if i < 5 { "a" } else { "surprise" }, "2020-01", 0.1))
             .collect();
-        let f = compute_figures(&["a"], &[], &cases, &y, 200, 1, 1);
+        let f = compute_figures(&["a"], &[], &cases, &y, 200, 1, 1, false);
         let a = f.iter().find(|x| x.grp == "a" && x.horizon == 252).unwrap();
         assert!(a.median_m.is_some() && a.m_range.is_none() && a.share_range.is_none());
         assert!(
             f.iter().any(|x| x.grp == "surprise"),
             "an undeclared group is reported"
         );
+    }
+
+    #[test]
+    fn weighted_median_is_the_median_with_unit_weights() {
+        let v = [1.0, 2.0, 3.0, 4.0];
+        assert_eq!(weighted_median(&v, &[1, 1, 1, 1]), Some(2.5));
+        assert_eq!(weighted_median(&v[..3], &[1, 1, 1]), Some(2.0));
+        assert_eq!(weighted_median(&v, &[0, 0, 3, 1]), Some(3.0));
+        assert_eq!(weighted_median(&v, &[1, 0, 0, 1]), Some(2.5));
+        assert_eq!(weighted_median(&v, &[0, 0, 0, 0]), None);
+    }
+
+    fn months60() -> Vec<String> {
+        (1..=60)
+            .map(|i| format!("{}-{:02}", 2015 + (i - 1) / 12, (i - 1) % 12 + 1))
+            .collect()
+    }
+
+    #[test]
+    fn one_cluster_cannot_make_a_finding_under_method_2() {
+        let months = months60();
+        let mrefs: Vec<&str> = months.iter().map(|s| s.as_str()).collect();
+        let y = flat_yardstick(&mrefs);
+        let mut cases = Vec::new();
+        for (i, m) in months.iter().enumerate() {
+            for j in 0..5 {
+                let noise = ((i * 7 + j * 13) % 11) as f64 / 100.0 - 0.05;
+                // three of five cases a month are one company that did well
+                let (x, cl) = if j < 3 {
+                    (0.30 + noise, "A".to_string())
+                } else {
+                    (noise, format!("c{i}-{j}"))
+                };
+                let mut c = case("dom", m, x);
+                c.cluster = Some(cl);
+                cases.push(c);
+            }
+        }
+        let one = compute_figures(&["dom"], &[], &cases, &y, 500, 3, 1, false);
+        let two = compute_figures(&["dom"], &[], &cases, &y, 500, 3, 1, true);
+        let f1 = one.iter().find(|f| f.horizon == 252).unwrap();
+        let f2 = two.iter().find(|f| f.horizon == 252).unwrap();
+        assert_eq!(f1.median_m, f2.median_m, "point figures do not change");
+        assert!((f2.top_cluster_share.unwrap() - 0.6).abs() < 1e-9);
+        assert_eq!(f2.clusters, 121);
+        let (r1, r2) = (f1.m_range.unwrap(), f2.m_range.unwrap());
+        assert!(r1.adjusted_excludes_zero(), "month bootstrap alone: {r1:?}");
+        assert!(
+            r2.adj_hi - r2.adj_lo > r1.adj_hi - r1.adj_lo,
+            "the cluster draw widens the range: {r1:?} {r2:?}"
+        );
+        assert!(!f2.is_finding(true));
+        assert!(f1.is_finding(false), "method@1 rule unchanged");
+    }
+
+    #[test]
+    fn method_2_needs_ten_clusters_for_ranges() {
+        let months = months60();
+        let mrefs: Vec<&str> = months.iter().map(|s| s.as_str()).collect();
+        let y = flat_yardstick(&mrefs);
+        let cases: Vec<CaseInput> = months
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut c = case("few", m, 0.1);
+                c.cluster = Some(format!("k{}", i % 5));
+                c
+            })
+            .collect();
+        let one = compute_figures(&["few"], &[], &cases, &y, 200, 1, 1, false);
+        let two = compute_figures(&["few"], &[], &cases, &y, 200, 1, 1, true);
+        let at = |f: &[Figure]| f.iter().find(|f| f.horizon == 252).unwrap().m_range;
+        assert!(at(&one).is_some());
+        assert!(at(&two).is_none(), "5 clusters: too few to read");
+        let f = two.iter().find(|f| f.horizon == 252).unwrap();
+        assert_eq!((f.clusters, f.counts.measured), (5, 60));
+    }
+
+    #[test]
+    fn two_way_draws_are_deterministic() {
+        let months = months60();
+        let mrefs: Vec<&str> = months.iter().map(|s| s.as_str()).collect();
+        let y = flat_yardstick(&mrefs);
+        let mut cases = Vec::new();
+        for (i, m) in months.iter().enumerate() {
+            for j in 0..4 {
+                let noise = ((i * 5 + j * 3) % 13) as f64 / 100.0 - 0.06;
+                for g in ["a", "b"] {
+                    let mut c = case(g, m, noise + if g == "a" { 0.05 } else { 0.0 });
+                    c.cluster = Some(format!("{g}{}", (i + j) % 40));
+                    cases.push(c);
+                }
+            }
+        }
+        let run = || compute_figures(&["a", "b"], &[("a", "b")], &cases, &y, 300, 9, 3, true);
+        assert_eq!(run(), run());
+        let c = run()
+            .into_iter()
+            .find(|f| f.kind == FigureKind::Contrast)
+            .unwrap();
+        assert!(c.m_range.is_some() && c.clusters == 40);
     }
 }

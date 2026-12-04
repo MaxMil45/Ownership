@@ -126,6 +126,40 @@ pub fn concentration_rows(run: &StudyRun) -> Vec<(String, usize, usize, f64, Opt
         .collect()
 }
 
+/// method@2: the concentration rule is part of the method, read from the
+/// figures (distinct clusters and the largest one's share of measured cases).
+fn clusters_table(out: &mut String, run: &StudyRun, unit: &str) {
+    let _ = writeln!(
+        out,
+        "\n## Clusters (method@2)\n\nCluster: **{unit}**. Ranges need 30 measured cases from at least 10 clusters; a finding also needs the largest cluster to hold at most 20% of the group's measured cases.\n"
+    );
+    let _ = writeln!(
+        out,
+        "| Group | Measured with a cell | Clusters | Largest cluster's share |"
+    );
+    let _ = writeln!(out, "|---|---:|---:|---:|");
+    for f in run
+        .figures
+        .iter()
+        .filter(|f| f.kind == FigureKind::Group && f.horizon == 252)
+    {
+        let top = f.top_cluster_share;
+        let flag = if top.is_some_and(|t| t > oe_store::MAX_CLUSTER_SHARE) {
+            " ⚠"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} | {}{flag} |",
+            f.grp,
+            f.counts.measured - f.counts.no_cell,
+            f.clusters,
+            share(top)
+        );
+    }
+}
+
 fn concentration(out: &mut String, run: &StudyRun) {
     let _ = writeln!(
         out,
@@ -152,29 +186,39 @@ pub fn report(run: &StudyRun) -> String {
     let mut out = String::new();
     let figs: Vec<&Figure> = run.figures.iter().collect();
     let _ = writeln!(out, "# Study `{}`: results\n", run.study_id);
+    let two_way = run.cluster.is_some();
     let _ = writeln!(
         out,
-        "History, not advice: what happened after these filings in the past, among companies in the price file. Method `{}` (`studies/method.v1.md`), spec `studies/specs/{}.md` (SHA-256 `{}`).\n",
+        "History, not advice: what happened after these filings in the past, among companies in the price file. Method `{}` (`studies/method.v{}.md`), spec `studies/specs/{}.md` (SHA-256 `{}`).\n",
         run.method,
+        if two_way { 2 } else { 1 },
         run.study_id.replace('@', ".v"),
         run.spec_sha256
     );
     let _ = writeln!(
         out,
-        "Run {}: ledger to {}, prices to {}, {} bootstrap draws by entry month (seed {}), {:.0} s.\n",
+        "Run {}: ledger to {}, prices to {}, {} bootstrap draws by entry month{} (seed {}), {:.0} s.\n",
         run.run_id,
         run.ledger_date.as_deref().unwrap_or("?"),
         run.price_end,
         run.draws,
+        run.cluster
+            .as_deref()
+            .map_or(String::new(), |c| format!(" and {c}")),
         run.seed,
         run.seconds
     );
     let _ = writeln!(
         out,
-        "**{} comparisons** (groups + contrasts): with this many, about {:.1} of the plain 95% ranges would leave out zero by chance alone. A finding is claimed only when the adjusted range (each at {:.2}%) leaves out zero.\n",
+        "**{} comparisons** (groups + contrasts): with this many, about {:.1} of the plain 95% ranges would leave out zero by chance alone. A finding is claimed only when the adjusted range (each at {:.2}%) leaves out zero{}.\n",
         run.comparisons,
         0.05 * run.comparisons as f64,
-        100.0 - 5.0 / run.comparisons.max(1) as f64
+        100.0 - 5.0 / run.comparisons.max(1) as f64,
+        if two_way {
+            " and no single cluster holds over 20% of the cases"
+        } else {
+            ""
+        }
     );
     let _ = writeln!(out, "## 12 months (252 trading days, primary)\n");
     group_table(&mut out, &figs, 252);
@@ -196,7 +240,10 @@ pub fn report(run: &StudyRun) -> String {
         "At 63 days, \"too recent\" means an entry within 92 days of the price file's end, and \"ended\" a series without a close 63 trading days after entry.\n"
     );
     group_table(&mut out, &figs, 63);
-    concentration(&mut out, run);
+    match run.cluster.as_deref() {
+        Some(unit) => clusters_table(&mut out, run, unit),
+        None => concentration(&mut out, run),
+    }
     let _ = writeln!(out, "\n## Cases that ended before 12 months\n");
     for f in figs
         .iter()
@@ -227,7 +274,7 @@ pub fn report(run: &StudyRun) -> String {
     let mut any = false;
     for f in figs.iter().filter(|f| f.horizon == 252) {
         let Some(r) = f.m_range else { continue };
-        if r.adjusted_excludes_zero() {
+        if f.is_finding(two_way) {
             any = true;
             let _ = writeln!(
                 out,
@@ -236,6 +283,15 @@ pub fn report(run: &StudyRun) -> String {
                 pct(f.median_m),
                 pct(Some(r.adj_lo)),
                 pct(Some(r.adj_hi))
+            );
+        } else if f.is_concentrated(two_way) {
+            let _ = writeln!(
+                out,
+                "* `{}`: the adjusted range [{}, {}] leaves out zero, but one cluster holds {} of the cases: concentrated, not a finding (method@2).",
+                f.grp,
+                pct(Some(r.adj_lo)),
+                pct(Some(r.adj_hi)),
+                share(f.top_cluster_share)
             );
         }
     }
@@ -255,7 +311,7 @@ pub fn report(run: &StudyRun) -> String {
 /// `figures.csv`: one line per figure.
 pub fn figures_csv(run: &StudyRun) -> String {
     let mut out = String::from(
-        "study,kind,group,horizon,population,no_series,no_entry,too_recent,ended,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n\n",
+        "study,kind,group,horizon,population,no_series,no_entry,too_recent,ended,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n,clusters,top_cluster_share\n",
     );
     for f in &run.figures {
         let c = f.counts;
@@ -274,7 +330,7 @@ pub fn figures_csv(run: &StudyRun) -> String {
         let [sl, sh, sal, sah] = r(f.share_range);
         let _ = writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             run.study_id,
             if f.kind == FigureKind::Group {
                 "group"
@@ -303,7 +359,9 @@ pub fn figures_csv(run: &StudyRun) -> String {
             opt_num(f.median_x),
             opt_num(f.median_r),
             opt_num(f.median_sector_m),
-            f.sector_n
+            f.sector_n,
+            f.clusters,
+            opt_num(f.top_cluster_share)
         );
     }
     out
@@ -311,12 +369,13 @@ pub fn figures_csv(run: &StudyRun) -> String {
 
 /// `cases.csv`: receipts and statuses, no prices or returns.
 pub fn cases_csv(run: &StudyRun) -> String {
-    let mut out =
-        String::from("group,kind,ref,issuer_cik,known_on,entry_day,status_252,size_band,receipt\n");
+    let mut out = String::from(
+        "group,kind,ref,issuer_cik,known_on,entry_day,status_252,size_band,receipt,cluster\n",
+    );
     for c in &run.cases {
         let _ = writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{}",
             csv(&c.grp),
             c.kind,
             csv(&c.reference),
@@ -325,7 +384,8 @@ pub fn cases_csv(run: &StudyRun) -> String {
             c.entry_day.as_deref().unwrap_or(""),
             c.status.as_str(),
             c.size_band.as_deref().unwrap_or(""),
-            c.receipt.as_deref().unwrap_or("")
+            c.receipt.as_deref().unwrap_or(""),
+            csv(c.cluster.as_deref().unwrap_or(""))
         );
     }
     out
