@@ -15,6 +15,8 @@ pub struct Gate3Coverage {
     pub companies: i64,
     /// Of those, with a shares-outstanding count for that quarter.
     pub with_outstanding: i64,
+    /// Share of the held value (all holders' shares) in companies with a count.
+    pub value_with_outstanding_pct: f64,
     /// Of those, with a name in the company directory.
     pub with_name: i64,
     /// Holder lines in that quarter whose report is not in `f13_filing` (no receipt).
@@ -34,15 +36,20 @@ pub fn gate3_coverage(client: &mut Client) -> Result<Option<Gate3Coverage>, Stor
     };
     let c = client.query_one(
         "WITH held AS (
-             SELECT DISTINCT issuer_cik FROM f13_position
+             SELECT issuer_cik, sum(value_usd) AS val FROM f13_position
              WHERE period = $1::text::date AND issuer_cik IS NOT NULL
                AND put_call IS NULL AND share_type = 'SH' AND NOT shares_suspect
+             GROUP BY issuer_cik
+         ), has AS (
+             SELECT h.*, EXISTS (SELECT 1 FROM issuer_shares s
+                                 WHERE s.issuer_cik = h.issuer_cik AND s.period = $1::text::date) AS counted
+             FROM held h
          )
          SELECT count(*),
-                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM issuer_shares s
-                                               WHERE s.issuer_cik = h.issuer_cik AND s.period = $1::text::date)),
-                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM issuer_directory d WHERE d.cik = h.issuer_cik))
-         FROM held h",
+                count(*) FILTER (WHERE counted),
+                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM issuer_directory d WHERE d.cik = h.issuer_cik)),
+                coalesce(sum(val) FILTER (WHERE counted) * 100.0 / nullif(sum(val), 0), 0)::float8
+         FROM has h",
         &[&period],
     )?;
     let lines: i64 = client
@@ -93,6 +100,7 @@ pub fn gate3_coverage(client: &mut Client) -> Result<Option<Gate3Coverage>, Stor
         period,
         companies: c.get(0),
         with_outstanding: c.get(1),
+        value_with_outstanding_pct: c.get(3),
         with_name: c.get(2),
         lines_without_receipt: lines,
         missing_quarters,

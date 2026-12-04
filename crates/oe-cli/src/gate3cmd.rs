@@ -54,6 +54,10 @@ pub fn gate3_check(argv: &[String]) -> Result<(), String> {
         pct(c.with_outstanding)
     );
     println!(
+        "  ... share of the held value in them: {:.2}% (the rest: banks that file with their regulators, funds, some foreign issuers)",
+        c.value_with_outstanding_pct
+    );
+    println!(
         "  ... with a name in the directory:   {} ({:.1}%)",
         c.with_name,
         pct(c.with_name)

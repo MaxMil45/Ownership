@@ -3699,6 +3699,7 @@ fn gate3_coverage_and_sample_use_the_latest_complete_quarter() {
     let c = oe_store::gate3_coverage(&mut s.client).unwrap().unwrap();
     assert_eq!(c.period, "2026-06-30");
     assert_eq!((c.companies, c.with_outstanding, c.with_name), (1, 1, 1));
+    assert_eq!(c.value_with_outstanding_pct, 100.0);
     assert_eq!(c.changes_possible, 1, "held the quarter before too");
     assert_eq!(c.lines_without_receipt, 0);
     assert!(c.missing_quarters.contains(&"2020-03-31".to_string()));
