@@ -464,13 +464,7 @@ pub struct F13LoadReport {
     pub linked: u64,
 }
 
-fn opt(v: Option<&str>) -> String {
-    v.map_or_else(|| "\\N".to_string(), copy_field)
-}
-
-fn optn<T: ToString>(v: Option<T>) -> String {
-    v.map_or_else(|| "\\N".to_string(), |x| x.to_string())
-}
+use crate::rows::{copy_opt as opt, copy_opt_num as optn};
 
 /// Loads one data set in one transaction. Filings already in the ledger
 /// (from an overlapping data set) are skipped with their holdings.
@@ -498,6 +492,31 @@ pub fn load_other_managers(
         )? as usize;
     }
     Ok((rows.len(), added))
+}
+
+/// Which 13F data-set zip files have already had their other-manager tables loaded.
+pub fn loaded_other_manager_sets(client: &mut Client) -> Result<HashSet<String>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query("SELECT data_set FROM f13_other_manager_set", &[])?
+        .iter()
+        .map(|r| r.get(0))
+        .collect())
+}
+
+/// Records that `data_set` had its other-manager rows loaded so later runs skip it.
+pub fn mark_other_manager_set(
+    client: &mut Client,
+    data_set: &str,
+    rows: usize,
+) -> Result<(), StoreError> {
+    check_schema(client)?;
+    client.execute(
+        "INSERT INTO f13_other_manager_set (data_set, rows) VALUES ($1, $2)
+         ON CONFLICT (data_set) DO UPDATE SET rows = EXCLUDED.rows, loaded_at = now()",
+        &[&data_set, &(rows as i64)],
+    )?;
+    Ok(())
 }
 
 pub fn load_data_set(
@@ -753,7 +772,7 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
          -- or in an earlier amendment, keeps that earlier filing's lines; many
          -- such amendments repeat the whole report.
          WITH lines AS (
-             SELECT e.filer_cik, e.period, e.filed_on, e.base, e.rk, l.security_key, l.issuer_cik,
+             SELECT e.filer_cik, e.period, e.filed_on, e.accession, e.rk, l.security_key, l.issuer_cik,
                     h.issuer_name, h.class_title, h.put_call, h.share_type, h.shares, h.value_usd
              FROM f13_effective e
              JOIN f13_holding h USING (accession)
@@ -763,7 +782,7 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
          )
          SELECT x.filer_cik, x.period, x.security_key, max(x.issuer_cik), min(x.issuer_name),
                 min(x.class_title), min(x.put_call), min(x.share_type), sum(x.shares), sum(x.value_usd),
-                max(x.filed_on), min(x.base)
+                max(x.filed_on), min(x.accession)
          FROM lines x JOIN first f USING (filer_cik, period, security_key, rk)
          GROUP BY x.filer_cik, x.period, x.security_key;
          ANALYZE f13_position;
@@ -795,6 +814,15 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
          WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
            AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
            AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
+         TRUNCATE f13_implied_price;
+         INSERT INTO f13_implied_price (issuer_cik, period, median_price, managers)
+         SELECT issuer_cik, period,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY value_usd / shares),
+                count(*)::int
+         FROM f13_position
+         WHERE issuer_cik IS NOT NULL AND share_type = 'SH' AND put_call IS NULL
+           AND NOT shares_suspect AND shares > 0 AND value_usd > 0
+         GROUP BY issuer_cik, period HAVING count(*) >= 5;
          INSERT INTO f13_period (period, managers, positions, value_usd)
          SELECT period, count(DISTINCT filer_cik), count(*), sum(value_usd)
          FROM f13_position GROUP BY period;
@@ -894,7 +922,7 @@ pub fn rebuild_positions_for(
          -- or in an earlier amendment, keeps that earlier filing's lines; many
          -- such amendments repeat the whole report.
          WITH lines AS (
-             SELECT e.filer_cik, e.period, e.filed_on, e.base, e.rk, l.security_key, l.issuer_cik,
+             SELECT e.filer_cik, e.period, e.filed_on, e.accession, e.rk, l.security_key, l.issuer_cik,
                     h.issuer_name, h.class_title, h.put_call, h.share_type, h.shares, h.value_usd
              FROM f13_effective e
              JOIN f13_holding h USING (accession)
@@ -904,7 +932,7 @@ pub fn rebuild_positions_for(
          )
          SELECT x.filer_cik, x.period, x.security_key, max(x.issuer_cik), min(x.issuer_name),
                 min(x.class_title), min(x.put_call), min(x.share_type), sum(x.shares), sum(x.value_usd),
-                max(x.filed_on), min(x.base)
+                max(x.filed_on), min(x.accession)
          FROM lines x JOIN first f USING (filer_cik, period, security_key, rk)
          GROUP BY x.filer_cik, x.period, x.security_key",
         &[],
@@ -935,6 +963,16 @@ pub fn rebuild_positions_for(
            AND p.filer_cik = t.filer_cik AND p.period = t.period
            AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
            AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
+         DELETE FROM f13_implied_price WHERE period IN (SELECT DISTINCT period FROM f13_touched);
+         INSERT INTO f13_implied_price (issuer_cik, period, median_price, managers)
+         SELECT issuer_cik, period,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY value_usd / shares),
+                count(*)::int
+         FROM f13_position
+         WHERE period IN (SELECT DISTINCT period FROM f13_touched)
+           AND issuer_cik IS NOT NULL AND share_type = 'SH' AND put_call IS NULL
+           AND NOT shares_suspect AND shares > 0 AND value_usd > 0
+         GROUP BY issuer_cik, period HAVING count(*) >= 5;
          DELETE FROM f13_period WHERE period IN (SELECT DISTINCT period FROM f13_touched);
          DELETE FROM f13_event_period
           WHERE period IN (SELECT DISTINCT period FROM f13_touched)

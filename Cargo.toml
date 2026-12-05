@@ -15,6 +15,7 @@ members = [
     "crates/oe-officials",
     "crates/oe-prices",
     "crates/oe-ptr",
+    "crates/oe-model",
     "crates/oe-cli",
 ]
 
@@ -41,4 +42,5 @@ oe-alerts = { path = "crates/oe-alerts", default-features = false }
 oe-officials = { path = "crates/oe-officials" }
 oe-prices = { path = "crates/oe-prices" }
 oe-ptr = { path = "crates/oe-ptr" }
+oe-model = { path = "crates/oe-model" }
 oe-edgar = { path = "crates/oe-edgar", default-features = false }

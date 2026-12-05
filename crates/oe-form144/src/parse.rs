@@ -3,8 +3,8 @@
 
 use crate::{Acquisition, Form144, PriorSale, SecuritiesToSell};
 use oe_core::text::{parse_decimal, parse_flag};
+use oe_core::xml::{tokenize, Token, XmlError};
 use oe_core::{parse_us_date, Cik, Date};
-use oe_form4::xml::{tokenize, Token, XmlError};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,11 +88,13 @@ pub fn parse(xml: &str) -> Result<Form144, ParseError> {
     let mut b = Builder::default();
     let mut block = Block::None;
     let mut stack: Vec<&str> = Vec::new();
+    let mut text_buf: Vec<String> = Vec::new();
 
     for token in &tokens {
         match token {
             Token::Start(name) => {
                 stack.push(name);
+                text_buf.push(String::new());
                 match *name {
                     "securitiesInformation" => {
                         block = Block::Securities(SecuritiesToSell {
@@ -126,6 +128,21 @@ pub fn parse(xml: &str) -> Result<Form144, ParseError> {
                 }
             }
             Token::End(name) => {
+                if let Some(text) = text_buf.pop() {
+                    if !text.is_empty() {
+                        let parent = stack.len().checked_sub(2).map(|i| stack[i]).unwrap_or("");
+                        match &mut block {
+                            Block::Securities(s) => assign_securities(s, name, parent, &text)?,
+                            Block::Acquisition(a) => assign_acquisition(a, name, &text)?,
+                            Block::Prior(p) => assign_prior(p, name, parent, &text)?,
+                            Block::None => assign_top(&mut b, name, parent, &text)?,
+                        }
+                        // `remarks` can sit in or beside any block.
+                        if *name == "remarks" && !matches!(block, Block::None) {
+                            b.remarks.push(text);
+                        }
+                    }
+                }
                 stack.pop();
                 if matches!(
                     *name,
@@ -141,17 +158,8 @@ pub fn parse(xml: &str) -> Result<Form144, ParseError> {
             }
             Token::Empty(_) => {}
             Token::Text(text) => {
-                let Some(&name) = stack.last() else { continue };
-                let parent = stack.len().checked_sub(2).map(|i| stack[i]).unwrap_or("");
-                match &mut block {
-                    Block::Securities(s) => assign_securities(s, name, parent, text)?,
-                    Block::Acquisition(a) => assign_acquisition(a, name, text)?,
-                    Block::Prior(p) => assign_prior(p, name, parent, text)?,
-                    Block::None => assign_top(&mut b, name, parent, text)?,
-                }
-                // `remarks` can sit in or beside any block.
-                if name == "remarks" && !matches!(block, Block::None) {
-                    b.remarks.push(text.clone());
+                if let Some(buf) = text_buf.last_mut() {
+                    buf.push_str(text);
                 }
             }
         }

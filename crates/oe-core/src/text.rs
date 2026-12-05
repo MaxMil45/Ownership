@@ -77,7 +77,8 @@ pub fn decode_entities_lenient(text: &str) -> String {
     out
 }
 
-/// The `key=value` lines of a `.meta.txt` sidecar, trimmed; lines without`n/// `=` and empty values are skipped.
+/// The `key=value` lines of a `.meta.txt` sidecar, trimmed; lines without
+/// `=` and empty values are skipped.
 pub fn key_values(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.lines().filter_map(|line| {
         let (key, value) = line.split_once('=')?;

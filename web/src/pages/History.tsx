@@ -114,35 +114,49 @@ function RecordTable({ best }: { best: boolean }) {
     <Loaded state={r}>
       {(d) =>
         d.insiders.length === 0 ? (
-          <div className="empty">No insider has three measured buys yet.</div>
+          <div className="empty">No insider has at least ten measured buys across six or more months yet.</div>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Insider</th>
-                <th className="num">Buys measured</th>
-                <th className="num">Median a year later</th>
-                <th className="num">vs market</th>
-                <th className="num">Beat the market</th>
-                <th>Last buy</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.insiders.map((i) => (
-                <tr key={i.owner_cik}>
-                  <td>
-                    <a href={hashFor("/lookup", { name: i.name })}>{i.name || `CIK ${i.owner_cik}`}</a>
-                    {i.companies > 1 ? <span className="muted"> · {i.companies} companies</span> : null}
-                  </td>
-                  <td className="num">{count(i.measured)}</td>
-                  <td className="num">{signedPct(i.median_return_12m, 0)}</td>
-                  <td className="num">{signedPct(i.median_excess_12m, 0)}</td>
-                  <td className="num">{share(i.share_beat_12m)}</td>
-                  <td>{i.last_buy ?? ""}</td>
+          <>
+            {d.caveat && <div className="muted" style={{ marginBottom: 8 }}>{d.caveat}</div>}
+            <table>
+              <thead>
+                <tr>
+                  <th>Insider</th>
+                  <th className="num">Buys (months)</th>
+                  <th className="num">Median 12m</th>
+                  <th className="num">Shrunk vs market</th>
+                  <th>95% range</th>
+                  <th className="num">Beat market</th>
+                  <th>Last buy</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {d.insiders.map((i) => (
+                  <tr key={i.owner_cik}>
+                    <td>
+                      <a href={hashFor("/lookup", { name: i.name })}>{i.name || `CIK ${i.owner_cik}`}</a>
+                      {i.companies > 1 ? <span className="muted"> · {i.companies} companies</span> : null}
+                    </td>
+                    <td className="num">
+                      {count(i.measured)}
+                      {i.months ? <span className="muted"> ({i.months}m)</span> : null}
+                    </td>
+                    <td className="num">{signedPct(i.median_return_12m, 0)}</td>
+                    <td className="num" title={`Raw median vs market: ${signedPct(i.median_excess_12m, 1)}`}>
+                      {signedPct(i.shrunk_excess_12m ?? i.median_excess_12m, 0)}
+                    </td>
+                    <td>
+                      {i.ci_low_12m != null && i.ci_high_12m != null
+                        ? `${signedPct(i.ci_low_12m, 0)} to ${signedPct(i.ci_high_12m, 0)}`
+                        : "–"}
+                    </td>
+                    <td className="num">{share(i.share_beat_12m)}</td>
+                    <td>{i.last_buy ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )
       }
     </Loaded>
@@ -263,8 +277,9 @@ export function History() {
             <div className="card">
               <h2>Insiders whose buys did best afterwards</h2>
               <div className="sub">
-                At least three open-market buys a year old or more, ranked by the median change against the market
-                in the year after each buy became public.
+                At least ten open-market buys across six or more distinct months, ranked by empirical-Bayes shrunk
+                12-month excess against the market (survivors only on Stooq). Past results, shrunk toward the average;
+                not predictive.
               </div>
               <RecordTable best={true} />
             </div>

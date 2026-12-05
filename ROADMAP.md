@@ -78,7 +78,7 @@ Who the large holders are, how much of each company they own, and how that chang
 
 ## Phase 4: evidence studies (Jul – Sep 2027)
 
-What happened after each kind of filing, measured the same way every time, reproducible by anyone with the ledger and their own prices. History, never predictions or advice (ADR 0003: bring-your-own prices; nothing priced is published). The History page (2026-11-25) is the start: outcomes at 1, 3, 6 and 12 months against SPY and a yardstick of ordinary months.
+What happened after each kind of filing, measured the same way every time, reproducible by anyone with the ledger and their own prices. History and pre-registered research estimates, never advice or trade signals (ADR 0003: bring-your-own prices; nothing priced is published; ADR 0016: an estimate is a study with a fitted part). The History page (2026-11-25) is the start: outcomes at 1, 3, 6 and 12 months against SPY and a yardstick of ordinary months.
 
 - [x] Study specs, versioned like rules (2026-12-04, ADR 0015: `studies/method.v1.md` and five specs committed before the first run, `oe study <name>|all`, migration `0028_studies`, runs stored with the spec SHA-256, ledger date and price end): `studies/specs/<name>.v1.md` (question, population, entry day, horizons, comparison, exclusions), one command per study (`oe study <name>`), results stored with the spec version and the ledger date
 - [x] Point-in-time checks (2026-12-04; registry links not used by method@1, so the last part waits for a study that needs them): entry only from the first close after `known_on`; a test that no study reads a filing, price or link known after its entry day; Phase 2 registry links used only from their own `known_on`
@@ -87,8 +87,19 @@ What happened after each kind of filing, measured the same way every time, repro
 - [x] Uncertainty (2026-12-04: bootstrap by entry month, 2,000 seeded draws, 95% and Bonferroni-adjusted ranges, counts on every figure; a company-concentration diagnostic added after the first run; the five insider studies rerun as `@2` leave no finding; `method@2` adds a two-way month × cluster bootstrap and no finding when one company, member or manager holds over 20% of a group): bootstrap ranges for medians and shares that beat, the number of cases on every figure, and a warning when many groups are compared at once
 - [x] First studies (all run 2026-12-04, ADR 0015 and addendum 1: insider buys by role and by size, cluster buys by number of buyers, first vs routine Form 144 sellers, plans ended in the cooling-off under `method@1`; new 13Ds by Item 4 intent, House members by committee oversight (2025-02 on, one committee snapshot), 13F new positions by manager type under `method@2`): insider buys by role (CEO, CFO, director, 10% owner) and by size; cluster buys by number of buyers; first versus routine Form 144 sellers; plans ended within the cooling-off period; new 13Ds by stated intent (Item 4); members of Congress by whether a committee oversees the company's industry; 13F new positions by manager type
 - [x] Study pages in the web app (2026-12-04, ADR 0015 addendum 2, `#/studies`): method, population, figures with their ranges, caveats in plain words, the cases behind each figure with their receipts; the study's own results downloadable as CSV (no prices)
-- [ ] Rule review: where a study shows a rule's filters change little or a lot, a new rule version may follow (never a silent change); studies never produce buy or sell signals
+- [ ] Rule review: where a study shows a rule's filters change little or a lot, a new rule version may follow (never a silent change); studies and estimates never produce buy or sell signals (ADR 0016)
 - [ ] **Gate 4:** each study runs from one command on a fresh ledger and the same price file with the same result; method and caveats reviewed by the maintainer; no figure without its count and range
+
+## Phase 4b: research estimates (ADR 0016)
+
+Pre-registered, calibrated local research estimates ("a study with a fitted part"). Never buy/sell/hold signals, never in alerts, webhooks, the extension, or cross-company ranked lists.
+
+- [ ] Phase 0 (clean pipeline & `method@3`): `price_adjustment` + `ok_adjusted` + `M̂(t)` size bands, SPY-calendar horizons, split `no_series` + delisting loader (Form 25/15 and 8-K 3.01/1.03), `companyfacts` point-in-time share counts, `cluster_buy_by_buyers@3` cumulative milestones, as-first-reported filings, future-mutation invariance test, rerun all studies under `method@3`
+- [ ] Phase 1 (Track 1 MVP): std-only `oe-model` (coordinate-descent L2 logistic regression with sign constraints, out-of-fold Platt scaling, empirical-Bayes shrinkage), `models/method.v1.md`, `models/specs/insider.next_buyer.v1.md`, `as_of` feature functions, `oe model-train`, `model_run`/`model_score` tables; walk-forward 2019–2024 and single-look lockbox 2025-01..2026-10 against persistence baseline
+- [ ] Phase 2a (Track 2): `insider.beat_yardstick.v1` at 63 and 252 trading days against no-ownership baseline, `#/models` research page; Stooq results labelled "survivors only"
+- [ ] Phase 2b (Track 1b): Form 144 notice -> Form 4 sale within 30/90 days against seller's own notice-to-sale baseline
+- [ ] Phase 3 (later): pooled shrinkage across event types, filings-only distress target, 13F/N-PORT features, pre-2025 `SC 13D` text parser, live scorecard and `"No live edge"` badge (evaluated on walk-forward OOS and promoted only on a fresh forward lockbox)
+- [ ] **Gate 4b:** Track 1 passes its pre-registered lockbox thresholds or is retired with a written result in `models/`
 
 ## Phase 5: add-on modules and v1.0 launch (Sep – Nov 2027)
 

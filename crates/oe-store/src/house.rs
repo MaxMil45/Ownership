@@ -44,12 +44,10 @@ pub struct HouseLoadReport {
     pub with_issuer: u64,
 }
 
-fn opt(v: &Option<String>) -> String {
-    v.as_deref().map_or_else(|| "\\N".to_string(), copy_field)
-}
+use crate::rows::copy_opt_num as optn;
 
-fn optn<T: ToString>(v: Option<T>) -> String {
-    v.map_or_else(|| "\\N".to_string(), |x| x.to_string())
+fn opt(v: &Option<String>) -> String {
+    crate::rows::copy_opt(v.as_deref())
 }
 
 /// Replaces every stored transaction with `reads`, in one transaction.

@@ -136,8 +136,18 @@ pub fn json(a: &Alert) -> String {
             )
         })
         .collect();
+    let buyers_by_day_field = if a.buyers_by_day.is_empty() {
+        String::new()
+    } else {
+        let pairs: Vec<String> = a
+            .buyers_by_day
+            .iter()
+            .map(|(d, n)| format!("[{},{n}]", json_string(&d.to_string())))
+            .collect();
+        format!(",\"buyers_by_day\":[{}]", pairs.join(","))
+    };
     format!(
-        "{{\"key\":{},\"rule_id\":{},\"known_on\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"headline\":{},\"details\":[{}],\"people\":[{}],\"receipts\":[{}],\"text\":{},\"amount_usd\":{},\"percent\":{}}}",
+        "{{\"key\":{},\"rule_id\":{},\"known_on\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"headline\":{},\"details\":[{}],\"people\":[{}],\"receipts\":[{}],\"text\":{},\"amount_usd\":{},\"percent\":{}{}}}",
         json_string(&a.key),
         json_string(a.rule_id),
         opt_string(a.known_on.map(|d| d.to_string())),
@@ -150,7 +160,8 @@ pub fn json(a: &Alert) -> String {
         receipts.join(","),
         json_string(&text(a)),
         json_number(a.amount_usd),
-        json_number(a.percent)
+        json_number(a.percent),
+        buyers_by_day_field
     )
 }
 
@@ -197,6 +208,7 @@ mod tests {
                 investor_id: Some("inv:cik:7".into()),
             }],
             receipts: vec![receipt(Cik(320193), "0000320193-26-000001", Some("4"))],
+            buyers_by_day: Vec::new(),
         }
     }
 

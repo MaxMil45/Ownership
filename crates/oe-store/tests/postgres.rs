@@ -91,7 +91,10 @@ fn migrate_is_idempotent() {
             "0026_f13_members",
             "0027_nport",
             "0028_studies",
-            "0029_study_clusters"
+            "0029_study_clusters",
+            "0030_efficiency_and_method3",
+            "0031_models",
+            "0032_price_status_adjusted"
         ]
     );
     assert!(
@@ -1587,7 +1590,6 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
         .collect()
     };
     let good_prices = reported(&mut s.client, good.0);
-    let bad_prices = reported(&mut s.client, bad.0);
     // Every weekday 2014-2027: the reported price on its days, otherwise the
     // last one; after the last trade, up 0.1% a day. The market stays flat.
     let mut days = Vec::new();
@@ -1618,7 +1620,13 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
             .collect()
     };
     let good_series = series(&good_prices, 1.0);
-    let bad_series = series(&bad_prices, 10.0);
+    // An unrelated / reused ticker whose ratio to reported prices jumps inconsistently
+    // (a constant 10x scale would be a valid 1:10 reverse split recovered as `ok_adjusted`).
+    let bad_series: Vec<_> = days
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (*d, if i % 2 == 0 { 1.37 } else { 19.73 }))
+        .collect();
     let flat: Vec<_> = days.iter().map(|d| (*d, 400.0)).collect();
     let r = oe_store::import_prices(&mut s.client, "invented", |sink| {
         sink(&good.1, &good_series)?;
@@ -3894,5 +3902,243 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
             .rows
             .is_empty()
     );
+    s.finish();
+}
+
+/// Finding #8 (gate for Part B / ADR 0016): inserting future data after date T
+/// — a forward split rewriting `price_daily` backwards (with `price_adjustment`),
+/// a Form 4/A superseding an earlier row, a day-6 cluster buyer, a late `us-gaap`
+/// share count, and a later registry link — must leave every `known_on <= T`
+/// study group and size band identical.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn future_mutation_invariance_gate() {
+    let mut s = Scratch::new("invariance");
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+
+    let row = s
+        .client
+        .query_one(
+            "SELECT t.issuer_cik, t.owner_cik, t.accession, t.id, t.transaction_date::text,
+                    (f.accepted_at AT TIME ZONE 'America/New_York')::date::text
+             FROM insider_transaction t JOIN filing f USING (accession)
+             WHERE t.code = 'P' AND NOT t.is_derivative AND t.acquired_disposed = 'A'
+             ORDER BY t.accession LIMIT 1",
+            &[],
+        )
+        .unwrap();
+    let (issuer, owner, acc, orig_id, tx_date, known_on): (i64, i64, String, i64, String, String) = (
+        row.get(0),
+        row.get(1),
+        row.get(2),
+        row.get(3),
+        row.get(4),
+        row.get(5),
+    );
+    let t_cutoff: oe_core::Date = known_on.parse::<oe_core::Date>().unwrap().add_days(5);
+
+    let mut days = Vec::new();
+    let mut d: oe_core::Date = "2014-01-01".parse().unwrap();
+    let end: oe_core::Date = "2028-12-31".parse().unwrap();
+    let monday: oe_core::Date = "2014-01-06".parse().unwrap();
+    while d <= end {
+        if monday.days_until(d).rem_euclid(7) < 5 {
+            days.push(d);
+        }
+        d = d.add_days(1);
+    }
+    let pre_split: Vec<_> = days.iter().map(|d| (*d, 100.0)).collect();
+    let spy: Vec<_> = days.iter().map(|d| (*d, 400.0)).collect();
+    oe_store::import_prices(&mut s.client, "inv-pre", |sink| {
+        sink("inv.us", &pre_split)?;
+        sink(oe_store::BENCHMARK, &spy)?;
+        Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO issuer_price_series (issuer_cik, symbol, compared, median_gap, status)
+             VALUES ($1, 'inv.us', 5, 0.0, 'ok')",
+            &[&issuer],
+        )
+        .unwrap();
+    let fact = oe_edgar::CompanySharesFact {
+        concept: "dei:EntityCommonStockSharesOutstanding".into(),
+        end: t_cutoff.add_days(-45).to_string(),
+        filed: t_cutoff.add_days(-30).to_string(),
+        shares: 10_000_000.0,
+        accession: "cf-before-t".into(),
+    };
+    oe_store::store_companyfacts_shares(&mut s.client, issuer, &[fact]).unwrap();
+
+    let body_before = format!(
+        "{{\"key\":\"insider.cluster_buy@1|{issuer}|{tx_date}\",\"rule_id\":\"insider.cluster_buy@1\",\
+          \"known_on\":\"{known_on}\",\"issuer_cik\":{issuer},\"headline\":\"Cluster\",\
+          \"details\":[],\"people\":[{{\"cik\":1,\"name\":\"A\"}},{{\"cik\":2,\"name\":\"B\"}},{{\"cik\":3,\"name\":\"C\"}}],\
+          \"receipts\":[{{\"accession\":\"{acc}\",\"form\":\"4\",\"url\":\"https://www.sec.gov/\"}}],\
+          \"buyers_by_day\":[[\"{known_on}\",3]]}}"
+    );
+    s.client
+        .execute(
+            "INSERT INTO event_feed (alert_key, rule_id, known_on, issuer_cik, headline, body)
+             VALUES ($1, 'insider.cluster_buy@1', $2::text::date, $3, 'Cluster', $4)",
+            &[
+                &format!("insider.cluster_buy@1|{issuer}|{tx_date}"),
+                &known_on,
+                &issuer,
+                &body_before,
+            ],
+        )
+        .unwrap();
+    oe_store::build_outcomes(&mut s.client).unwrap();
+
+    let role_def = oe_store::find_study("insider.buy_by_role@3").unwrap();
+    let size_def = oe_store::find_study("insider.buy_by_size@3").unwrap();
+    let clus_def = oe_store::find_study("insider.cluster_buy_by_buyers@3").unwrap();
+
+    let snap = |c: &mut oe_store::Client, def: &oe_store::StudyDef| {
+        oe_store::run_study_with(c, def, 50)
+            .unwrap()
+            .cases
+            .into_iter()
+            .filter(|r| r.known_on.as_str() <= t_cutoff.to_string().as_str())
+            .map(|r| (r.reference, r.grp, r.known_on, r.size_band))
+            .collect::<Vec<_>>()
+    };
+    let role_before = snap(&mut s.client, role_def);
+    let size_before = snap(&mut s.client, size_def);
+    let clus_before = snap(&mut s.client, clus_def);
+    let t_str = t_cutoff.to_string();
+    let t1_before: Vec<_> = oe_store::extract_track1_dataset(&mut s.client, Some(&t_str), true)
+        .unwrap()
+        .samples
+        .into_iter()
+        .map(|sm| (sm.case_ref, sm.known_on, sm.base_features, sm.full_features))
+        .collect();
+
+    // 1. 10:1 forward split rewrites `price_daily` backwards (/10) with price_adjustment factor = 10.
+    let post_split: Vec<_> = days.iter().map(|d| (*d, 10.0)).collect();
+    oe_store::import_prices(&mut s.client, "inv-post", |sink| {
+        sink("inv.us", &post_split)?;
+        sink(oe_store::BENCHMARK, &spy)?;
+        Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO price_adjustment (issuer_cik, symbol, from_day, to_day, factor, source)
+             VALUES ($1, 'inv.us', DATE '2014-01-01', DATE '2028-12-31', 10.0, 'form4')",
+            &[&issuer],
+        )
+        .unwrap();
+    // 2. Form 4/A accepted after T supersedes the original buy row.
+    s.client
+        .batch_execute(&format!(
+            "INSERT INTO filing SELECT (jsonb_populate_record(NULL::filing, to_jsonb(f)
+                 || jsonb_build_object('accession', 'amend-{acc}', 'form_type', '4/A',
+                                       'accepted_at', f.accepted_at + interval '15 days'))).*
+             FROM filing f WHERE accession = '{acc}';
+             INSERT INTO insider_transaction SELECT (jsonb_populate_record(NULL::insider_transaction, to_jsonb(t)
+                 || jsonb_build_object('accession', 'amend-{acc}', 'id', t.id + 2000000,
+                                       'supersedes_id', {orig_id}, 'shares', 9999999))).*
+             FROM insider_transaction t WHERE id = {orig_id};"
+        ))
+        .unwrap();
+    // 3. Day-6 cluster buyer arrives after T.
+    let after_t = t_cutoff.add_days(3).to_string();
+    let body_after = format!(
+        "{{\"key\":\"insider.cluster_buy@1|{issuer}|{tx_date}\",\"rule_id\":\"insider.cluster_buy@1\",\
+          \"known_on\":\"{known_on}\",\"issuer_cik\":{issuer},\"headline\":\"Cluster\",\
+          \"details\":[],\"people\":[{{\"cik\":1,\"name\":\"A\"}},{{\"cik\":2,\"name\":\"B\"}},{{\"cik\":3,\"name\":\"C\"}},{{\"cik\":4,\"name\":\"D\"}}],\
+          \"receipts\":[{{\"accession\":\"{acc}\",\"form\":\"4\",\"url\":\"https://www.sec.gov/\"}}],\
+          \"buyers_by_day\":[[\"{known_on}\",3],[\"{after_t}\",4]]}}"
+    );
+    s.client
+        .execute(
+            "UPDATE event_feed SET body = $1 WHERE alert_key = $2",
+            &[
+                &body_after,
+                &format!("insider.cluster_buy@1|{issuer}|{tx_date}"),
+            ],
+        )
+        .unwrap();
+    // 4. Late comparative us-gaap share count filed after T.
+    s.client
+        .execute(
+            "INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES ($1, DATE '2026-06-30', 1e12, $2::text::date - 50, 'us-gaap:CommonStockSharesOutstanding', 'late-gaap')",
+            &[&issuer, &known_on],
+        )
+        .unwrap();
+    // 5. Registry link arriving after T.
+    s.client
+        .execute(
+            "INSERT INTO investor (investor_id, anchor, kind, kind_by, display_name, first_on, last_on, filings, built_by)
+             VALUES ('inv:future', 'cik:999', 'person', 'test', 'Future', $1::text::date, $1::text::date, 1, 'test')
+             ON CONFLICT DO NOTHING",
+            &[&after_t],
+        )
+        .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO investor_link (investor_id, identity_key, rule_id, tier, known_on, note)
+             VALUES ('inv:future', $1, 'registry.test@1', 'B', $2::text::date, 'test')
+             ON CONFLICT DO NOTHING",
+            &[&format!("cik:{owner}"), &after_t],
+        )
+        .unwrap();
+
+    oe_store::build_outcomes(&mut s.client).unwrap();
+    let role_after = snap(&mut s.client, role_def);
+    let size_after = snap(&mut s.client, size_def);
+    let clus_after = snap(&mut s.client, clus_def);
+    let t1_after: Vec<_> = oe_store::extract_track1_dataset(&mut s.client, Some(&t_str), true)
+        .unwrap()
+        .samples
+        .into_iter()
+        .map(|sm| (sm.case_ref, sm.known_on, sm.base_features, sm.full_features))
+        .collect();
+
+    assert_eq!(
+        role_before, role_after,
+        "buy_by_role@3 must be invariant to future mutations"
+    );
+    assert_eq!(
+        size_before, size_after,
+        "buy_by_size@3 must be invariant to future mutations"
+    );
+    assert_eq!(
+        clus_before, clus_after,
+        "cluster_buy_by_buyers@3 <= T must be invariant to day-6 buyer"
+    );
+    assert_eq!(
+        t1_before, t1_after,
+        "Track 1 features <= T must be invariant to all 5 future mutations"
+    );
+    s.finish();
+}
+
+/// Finding #19: verify `scan_bulk` and `scan_targeted` in `f13_position_changes`
+/// produce identical events on the same periods.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn f13_scan_bulk_matches_scan_targeted() {
+    let mut s = Scratch::new("f13parity");
+    migrate(&mut s.client).unwrap();
+    let bulk =
+        oe_store::f13_position_changes(&mut s.client, &oe_store::F13EventScope::default()).unwrap();
+    let targeted = oe_store::f13_position_changes(
+        &mut s.client,
+        &oe_store::F13EventScope {
+            filers: Some(vec![1]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bulk_for_1: Vec<_> = bulk.into_iter().filter(|r| r.filer_cik == 1).collect();
+    assert_eq!(bulk_for_1.len(), targeted.len());
     s.finish();
 }

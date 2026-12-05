@@ -96,7 +96,8 @@ in the price file". A delisting source is not decided (ADR 0003; prices are the 
 
 * SIC codes are today's codes (the SEC's submissions files), not the code on the entry day.
 * `issuer_price_series.status` is decided from all trades up to the run, so whether a series counts as checked uses
-  later data. It decides whether a ticker belongs to the company, not how the company did.
+  later data. Under `method@1` and `method@2`, reverse splits after insider trades caused distressed companies to fail
+  `check_series` as `mismatch`, biasing results upward; `method@3` fixes this with `price_adjustment` and `ok_adjusted`.
 * Event rules that use ledger history (`insider.planned_sale@2`, `insider.plan_terminated@2`) read only filings
   accepted on earlier days (their specs), so their groups are known on `known_on`.
 * Registry (Phase 2) links are not used by `method@1`: people are their SEC numbers, which are stated in the

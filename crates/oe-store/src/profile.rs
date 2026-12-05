@@ -97,12 +97,10 @@ pub struct ManagerProfile {
 }
 
 /// SIC division of a 2-digit major group: `(letter, name)`.
+/// Parses the full SIC code and divides by 100 so 3-digit codes (e.g. `100`
+/// for major group 01) work as well as zero-padded 4-digit codes (`0100`).
 pub fn sic_division(sic: &str) -> (&'static str, &'static str) {
-    let major: u32 = sic
-        .trim()
-        .get(..2)
-        .and_then(|m| m.parse().ok())
-        .unwrap_or(0);
+    let major: u32 = sic.trim().parse::<u32>().ok().map(|n| n / 100).unwrap_or(0);
     match major {
         1..=9 => ("A", "Agriculture, forestry and fishing"),
         10..=14 => ("B", "Mining and energy extraction"),
@@ -118,11 +116,7 @@ pub fn sic_division(sic: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn months(period: &str) -> i32 {
-    let y: i32 = period.get(..4).and_then(|v| v.parse().ok()).unwrap_or(0);
-    let m: i32 = period.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1);
-    y * 12 + m
-}
+use crate::rows::period_months as months;
 
 fn price(r: &PosRow) -> f64 {
     if r.shares > 0.0 {
@@ -573,5 +567,14 @@ mod tests {
             unknown.prev_pct.map(|x| (x * 10.0).round()),
             Some(((1000.0 + 1000.0) / 3000.0 * 100.0 * 10.0_f64).round())
         );
+    }
+
+    #[test]
+    fn sic_division_handles_three_and_four_digit_codes() {
+        assert_eq!(sic_division("0100").0, "A");
+        assert_eq!(sic_division("100").0, "A");
+        assert_eq!(sic_division("3571").0, "D");
+        assert_eq!(sic_division("7370").0, "I");
+        assert_eq!(sic_division("").0, "?");
     }
 }

@@ -107,7 +107,7 @@ pub struct RelationshipReport {
 }
 
 fn opt(v: &Option<String>) -> String {
-    v.as_deref().map_or_else(|| "\\N".to_string(), copy_field)
+    crate::rows::copy_opt(v.as_deref())
 }
 
 /// Rebuilds the relationships from the filings and the registry's identities

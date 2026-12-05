@@ -4,7 +4,7 @@
 
 use crate::db::{check_schema, StoreError};
 use crate::rows::copy_field;
-use oe_edgar::FrameFact;
+use oe_edgar::{CompanySharesFact, FrameFact};
 use postgres::Client;
 use std::io::Write;
 
@@ -170,4 +170,61 @@ pub fn store_cover_counts(client: &mut Client, counts: &[CoverCount]) -> Result<
     }
     tx.commit()?;
     Ok(n)
+}
+
+/// Stores point-in-time shares-outstanding facts read from SEC `companyfacts`
+/// JSON for one issuer, preserving the earliest `filed` date as `known_on`
+/// (migration `0030_efficiency_and_method3`, finding #6).
+pub fn store_companyfacts_shares(
+    client: &mut Client,
+    cik: i64,
+    facts: &[CompanySharesFact],
+) -> Result<u64, StoreError> {
+    check_schema(client)?;
+    let mut tx = client.transaction()?;
+    let mut n = 0u64;
+    for f in facts {
+        if f.shares <= 0.0 || !f.shares.is_finite() {
+            continue;
+        }
+        let frame = format!("cf:{}", f.end);
+        tx.execute(
+            "INSERT INTO shares_outstanding_fact (concept, frame, frame_end, cik, as_of, shares, accession, known_on)
+             VALUES ($1, $2, $3::text::date, $4, $3::text::date, $5, $6, $7::text::date)
+             ON CONFLICT (concept, frame, cik) DO UPDATE
+             SET shares = CASE
+                     WHEN shares_outstanding_fact.known_on IS NULL
+                          OR EXCLUDED.known_on < shares_outstanding_fact.known_on
+                     THEN EXCLUDED.shares ELSE shares_outstanding_fact.shares END,
+                 accession = CASE
+                     WHEN shares_outstanding_fact.known_on IS NULL
+                          OR EXCLUDED.known_on < shares_outstanding_fact.known_on
+                     THEN EXCLUDED.accession ELSE shares_outstanding_fact.accession END,
+                 known_on = LEAST(
+                     coalesce(shares_outstanding_fact.known_on, EXCLUDED.known_on),
+                     EXCLUDED.known_on
+                 )",
+            &[&f.concept, &frame, &f.end, &cik, &f.shares, &f.accession, &f.filed],
+        )?;
+        n += 1;
+    }
+    tx.execute(
+        "INSERT INTO companyfacts_load (cik, facts) VALUES ($1, $2)
+         ON CONFLICT (cik) DO UPDATE SET facts = EXCLUDED.facts, loaded_at = now()",
+        &[&cik, &(n as i64)],
+    )?;
+    tx.commit()?;
+    Ok(n)
+}
+
+/// Which issuer CIKs have already had their `companyfacts` share counts loaded.
+pub fn companyfacts_loaded_ciks(
+    client: &mut Client,
+) -> Result<std::collections::HashSet<i64>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query("SELECT cik FROM companyfacts_load", &[])?
+        .iter()
+        .map(|r| r.get(0))
+        .collect())
 }

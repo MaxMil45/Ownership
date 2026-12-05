@@ -10,6 +10,6 @@
 //! ```
 
 mod parse;
-pub mod xml;
+pub use oe_core::xml;
 
 pub use parse::{parse, ParseError};

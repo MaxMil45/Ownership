@@ -8,6 +8,7 @@ pub mod ids;
 pub mod model;
 pub mod sha256;
 pub mod text;
+pub mod xml;
 
 pub use date::{eastern_to_unix, parse_us_date, us_eastern_date, utc_to_unix, Date};
 pub use ids::{Accession, Cik};

@@ -78,6 +78,9 @@ pub struct Alert {
     pub details: Vec<String>,
     pub people: Vec<Person>,
     pub receipts: Vec<Receipt>,
+    /// Cumulative distinct buyers by acceptance date (`[[date, n], ...]`),
+    /// populated for cluster-buy alerts (finding #4).
+    pub buyers_by_day: Vec<(Date, usize)>,
 }
 
 /// URL of a filing's folder, under a CIK that is party to it.

@@ -6,7 +6,7 @@
 //! parser builds with no dependencies. See `docs/adr/0001-std-only-core.md`
 //! for when to swap it for `quick-xml`.
 
-use oe_core::text::{entity_char, tag_end};
+use crate::text::{entity_char, tag_end};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

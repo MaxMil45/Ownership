@@ -56,11 +56,11 @@ fn opt_num(v: Option<f64>) -> String {
 fn group_table(out: &mut String, figs: &[&Figure], horizon: u32) {
     let _ = writeln!(
         out,
-        "| Group | Cases | No series | No entry | Too recent | Ended | Measured | Median matched excess, 95% and adjusted range | Beat their cell | Median vs SPY | Median return | Sector-matched (n) |"
+        "| Group | Cases | No series (not in file / mismatch / unchecked / no ticker) | No entry | Too recent | Ended | Delisted 12m | Measured | Median matched excess, 95% and adjusted range | Beat their cell | Median vs SPY | Median return | Sector-matched (n) |"
     );
     let _ = writeln!(
         out,
-        "|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---|"
+        "|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---|"
     );
     for f in figs
         .iter()
@@ -69,13 +69,18 @@ fn group_table(out: &mut String, figs: &[&Figure], horizon: u32) {
         let c = f.counts;
         let _ = writeln!(
             out,
-            "| `{}` | {} | {} | {} | {} | {} | {} | {} {} | {} {} | {} | {} | {} ({}) |",
+            "| `{}` | {} | {} ({}/{}/{}/{}) | {} | {} | {} | {} | {} | {} {} | {} {} | {} | {} | {} ({}) |",
             f.grp,
             c.population,
             c.no_series,
+            c.not_in_file,
+            c.series_mismatch,
+            c.series_unchecked,
+            c.no_ticker,
             c.no_entry,
             c.too_recent,
             c.ended,
+            c.delisted,
             c.measured,
             pct(f.median_m),
             range(f.m_range, pct),
@@ -301,6 +306,12 @@ pub fn report(run: &StudyRun) -> String {
             "* No group or contrast differs from its yardstick by more than chance allows (adjusted ranges)."
         );
     }
+    if run.survivors_only {
+        let _ = writeln!(
+            out,
+            "\n**Survivorship notice (survivors only):** Return figures are computed on a price file that omits delisted securities (Stooq). They describe surviving series only and cannot be read as unbiased full-market returns."
+        );
+    }
     let _ = writeln!(
         out,
         "\nThe spec's own expectations and caveats are in the spec file; this report adds none. Cases with their receipts: `cases.csv`."
@@ -311,7 +322,7 @@ pub fn report(run: &StudyRun) -> String {
 /// `figures.csv`: one line per figure.
 pub fn figures_csv(run: &StudyRun) -> String {
     let mut out = String::from(
-        "study,kind,group,horizon,population,no_series,no_entry,too_recent,ended,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n,clusters,top_cluster_share\n",
+        "study,kind,group,horizon,population,no_series,not_in_file,series_mismatch,series_unchecked,no_ticker,no_entry,too_recent,ended,delisted,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n,clusters,top_cluster_share,survivors_only\n",
     );
     for f in &run.figures {
         let c = f.counts;
@@ -330,7 +341,7 @@ pub fn figures_csv(run: &StudyRun) -> String {
         let [sl, sh, sal, sah] = r(f.share_range);
         let _ = writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             run.study_id,
             if f.kind == FigureKind::Group {
                 "group"
@@ -341,9 +352,14 @@ pub fn figures_csv(run: &StudyRun) -> String {
             f.horizon,
             c.population,
             c.no_series,
+            c.not_in_file,
+            c.series_mismatch,
+            c.series_unchecked,
+            c.no_ticker,
             c.no_entry,
             c.too_recent,
             c.ended,
+            c.delisted,
             c.measured,
             c.no_cell,
             opt_num(f.median_m),
@@ -361,7 +377,8 @@ pub fn figures_csv(run: &StudyRun) -> String {
             opt_num(f.median_sector_m),
             f.sector_n,
             f.clusters,
-            opt_num(f.top_cluster_share)
+            opt_num(f.top_cluster_share),
+            run.survivors_only
         );
     }
     out
@@ -438,8 +455,10 @@ pub fn study(argv: &[String]) -> Result<(), String> {
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
     let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let yard = oe_store::load_yardstick(&mut client).map_err(|e| e.to_string())?;
     for def in defs {
-        let run = oe_store::run_study(&mut client, def).map_err(|e| e.to_string())?;
+        let run = oe_store::run_study_with_yardstick(&mut client, def, 2000, &yard)
+            .map_err(|e| e.to_string())?;
         let dir = out_root.join(format!("{}.v{}", def.name, def.version));
         write_all(&dir, &run)?;
         println!(

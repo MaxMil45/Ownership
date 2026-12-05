@@ -980,7 +980,7 @@ fn summarize(r: &Registry) -> Vec<String> {
 }
 
 fn opt(v: &Option<String>) -> String {
-    v.as_deref().map_or_else(|| "\\N".to_string(), copy_field)
+    crate::rows::copy_opt(v.as_deref())
 }
 
 /// Rebuilds the registry from the name index (run `oe people-index` first),

@@ -138,6 +138,7 @@ pub fn cluster_buy(e: &ClusterBuyEvent) -> Alert {
             .map(|(cik, name)| Person::new(Some(*cik), name.clone()))
             .collect(),
         receipts,
+        buyers_by_day: e.buyers_by_day.clone(),
     }
 }
 
@@ -218,6 +219,7 @@ pub fn activist(e: &ActivistEvent) -> Alert {
                     .map(|(a, _, _)| receipt(e.issuer, a, Some("SCHEDULE 13G"))),
             )
             .collect(),
+        buyers_by_day: Vec::new(),
     }
 }
 
@@ -304,6 +306,7 @@ pub fn planned_sale(e: &PlannedSaleEvent) -> Alert {
         details,
         people: vec![Person::new(None, e.seller.clone())],
         receipts,
+        buyers_by_day: Vec::new(),
     }
 }
 
@@ -379,6 +382,7 @@ pub fn plan_terminated(e: &PlanTerminatedEvent) -> Alert {
         details,
         people: vec![Person::new(None, person.clone())],
         receipts,
+        buyers_by_day: Vec::new(),
     }
 }
 
@@ -469,6 +473,7 @@ pub fn proxy_contest(e: &ProxyContestEvent) -> Alert {
             .iter()
             .map(|f| receipt(e.issuer, &f.accession, Some(&f.form)))
             .collect(),
+        buyers_by_day: Vec::new(),
     }
 }
 
@@ -598,6 +603,7 @@ pub fn fund_position(e: &FundPositionEvent) -> Alert {
             investor_id: e.investor_id.clone(),
         }],
         receipts,
+        buyers_by_day: Vec::new(),
     }
 }
 

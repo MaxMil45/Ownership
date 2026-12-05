@@ -166,6 +166,14 @@ function FigureTable({ figures, horizon, twoWay }: { figures: StudyFigure[]; hor
 
 function Survivorship({ figures }: { figures: StudyFigure[] }) {
   const rows = figures.filter((f) => f.horizon === 252 && f.kind === "group");
+  const hasSplit = rows.some(
+    (f) =>
+      (f.not_in_file ?? 0) > 0 ||
+      (f.series_mismatch ?? 0) > 0 ||
+      (f.series_unchecked ?? 0) > 0 ||
+      (f.no_ticker ?? 0) > 0 ||
+      (f.delisted ?? 0) > 0,
+  );
   return (
     <table>
       <thead>
@@ -173,9 +181,18 @@ function Survivorship({ figures }: { figures: StudyFigure[] }) {
           <th>Group</th>
           <th className="num">All cases</th>
           <th className="num">No price series</th>
+          {hasSplit && (
+            <>
+              <th className="num">Not in file</th>
+              <th className="num">Mismatch</th>
+              <th className="num">Unchecked</th>
+              <th className="num">No ticker</th>
+            </>
+          )}
           <th className="num">No entry price</th>
           <th className="num">Too recent</th>
           <th className="num">Series ended</th>
+          {hasSplit && <th className="num">Delisted (12m)</th>}
           <th className="num">Measured</th>
         </tr>
       </thead>
@@ -185,9 +202,18 @@ function Survivorship({ figures }: { figures: StudyFigure[] }) {
             <td>{groupLabel(f.grp)}</td>
             <td className="num">{count(f.population)}</td>
             <td className="num">{count(f.no_series)}</td>
+            {hasSplit && (
+              <>
+                <td className="num">{count(f.not_in_file ?? 0)}</td>
+                <td className="num">{count(f.series_mismatch ?? 0)}</td>
+                <td className="num">{count(f.series_unchecked ?? 0)}</td>
+                <td className="num">{count(f.no_ticker ?? 0)}</td>
+              </>
+            )}
             <td className="num">{count(f.no_entry)}</td>
             <td className="num">{count(f.too_recent)}</td>
             <td className="num">{count(f.ended)}</td>
+            {hasSplit && <td className="num">{count(f.delisted ?? 0)}</td>}
             <td className="num">{count(f.measured)}</td>
           </tr>
         ))}
@@ -354,7 +380,23 @@ function Detail({ study, data }: { study: StudyView; data: StudiesResponse }) {
           user's own price file. Each case is compared with ordinary companies of its size in the same month, 12 months
           after the filing became public. Companies that disappeared are often missing from the price file, which flatters
           every result a little. The question, groups and expectations below were written before the study was run.
+          {run?.survivors_only !== false && (
+            <>
+              {" "}
+              <span className="tag warn">survivors only</span>
+            </>
+          )}
         </div>
+        {(study.id === "insider.cluster_buy_by_buyers@1" || study.id === "insider.cluster_buy_by_buyers@2") && (
+          <div className="error">
+            <strong>Look-ahead audit note:</strong> This version grouped clusters by their final 10-day buyer count,
+            which leaked buyers who filed after entry. Use{" "}
+            <a href={hashFor("/studies", { id: "insider.cluster_buy_by_buyers@3" })}>
+              <code>insider.cluster_buy_by_buyers@3</code>
+            </a>{" "}
+            (cumulative point-in-time milestones) instead.
+          </div>
+        )}
         {!run && (
           <div className="empty">
             Not run yet. Run <code>oe study {study.name}</code> and reload.

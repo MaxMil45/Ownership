@@ -157,6 +157,7 @@ mod tests {
                 investor_id: Some("inv:cik:1494730".into()),
             }],
             receipts: Vec::new(),
+            buyers_by_day: Vec::new(),
         }
     }
 

@@ -375,6 +375,7 @@ mod tests {
                 oe_alerts::receipt(oe_core::Cik(1), "0000000001-26-000001", None),
                 oe_alerts::receipt(oe_core::Cik(1), "0000000001-26-000002", None),
             ],
+            buyers_by_day: Vec::new(),
         };
         record(&state, 1_795_188_104, "console", &alert).unwrap();
         let text = std::fs::read_to_string(dir.join("delivered.tsv")).unwrap();

@@ -12,7 +12,7 @@ pub fn latest_run(client: &mut Client, study_id: &str) -> Result<Option<StudyRun
     check_schema(client)?;
     let Some(r) = client.query_opt(
         "SELECT run_id, method, spec_sha256, ledger_date::text, price_end::text, draws, seed,
-                comparisons, seconds, cluster, run_at::text
+                comparisons, seconds, cluster, run_at::text, survivors_only
          FROM study_run WHERE study_id = $1 ORDER BY run_id DESC LIMIT 1",
         &[&study_id],
     )?
@@ -22,7 +22,8 @@ pub fn latest_run(client: &mut Client, study_id: &str) -> Result<Option<StudyRun
     let run_id: i64 = r.get(0);
     let figures = client
         .query(
-            "SELECT kind, grp, horizon, population, no_series, no_entry, too_recent, ended, measured,
+            "SELECT kind, grp, horizon, population, no_series, not_in_file, series_mismatch,
+                    series_unchecked, no_ticker, no_entry, too_recent, ended, delisted, measured,
                     no_cell, median_m, m_lo, m_hi, m_adj_lo, m_adj_hi, share_beat, share_lo, share_hi,
                     share_adj_lo, share_adj_hi, median_x, median_r, median_sector_m, sector_n,
                     ended_median_r63, ended_r63_n, clusters, top_cluster_share
@@ -53,24 +54,29 @@ pub fn latest_run(client: &mut Client, study_id: &str) -> Result<Option<StudyRun
                 counts: Counts {
                     population: n(3),
                     no_series: n(4),
-                    no_entry: n(5),
-                    too_recent: n(6),
-                    ended: n(7),
-                    measured: n(8),
-                    no_cell: n(9),
+                    not_in_file: n(5),
+                    series_mismatch: n(6),
+                    series_unchecked: n(7),
+                    no_ticker: n(8),
+                    no_entry: n(9),
+                    too_recent: n(10),
+                    ended: n(11),
+                    delisted: n(12),
+                    measured: n(13),
+                    no_cell: n(14),
                 },
-                median_m: f.get(10),
-                m_range: range(11, 12, 13, 14),
-                share_beat: f.get(15),
-                share_range: range(16, 17, 18, 19),
-                median_x: f.get(20),
-                median_r: f.get(21),
-                median_sector_m: f.get(22),
-                sector_n: f.get::<_, Option<i64>>(23).unwrap_or(0) as u64,
-                ended_median_r63: f.get(24),
-                ended_r63_n: f.get::<_, Option<i64>>(25).unwrap_or(0) as u64,
-                clusters: f.get::<_, Option<i64>>(26).unwrap_or(0) as u64,
-                top_cluster_share: f.get(27),
+                median_m: f.get(15),
+                m_range: range(16, 17, 18, 19),
+                share_beat: f.get(20),
+                share_range: range(21, 22, 23, 24),
+                median_x: f.get(25),
+                median_r: f.get(26),
+                median_sector_m: f.get(27),
+                sector_n: f.get::<_, Option<i64>>(28).unwrap_or(0) as u64,
+                ended_median_r63: f.get(29),
+                ended_r63_n: f.get::<_, Option<i64>>(30).unwrap_or(0) as u64,
+                clusters: f.get::<_, Option<i64>>(31).unwrap_or(0) as u64,
+                top_cluster_share: f.get(32),
             }
         })
         .collect();
@@ -89,6 +95,7 @@ pub fn latest_run(client: &mut Client, study_id: &str) -> Result<Option<StudyRun
         figures,
         cases: Vec::new(),
         run_at: r.get(10),
+        survivors_only: r.get(11),
     }))
 }
 
@@ -189,10 +196,40 @@ pub fn study_cases(
 }
 
 /// Every stored case of the latest run (for the CSV download).
+/// Queries `study_case` directly without the issuer-name join or receipt URL
+/// subqueries that the CSV discards.
 pub fn all_cases(client: &mut Client, study_id: &str) -> Result<Vec<CaseRecord>, StoreError> {
-    Ok(study_cases(client, study_id, None, None, i64::MAX, 0)?
-        .rows
-        .into_iter()
-        .map(|r| r.record)
+    check_schema(client)?;
+    let Some(run_id) = client
+        .query_opt(
+            "SELECT run_id FROM study_run WHERE study_id = $1 ORDER BY run_id DESC LIMIT 1",
+            &[&study_id],
+        )?
+        .map(|r| r.get::<_, i64>(0))
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(client
+        .query(
+            "SELECT grp, kind, ref, issuer_cik, known_on::text, entry_day::text, status,
+                    size_band, receipt, cluster
+             FROM study_case
+             WHERE run_id = $1
+             ORDER BY known_on, ref",
+            &[&run_id],
+        )?
+        .iter()
+        .map(|r| CaseRecord {
+            grp: r.get(0),
+            kind: r.get(1),
+            reference: r.get(2),
+            issuer_cik: r.get(3),
+            known_on: r.get(4),
+            entry_day: r.get(5),
+            status: status_of(&r.get::<_, String>(6)),
+            size_band: r.get(7),
+            receipt: r.get(8),
+            cluster: r.get(9),
+        })
         .collect())
 }

@@ -1,0 +1,10 @@
+[package]
+name = "oe-model"
+description = "Std-only pre-registered research models: coordinate-descent logistic regression, Platt calibration, walk-forward evaluation, and two-way bootstrap."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# ADR 0001: core crates have zero external dependencies.
+[dependencies]

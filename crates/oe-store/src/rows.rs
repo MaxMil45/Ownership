@@ -410,6 +410,30 @@ fn opt_field<T: ToString>(v: Option<T>) -> String {
     v.map_or_else(|| "\\N".to_string(), |x| copy_field(&x.to_string()))
 }
 
+/// Formats an optional string for PostgreSQL `COPY ... FROM STDIN` text format.
+pub(crate) fn copy_opt(v: Option<&str>) -> String {
+    v.map_or_else(|| "\\N".to_string(), copy_field)
+}
+
+/// Formats an optional numeric or Display value for PostgreSQL `COPY` text format.
+pub(crate) fn copy_opt_num<T: ToString>(v: Option<T>) -> String {
+    v.map_or_else(|| "\\N".to_string(), |x| x.to_string())
+}
+
+/// Escapes `%`, `_` and `\` for a PostgreSQL `ILIKE` / `LIKE` pattern.
+pub(crate) fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Converts a `YYYY-MM-DD` (or `YYYY-MM`) period string into a linear month index.
+pub(crate) fn period_months(period: &str) -> i32 {
+    let y: i32 = period.get(..4).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let m: i32 = period.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1);
+    y * 12 + m
+}
+
 impl FilingRow {
     pub fn copy_line(&self) -> String {
         format!(

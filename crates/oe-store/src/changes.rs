@@ -52,11 +52,7 @@ pub struct QuarterChange {
     pub top_sellers: Vec<Mover>,
 }
 
-fn months(period: &str) -> i32 {
-    let y: i32 = period.get(..4).and_then(|v| v.parse().ok()).unwrap_or(0);
-    let m: i32 = period.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1);
-    y * 12 + m
-}
+use crate::rows::period_months as months;
 
 /// Quarter-to-quarter changes from each manager's shares per quarter:
 /// `rows` are (period, filer, shares), `outstanding` the count per period.

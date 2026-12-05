@@ -15,6 +15,7 @@ oe-sched13.workspace = true
 oe-item408.workspace = true
 oe-officials.workspace = true
 oe-prices.workspace = true
+oe-model.workspace = true
 # Receipt URLs only (no network: the `net` feature stays off).
 oe-edgar.workspace = true
 postgres = "0.19"

@@ -679,6 +679,7 @@ dependencies = [
 name = "oe-cli"
 version = "0.1.0-dev"
 dependencies = [
+ "getrandom 0.2.17",
  "oe-alerts",
  "oe-bulk",
  "oe-core",
@@ -687,6 +688,7 @@ dependencies = [
  "oe-form144",
  "oe-form4",
  "oe-item408",
+ "oe-model",
  "oe-officials",
  "oe-prices",
  "oe-ptr",
@@ -723,7 +725,6 @@ name = "oe-form144"
 version = "0.1.0-dev"
 dependencies = [
  "oe-core",
- "oe-form4",
 ]
 
 [[package]]
@@ -746,6 +747,10 @@ version = "0.1.0-dev"
 dependencies = [
  "oe-core",
 ]
+
+[[package]]
+name = "oe-model"
+version = "0.1.0-dev"
 
 [[package]]
 name = "oe-officials"
@@ -776,7 +781,6 @@ name = "oe-sched13"
 version = "0.1.0-dev"
 dependencies = [
  "oe-core",
- "oe-form4",
 ]
 
 [[package]]
@@ -791,6 +795,7 @@ dependencies = [
  "oe-form144",
  "oe-form4",
  "oe-item408",
+ "oe-model",
  "oe-officials",
  "oe-prices",
  "oe-sched13",

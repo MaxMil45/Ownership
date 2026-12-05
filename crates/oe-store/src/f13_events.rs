@@ -124,11 +124,7 @@ struct CompanyStats {
     market_price_ratio: Option<f64>,
 }
 
-fn period_months(period: &str) -> i32 {
-    let y: i32 = period.get(..4).and_then(|v| v.parse().ok()).unwrap_or(0);
-    let m: i32 = period.get(5..7).and_then(|v| v.parse().ok()).unwrap_or(1);
-    y * 12 + m
-}
+use crate::rows::period_months;
 
 /// Infers `(split_factor, split_adjusted_market_price_ratio)` from common-holder
 /// medians (`common_n >= 5`). A split is only accepted when `med_share` falls

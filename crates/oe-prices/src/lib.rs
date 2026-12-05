@@ -56,14 +56,20 @@ fn parse_day(s: &str) -> Option<Date> {
 
 /// A series' days and closes, oldest first, one per day. Rows that are not
 /// a date and a positive close are skipped (and counted).
+/// When the file also carries an unadjusted-close column (`raw_close`,
+/// `unadjusted_close`, or both `close` and `adj close`), `raw_closes` stores
+/// the unadjusted closes aligned with `days`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Series {
     pub days: Vec<(Date, f64)>,
+    pub raw_closes: Vec<Option<f64>>,
     pub skipped: usize,
 }
 
 /// Reads Stooq's format, Stooq's CSV download (`Date,Open,High,Low,Close,Volume`)
-/// or any CSV whose header names a date and a close column.
+/// or any CSV whose header names a date and a close column. If both an adjusted
+/// and an unadjusted close column exist, `days` holds the adjusted close (for
+/// split-invariant returns) and `raw_closes` holds the unadjusted close.
 pub fn parse_series(text: &str) -> Result<Series, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header = lines.next().ok_or("empty file")?;
@@ -77,25 +83,55 @@ pub fn parse_series(text: &str) -> Result<Series, String> {
         .collect();
     let find = |names: &[&str]| cols.iter().position(|c| names.contains(&c.as_str()));
     let date = find(&["date", "day"]).ok_or_else(|| format!("no date column in {header:?}"))?;
-    let close = find(&["close", "adj close", "adj_close", "adjclose"])
-        .ok_or_else(|| format!("no close column in {header:?}"))?;
-    let mut s = Series::default();
+    let adj_col = find(&["adj close", "adj_close", "adjclose"]);
+    let plain_close = find(&["close"]);
+    let explicit_raw = find(&[
+        "raw_close",
+        "raw close",
+        "unadjusted_close",
+        "unadjusted close",
+        "unadj_close",
+    ]);
+    let (close, raw_col) = match (adj_col, plain_close, explicit_raw) {
+        (Some(adj), Some(raw), None) => (adj, Some(raw)),
+        (Some(adj), _, raw) => (adj, raw),
+        (None, Some(c), raw) => (c, raw),
+        (None, None, _) => return Err(format!("no close column in {header:?}")),
+    };
+    let mut rows: Vec<(Date, f64, Option<f64>)> = Vec::new();
+    let mut skipped = 0usize;
     for line in lines {
         let f: Vec<&str> = line.split(',').collect();
         let parsed = (|| {
             let d = parse_day(f.get(date)?)?;
             let c: f64 = f.get(close)?.trim().parse().ok()?;
-            (c.is_finite() && c > 0.0).then_some((d, c))
+            if !(c.is_finite() && c > 0.0) {
+                return None;
+            }
+            let r = raw_col
+                .and_then(|idx| f.get(idx))
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0);
+            Some((d, c, r))
         })();
         match parsed {
-            Some(p) => s.days.push(p),
-            None => s.skipped += 1,
+            Some(p) => rows.push(p),
+            None => skipped += 1,
         }
     }
-    s.days.sort_by_key(|a| a.0);
-    let before = s.days.len();
-    s.days.dedup_by(|a, b| a.0 == b.0);
-    s.skipped += before - s.days.len();
+    rows.sort_by_key(|a| a.0);
+    let before = rows.len();
+    rows.dedup_by(|a, b| a.0 == b.0);
+    skipped += before - rows.len();
+    let mut s = Series {
+        days: Vec::with_capacity(rows.len()),
+        raw_closes: Vec::with_capacity(rows.len()),
+        skipped,
+    };
+    for (d, c, r) in rows {
+        s.days.push((d, c));
+        s.raw_closes.push(r);
+    }
     Ok(s)
 }
 
@@ -231,6 +267,12 @@ mod tests {
         assert_eq!(s.days, vec![(d("2024-01-02"), 1.5)]);
         let s = parse_series("\u{feff}day,adj close\n2024-01-05,2\n").unwrap();
         assert_eq!(s.days, vec![(d("2024-01-05"), 2.0)]);
+        let s = parse_series("Date,Close,Adj Close\n2024-01-05,200.0,50.0\n").unwrap();
+        assert_eq!(s.days, vec![(d("2024-01-05"), 50.0)]);
+        assert_eq!(s.raw_closes, vec![Some(200.0)]);
+        let s = parse_series("Date,Close,Raw_Close\n2024-01-05,50.0,200.0\n").unwrap();
+        assert_eq!(s.days, vec![(d("2024-01-05"), 50.0)]);
+        assert_eq!(s.raw_closes, vec![Some(200.0)]);
         assert!(parse_series("a,b\n1,2\n").is_err());
         assert!(parse_series("").is_err());
     }

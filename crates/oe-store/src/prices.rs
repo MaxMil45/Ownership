@@ -6,6 +6,7 @@ use crate::db::{check_schema, StoreError};
 use crate::rows::copy_field;
 use oe_core::Date;
 use postgres::Client;
+use std::collections::HashMap;
 use std::io::Write;
 
 /// The market the outcomes are compared with: SPY, an S&P 500 fund.
@@ -39,6 +40,23 @@ pub fn import_prices(
     source: &str,
     fill: impl FnOnce(&mut dyn FnMut(&str, &[(Date, f64)]) -> Result<(), String>) -> Result<(), String>,
 ) -> Result<Result<ImportReport, String>, StoreError> {
+    import_prices_with_raw(client, source, |raw_sink| {
+        let mut adapter = |symbol: &str, days: &[(Date, f64)]| -> Result<(), String> {
+            raw_sink(symbol, days, &[])
+        };
+        fill(&mut adapter)
+    })
+}
+
+/// Like [`import_prices`], additionally storing optional unadjusted closes in
+/// `price_daily.raw_close` when the user's price file provides them.
+pub fn import_prices_with_raw(
+    client: &mut Client,
+    source: &str,
+    fill: impl FnOnce(
+        &mut dyn FnMut(&str, &[(Date, f64)], &[Option<f64>]) -> Result<(), String>,
+    ) -> Result<(), String>,
+) -> Result<Result<ImportReport, String>, StoreError> {
     check_schema(client)?;
     let since: Date = SINCE.parse().expect("a valid date");
     let mut tx = client.transaction()?;
@@ -47,23 +65,32 @@ pub fn import_prices(
     let mut first: Option<Date> = None;
     let mut last: Option<Date> = None;
     let outcome = {
-        let mut w = tx.copy_in("COPY price_daily (symbol, day, close, n) FROM STDIN")?;
-        let mut sink = |symbol: &str, days: &[(Date, f64)]| -> Result<(), String> {
-            let mut n = 0i32;
-            let mut buf = String::new();
-            for (d, c) in days.iter().filter(|(d, _)| *d >= since) {
-                n += 1;
-                buf.push_str(&format!("{}\t{d}\t{c}\t{n}\n", copy_field(symbol)));
-                first = Some(first.map_or(*d, |f| f.min(*d)));
-                last = Some(last.map_or(*d, |l| l.max(*d)));
-            }
-            if n > 0 {
-                w.write_all(buf.as_bytes()).map_err(|e| e.to_string())?;
-                report.symbols += 1;
-                report.days += n as u64;
-            }
-            Ok(())
-        };
+        let mut w = tx.copy_in("COPY price_daily (symbol, day, close, raw_close, n) FROM STDIN")?;
+        let mut sink =
+            |symbol: &str, days: &[(Date, f64)], raw: &[Option<f64>]| -> Result<(), String> {
+                let mut n = 0i32;
+                let mut buf = String::new();
+                for (i, (d, c)) in days.iter().enumerate() {
+                    if *d < since {
+                        continue;
+                    }
+                    n += 1;
+                    let rc = raw.get(i).copied().flatten();
+                    buf.push_str(&format!(
+                        "{}\t{d}\t{c}\t{}\t{n}\n",
+                        copy_field(symbol),
+                        crate::rows::copy_opt_num(rc)
+                    ));
+                    first = Some(first.map_or(*d, |f| f.min(*d)));
+                    last = Some(last.map_or(*d, |l| l.max(*d)));
+                }
+                if n > 0 {
+                    w.write_all(buf.as_bytes()).map_err(|e| e.to_string())?;
+                    report.symbols += 1;
+                    report.days += n as u64;
+                }
+                Ok(())
+            };
         let r = fill(&mut sink);
         match r {
             Ok(()) => {
@@ -95,21 +122,186 @@ pub fn import_prices(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckReport {
     pub ok: i64,
+    /// Split-adjusted series recovered via piecewise-constant `price_adjustment` segments.
+    pub ok_adjusted: i64,
     pub mismatch: i64,
     pub unchecked: i64,
     /// Companies with a ticker but no price series in the file.
     pub no_prices: i64,
 }
 
+/// One piecewise-constant segment of `reported_price / adjusted_close` used to
+/// recover unadjusted prices `P_0 = factor * close(t_0)` and accept split series.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PriceAdjustmentSegment {
+    pub from_day: Date,
+    pub to_day: Date,
+    pub factor: f64,
+    pub source: String,
+}
+
+fn median_f64(vals: &mut [f64]) -> f64 {
+    vals.sort_by(f64::total_cmp);
+    let n = vals.len();
+    if n % 2 == 1 {
+        vals[n / 2]
+    } else {
+        0.5 * (vals[n / 2 - 1] + vals[n / 2])
+    }
+}
+
+/// Whether `r` (or `1 / r`) is within 12% of a common split ratio (integer
+/// `2..=1000`, or simple rational `3/2`, `4/3`, `5/4`, `5/3`, `5/2`, `7/2`).
+fn is_split_like_factor(r: f64) -> bool {
+    if !(r.is_finite() && r > 0.0) {
+        return false;
+    }
+    let x = if r >= 1.0 { r } else { 1.0 / r };
+    if x < 1.18 {
+        return false;
+    }
+    let nearest_int = x.round();
+    if (2.0..=1000.0).contains(&nearest_int) && (x / nearest_int - 1.0).abs() <= 0.12 {
+        return true;
+    }
+    for q in [1.25_f64, 4.0 / 3.0, 1.5, 5.0 / 3.0, 2.5, 3.5] {
+        if (x / q - 1.0).abs() <= 0.10 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Segments time-ordered `(day, reported_price / adjusted_close, source)`
+/// ratios into piecewise-constant split regimes. Returns `Some(segments)` when
+/// every segment has stable intra-segment ratios (within split/dividend
+/// tolerance), or `None` if the series looks like a wrong/reused ticker.
+pub fn segment_price_ratios(
+    raw_obs: &[(Date, f64, &str)],
+    series_end: Date,
+) -> Option<Vec<PriceAdjustmentSegment>> {
+    let mut by_day: std::collections::BTreeMap<Date, (Vec<f64>, &str)> =
+        std::collections::BTreeMap::new();
+    for &(day, ratio, src) in raw_obs {
+        if ratio.is_finite() && ratio > 0.0 {
+            let entry = by_day.entry(day).or_insert_with(|| (Vec::new(), src));
+            entry.0.push(ratio);
+            if src == "form4" {
+                entry.1 = "form4";
+            }
+        }
+    }
+    let pts: Vec<(Date, f64, &str)> = by_day
+        .into_iter()
+        .map(|(d, (mut rs, src))| (d, median_f64(&mut rs), src))
+        .collect();
+    if pts.is_empty() {
+        return None;
+    }
+
+    const JUMP_LOG: f64 = 0.35;
+    let mut raw_segs: Vec<Vec<(Date, f64, &str)>> = Vec::new();
+    for pt in pts {
+        let start_new = if let Some(cur) = raw_segs.last() {
+            let mut logs: Vec<f64> = cur.iter().map(|p| p.1.ln()).collect();
+            let med_log = median_f64(&mut logs);
+            (pt.1.ln() - med_log).abs() > JUMP_LOG
+        } else {
+            true
+        };
+        if start_new {
+            raw_segs.push(vec![pt]);
+        } else {
+            raw_segs.last_mut().unwrap().push(pt);
+        }
+    }
+
+    let mut segs: Vec<Vec<(Date, f64, &str)>> = Vec::new();
+    let mut i = 0;
+    while i < raw_segs.len() {
+        if raw_segs[i].len() == 1 && !segs.is_empty() && i + 1 < raw_segs.len() {
+            let mut prev_l: Vec<f64> = segs.last().unwrap().iter().map(|p| p.1.ln()).collect();
+            let mut next_l: Vec<f64> = raw_segs[i + 1].iter().map(|p| p.1.ln()).collect();
+            if (median_f64(&mut prev_l) - median_f64(&mut next_l)).abs() <= JUMP_LOG {
+                segs.last_mut().unwrap().extend_from_slice(&raw_segs[i + 1]);
+                i += 2;
+                continue;
+            }
+        }
+        segs.push(raw_segs[i].clone());
+        i += 1;
+    }
+
+    let mut out = Vec::with_capacity(segs.len());
+    let total_pts: usize = segs.iter().map(|s| s.len()).sum();
+    for seg in &segs {
+        let mut rs: Vec<f64> = seg.iter().map(|p| p.1).collect();
+        let factor = median_f64(&mut rs);
+        let mut ok_pts = 0usize;
+        for &(d, r, _) in seg {
+            let years = d.days_until(series_end).max(0) as f64 / 365.25;
+            let allow = MAX_MEDIAN_GAP + GAP_PER_YEAR * years;
+            if (r / factor - 1.0).abs() <= allow {
+                ok_pts += 1;
+            }
+        }
+        if (ok_pts as f64) / (seg.len() as f64) < 0.75 {
+            return None;
+        }
+        let has_form4 = seg.iter().any(|p| p.2 == "form4");
+        let has_f13 = seg.iter().any(|p| p.2 == "f13");
+        let source = match (has_form4, has_f13) {
+            (true, true) => "form4+f13",
+            (true, false) => "form4",
+            _ => "f13",
+        };
+        out.push(PriceAdjustmentSegment {
+            from_day: seg.first().unwrap().0,
+            to_day: seg.last().unwrap().0,
+            factor,
+            source: source.to_string(),
+        });
+    }
+
+    if out.len() == 1 {
+        let f = out[0].factor;
+        let near_one = (f - 1.0).abs() <= 0.35;
+        if !near_one {
+            if total_pts < 2 || !is_split_like_factor(f) {
+                return None;
+            }
+            let seg = &segs[0];
+            let mut rel_devs: Vec<f64> = seg.iter().map(|p| (p.1 / f - 1.0).abs()).collect();
+            if median_f64(&mut rel_devs) > 0.15 {
+                return None;
+            }
+        }
+    } else {
+        // Multi-segment split series must have genuine plateaus, not every
+        // trade jumping to a new singleton ratio (the hallmark of a wrong ticker).
+        let multi_pt_segs = segs.iter().filter(|s| s.len() >= 2).count();
+        if out.len() * 2 > total_pts || multi_pt_segs == 0 {
+            return None;
+        }
+        for pair in out.windows(2) {
+            let jump = pair[0].factor / pair[1].factor;
+            if !is_split_like_factor(jump) {
+                return None;
+            }
+        }
+        let last_f = out.last().unwrap().factor;
+        if (last_f - 1.0).abs() > 0.35 && !is_split_like_factor(last_f) {
+            return None;
+        }
+    }
+
+    Some(out)
+}
+
 /// A company's series is used only when its closes agree with what its
-/// insiders reported paying or getting on the same days. Each of up to 20
-/// latest trades may be off by 20% plus 5 points per year between the trade
-/// and the series' last day: the provider subtracts every later dividend from
-/// old closes, so a high-dividend stock's 2017 closes sit well below what
-/// insiders paid then. The median trade must be within its allowance (half
-/// of it for one or two trades). A reused ticker, a series of another
-/// company, or a reverse split after the trades (closes several times off)
-/// fails.
+/// insiders reported paying or getting on the same days, either directly
+/// (`ok`) or across piecewise-constant split segments (`ok_adjusted`, stored in
+/// `price_adjustment`). Superseded amendment rows are excluded.
 pub const MAX_MEDIAN_GAP: f64 = 0.20;
 pub const GAP_PER_YEAR: f64 = 0.05;
 
@@ -118,7 +310,7 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
     let wanted = wanted_symbols(client)?;
     let mut tx = client.transaction()?;
     tx.batch_execute(
-        "TRUNCATE issuer_price_series;
+        "TRUNCATE issuer_price_series, price_adjustment;
          CREATE TEMP TABLE stage_wanted (issuer_cik bigint, symbol text) ON COMMIT DROP;",
     )?;
     {
@@ -149,6 +341,7 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
              JOIN price_daily p ON p.symbol = w.symbol AND p.day = t.transaction_date
              WHERE t.issuer_cik = w.issuer_cik AND NOT t.is_derivative AND t.code IN ('P', 'S')
                AND t.price_per_share > 0 AND t.price_per_share <= 2000000
+               AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
              ORDER BY t.transaction_date DESC
              LIMIT 20
          ) c ON true
@@ -156,18 +349,122 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
          GROUP BY w.issuer_cik, w.symbol",
         &[&MAX_MEDIAN_GAP, &GAP_PER_YEAR],
     )?;
+
+    let obs_rows = tx.query(
+        "WITH sym_end AS (
+             SELECT symbol, max(day) AS last_day FROM price_daily GROUP BY symbol
+         ),
+         f4 AS (
+             SELECT ips.issuer_cik, ips.symbol, ips.status, se.last_day::text AS end_day,
+                    t.transaction_date::text AS day,
+                    (t.price_per_share::float8 / p.close) AS ratio,
+                    'form4'::text AS source
+             FROM issuer_price_series ips
+             JOIN sym_end se ON se.symbol = ips.symbol
+             JOIN insider_transaction t ON t.issuer_cik = ips.issuer_cik
+             JOIN price_daily p ON p.symbol = ips.symbol AND p.day = t.transaction_date
+             WHERE ips.status IN ('ok', 'mismatch')
+               AND NOT t.is_derivative AND t.code IN ('P', 'S')
+               AND t.price_per_share > 0 AND t.price_per_share <= 2000000
+               AND p.close > 0
+               AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
+         ),
+         f13 AS (
+             SELECT ips.issuer_cik, ips.symbol, ips.status, se.last_day::text AS end_day,
+                    fp.period::text AS day,
+                    (fp.median_price / p.close) AS ratio,
+                    'f13'::text AS source
+             FROM issuer_price_series ips
+             JOIN sym_end se ON se.symbol = ips.symbol
+             JOIN f13_implied_price fp ON fp.issuer_cik = ips.issuer_cik
+             JOIN LATERAL (
+                 SELECT close FROM price_daily p
+                 WHERE p.symbol = ips.symbol AND p.day <= fp.period AND p.day >= fp.period - 7
+                 ORDER BY p.day DESC LIMIT 1
+             ) p ON p.close > 0
+             WHERE ips.status IN ('ok', 'mismatch')
+               AND fp.median_price > 0
+         )
+         SELECT issuer_cik, symbol, status, end_day, day, ratio, source FROM f4
+         UNION ALL
+         SELECT issuer_cik, symbol, status, end_day, day, ratio, source FROM f13
+         ORDER BY 1, 5",
+        &[],
+    )?;
+
+    type IssuerObs = (String, String, Date, Vec<(Date, f64, &'static str)>);
+    let mut by_issuer: HashMap<i64, IssuerObs> = HashMap::new();
+    for row in &obs_rows {
+        let cik: i64 = row.get(0);
+        let sym: String = row.get(1);
+        let status: String = row.get(2);
+        let end_s: String = row.get(3);
+        let day_s: String = row.get(4);
+        let ratio: f64 = row.get(5);
+        let src: String = row.get(6);
+        let (Ok(end_day), Ok(day)) = (end_s.parse::<Date>(), day_s.parse::<Date>()) else {
+            continue;
+        };
+        let src_ref: &'static str = if src == "form4" { "form4" } else { "f13" };
+        let entry = by_issuer
+            .entry(cik)
+            .or_insert_with(|| (sym, status, end_day, Vec::new()));
+        entry.3.push((day, ratio, src_ref));
+    }
+
+    let mut promoted: Vec<i64> = Vec::new();
+    {
+        let mut w = tx.copy_in(
+            "COPY price_adjustment (issuer_cik, symbol, from_day, to_day, factor, source) FROM STDIN",
+        )?;
+        let mut buf = String::new();
+        for (cik, (sym, status, end_day, obs)) in &by_issuer {
+            if let Some(segs) = segment_price_ratios(obs, *end_day) {
+                for seg in &segs {
+                    buf.push_str(&format!(
+                        "{cik}\t{}\t{}\t{}\t{}\t{}\n",
+                        copy_field(sym),
+                        seg.from_day,
+                        seg.to_day,
+                        seg.factor,
+                        copy_field(&seg.source)
+                    ));
+                }
+                if status == "mismatch" {
+                    promoted.push(*cik);
+                }
+            }
+        }
+        if !buf.is_empty() {
+            w.write_all(buf.as_bytes())?;
+        }
+        w.finish()?;
+    }
+
+    if !promoted.is_empty() {
+        tx.execute(
+            "UPDATE issuer_price_series SET status = 'ok_adjusted' WHERE issuer_cik = ANY($1)",
+            &[&promoted],
+        )?;
+    }
+
     let counts = tx.query_one(
-        "SELECT count(*) FILTER (WHERE status = 'ok'), count(*) FILTER (WHERE status = 'mismatch'),
-                count(*) FILTER (WHERE status = 'unchecked') FROM issuer_price_series",
+        "SELECT count(*) FILTER (WHERE status = 'ok'),
+                count(*) FILTER (WHERE status = 'ok_adjusted'),
+                count(*) FILTER (WHERE status = 'mismatch'),
+                count(*) FILTER (WHERE status = 'unchecked')
+         FROM issuer_price_series",
         &[],
     )?;
     tx.commit()?;
-    let (ok, mismatch, unchecked): (i64, i64, i64) = (counts.get(0), counts.get(1), counts.get(2));
+    let (ok, ok_adjusted, mismatch, unchecked): (i64, i64, i64, i64) =
+        (counts.get(0), counts.get(1), counts.get(2), counts.get(3));
     Ok(CheckReport {
         ok,
+        ok_adjusted,
         mismatch,
         unchecked,
-        no_prices: wanted.len() as i64 - ok - mismatch - unchecked,
+        no_prices: wanted.len() as i64 - ok - ok_adjusted - mismatch - unchecked,
     })
 }
 
@@ -181,21 +478,21 @@ pub struct OutcomeReport {
 }
 
 const BUILD_OUTCOMES: &str = "
-WITH src AS (
-    SELECT 'event'::text AS kind, e.alert_key AS ref, e.issuer_cik, NULL::bigint AS owner_cik,
-           split_part(e.rule_id, '@', 1) AS family, NULL::date AS traded_on, e.known_on,
-           e.amount_usd AS value, NULL::text AS bioguide_id
-    FROM event_feed e
-    WHERE e.issuer_cik IS NOT NULL AND e.known_on IS NOT NULL
-    UNION ALL
-    SELECT CASE WHEN t.code = 'P' THEN 'buy' ELSE 'sale' END,
-           t.issuer_cik || '|' || t.owner_cik || '|' || t.transaction_date || '|' || t.code,
-           t.issuer_cik, t.owner_cik,
-           CASE WHEN t.code = 'P' THEN 'insider.buy' ELSE 'insider.sale' END,
-           t.transaction_date, min((f.accepted_at AT TIME ZONE 'America/New_York')::date),
-           sum(t.shares * t.price_per_share) FILTER (WHERE t.price_per_share > 0
-               AND t.price_per_share <= 2000000 AND t.shares * t.price_per_share <= 2000000000)::float8,
-           NULL::text
+WITH spy_cal AS (
+    SELECT day, n, close,
+           coalesce(lag(day, 5) OVER (ORDER BY n), day - 10) AS stale_floor
+    FROM price_daily
+    WHERE symbol = $1
+),
+first_ps AS (
+    -- As first reported (#12): known_on is the earliest filing day across all
+    -- rows (including rows later superseded by an amendment); value sums only
+    -- rows accepted on that first day.
+    SELECT t.issuer_cik, t.owner_cik, t.transaction_date, t.code,
+           (f.accepted_at AT TIME ZONE 'America/New_York')::date AS acc_day,
+           min((f.accepted_at AT TIME ZONE 'America/New_York')::date)
+             OVER (PARTITION BY t.issuer_cik, t.owner_cik, t.transaction_date, t.code) AS first_day,
+           t.shares, t.price_per_share
     FROM insider_transaction t
     JOIN filing f ON f.accession = t.accession
     WHERE NOT t.is_derivative
@@ -203,9 +500,27 @@ WITH src AS (
            OR (t.code = 'S' AND t.acquired_disposed IS DISTINCT FROM 'A'))
       AND t.transaction_date <= (f.accepted_at AT TIME ZONE 'America/New_York')::date
       AND t.transaction_date >= (f.accepted_at AT TIME ZONE 'America/New_York')::date - 365
-      AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
-      AND EXISTS (SELECT 1 FROM issuer_price_series s WHERE s.issuer_cik = t.issuer_cik AND s.status = 'ok')
-    GROUP BY t.issuer_cik, t.owner_cik, t.transaction_date, t.code
+      AND EXISTS (SELECT 1 FROM issuer_price_series s
+                  WHERE s.issuer_cik = t.issuer_cik AND s.status IN ('ok', 'ok_adjusted'))
+),
+src AS (
+    SELECT 'event'::text AS kind, e.alert_key AS ref, e.issuer_cik, NULL::bigint AS owner_cik,
+           split_part(e.rule_id, '@', 1) AS family, NULL::date AS traded_on, e.known_on,
+           e.amount_usd AS value, NULL::text AS bioguide_id
+    FROM event_feed e
+    WHERE e.issuer_cik IS NOT NULL AND e.known_on IS NOT NULL
+    UNION ALL
+    SELECT CASE WHEN code = 'P' THEN 'buy' ELSE 'sale' END,
+           issuer_cik || '|' || owner_cik || '|' || transaction_date || '|' || code,
+           issuer_cik, owner_cik,
+           CASE WHEN code = 'P' THEN 'insider.buy' ELSE 'insider.sale' END,
+           transaction_date, first_day,
+           sum(shares * price_per_share) FILTER (WHERE acc_day = first_day
+               AND price_per_share > 0 AND price_per_share <= 2000000
+               AND shares * price_per_share <= 2000000000)::float8,
+           NULL::text
+    FROM first_ps
+    GROUP BY issuer_cik, owner_cik, transaction_date, code, first_day
     UNION ALL
     -- Members of Congress: public from the report's filing date (the House
     -- posts reports within days; ADR 0010 3.3).
@@ -227,35 +542,56 @@ SELECT s.kind, s.ref, s.issuer_cik, s.owner_cik, s.family, s.traded_on, s.known_
        (p126.close / en.close) - (m126.close / me.close), (p252.close / en.close) - (m252.close / me.close),
        s.bioguide_id
 FROM src s
-JOIN issuer_price_series ips ON ips.issuer_cik = s.issuer_cik AND ips.status = 'ok'
+JOIN issuer_price_series ips ON ips.issuer_cik = s.issuer_cik AND ips.status IN ('ok', 'ok_adjusted')
 JOIN LATERAL (
     SELECT day, n, close FROM price_daily
     WHERE symbol = ips.symbol AND day > s.known_on ORDER BY day LIMIT 1
 ) en ON en.day <= s.known_on + 10
 JOIN LATERAL (
-    SELECT n, close FROM price_daily
-    WHERE symbol = $1 AND day >= en.day ORDER BY day LIMIT 1
+    SELECT n, close FROM spy_cal
+    WHERE day >= en.day ORDER BY day LIMIT 1
 ) me ON true
-LEFT JOIN price_daily p21  ON p21.symbol  = ips.symbol AND p21.n  = en.n + 21
-LEFT JOIN price_daily p63  ON p63.symbol  = ips.symbol AND p63.n  = en.n + 63
-LEFT JOIN price_daily p126 ON p126.symbol = ips.symbol AND p126.n = en.n + 126
-LEFT JOIN price_daily p252 ON p252.symbol = ips.symbol AND p252.n = en.n + 252
-LEFT JOIN price_daily m21  ON m21.symbol  = $1 AND m21.n  = me.n + 21
-LEFT JOIN price_daily m63  ON m63.symbol  = $1 AND m63.n  = me.n + 63
-LEFT JOIN price_daily m126 ON m126.symbol = $1 AND m126.n = me.n + 126
-LEFT JOIN price_daily m252 ON m252.symbol = $1 AND m252.n = me.n + 252";
+LEFT JOIN spy_cal m21  ON m21.n  = me.n + 21
+LEFT JOIN spy_cal m63  ON m63.n  = me.n + 63
+LEFT JOIN spy_cal m126 ON m126.n = me.n + 126
+LEFT JOIN spy_cal m252 ON m252.n = me.n + 252
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = ips.symbol AND day <= m21.day AND day >= m21.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p21 ON m21.day IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = ips.symbol AND day <= m63.day AND day >= m63.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p63 ON m63.day IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = ips.symbol AND day <= m126.day AND day >= m126.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p126 ON m126.day IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = ips.symbol AND day <= m252.day AND day >= m252.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p252 ON m252.day IS NOT NULL";
 
 /// The yardstick: every company with a checked series, from the first trading
-/// day of every month since 2015, measured exactly like an event. A typical
-/// single stock trails the index (a few big winners lift it), so a kind of
-/// filing is better or worse than this row, not than zero.
+/// day of every month since 2015, measured on SPY's trading calendar (matching
+/// `BUILD_OUTCOMES`: target day `me.n + h`, stock close within 5 trading days).
 const BUILD_BASELINE: &str = "
-WITH starts AS (
+WITH spy_cal AS (
+    SELECT day, n, close,
+           coalesce(lag(day, 5) OVER (ORDER BY n), day - 10) AS stale_floor
+    FROM price_daily
+    WHERE symbol = $1
+),
+starts AS (
     SELECT DISTINCT ON (ips.issuer_cik, date_trunc('month', p.day))
            ips.issuer_cik, ips.symbol, p.day, p.n, p.close
     FROM issuer_price_series ips
     JOIN price_daily p ON p.symbol = ips.symbol
-    WHERE ips.status = 'ok' AND p.day >= DATE '2015-01-01'
+    WHERE ips.status IN ('ok', 'ok_adjusted') AND p.day >= DATE '2015-01-01'
     ORDER BY ips.issuer_cik, date_trunc('month', p.day), p.day
 )
 INSERT INTO outcome (kind, ref, issuer_cik, family, known_on, entry_day,
@@ -267,16 +603,32 @@ SELECT 'event', 'baseline|' || s.issuer_cik || '|' || s.day, s.issuer_cik, 'base
        (p126.close / s.close) - (m126.close / me.close), (p252.close / s.close) - (m252.close / me.close)
 FROM starts s
 JOIN LATERAL (
-    SELECT n, close FROM price_daily WHERE symbol = $1 AND day >= s.day ORDER BY day LIMIT 1
+    SELECT n, close FROM spy_cal WHERE day >= s.day ORDER BY day LIMIT 1
 ) me ON true
-LEFT JOIN price_daily p21  ON p21.symbol  = s.symbol AND p21.n  = s.n + 21
-LEFT JOIN price_daily p63  ON p63.symbol  = s.symbol AND p63.n  = s.n + 63
-LEFT JOIN price_daily p126 ON p126.symbol = s.symbol AND p126.n = s.n + 126
-LEFT JOIN price_daily p252 ON p252.symbol = s.symbol AND p252.n = s.n + 252
-LEFT JOIN price_daily m21  ON m21.symbol  = $1 AND m21.n  = me.n + 21
-LEFT JOIN price_daily m63  ON m63.symbol  = $1 AND m63.n  = me.n + 63
-LEFT JOIN price_daily m126 ON m126.symbol = $1 AND m126.n = me.n + 126
-LEFT JOIN price_daily m252 ON m252.symbol = $1 AND m252.n = me.n + 252";
+LEFT JOIN spy_cal m21  ON m21.n  = me.n + 21
+LEFT JOIN spy_cal m63  ON m63.n  = me.n + 63
+LEFT JOIN spy_cal m126 ON m126.n = me.n + 126
+LEFT JOIN spy_cal m252 ON m252.n = me.n + 252
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = s.symbol AND day <= m21.day AND day >= m21.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p21 ON m21.day IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = s.symbol AND day <= m63.day AND day >= m63.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p63 ON m63.day IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = s.symbol AND day <= m126.day AND day >= m126.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p126 ON m126.day IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = s.symbol AND day <= m252.day AND day >= m252.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p252 ON m252.day IS NOT NULL";
 
 /// Empties and refills `outcome`: every event of the feed and every
 /// insider buy or sale day at a company whose price series passed
@@ -379,15 +731,126 @@ pub struct InsiderRecord {
     pub buys: i64,
     /// Buys old enough for a 12-month result.
     pub measured: i64,
+    /// Distinct entry months with a measured 12-month buy.
+    pub months: i64,
     pub companies: i64,
     pub median_return_12m: Option<f64>,
     pub median_excess_12m: Option<f64>,
+    /// Empirical-Bayes shrunk 12-month excess estimate (shrunk toward the
+    /// eligible-pool average using within-insider month-level variance).
+    pub shrunk_excess_12m: Option<f64>,
+    /// Two-way (month x company) bootstrap 95% confidence interval on median excess.
+    pub ci_low_12m: Option<f64>,
+    pub ci_high_12m: Option<f64>,
     pub share_beat_12m: Option<f64>,
     pub last_buy: Option<String>,
 }
 
-/// Insiders with at least `min_measured` measured buys, the `limit` best
-/// (`best`) or worst by median 12-month return against SPY.
+/// Empirical-Bayes normal-normal shrinkage of per-insider estimates toward the
+/// pool average. Inputs are `(estimate, within_variance_of_estimate)`.
+pub(crate) fn empirical_bayes_shrink(items: &[(f64, f64)]) -> Vec<f64> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let n = items.len() as f64;
+    let mu0 = items.iter().map(|(x, _)| *x).sum::<f64>() / n;
+    let total_var = if items.len() > 1 {
+        items.iter().map(|(x, _)| (x - mu0).powi(2)).sum::<f64>() / (n - 1.0)
+    } else {
+        0.0
+    };
+    let avg_within = items.iter().map(|(_, v)| v.max(0.0)).sum::<f64>() / n;
+    // Clamp between-insider variance tau^2 so noisy insiders shrink strongly toward mu0.
+    let tau2 = (total_var - avg_within).max(0.0);
+    items
+        .iter()
+        .map(|(x, v)| {
+            let v = v.max(1e-6);
+            let w = if tau2 > 0.0 { tau2 / (tau2 + v) } else { 0.0 };
+            w * x + (1.0 - w) * mu0
+        })
+        .collect()
+}
+
+/// Two-way (month x company) bootstrap 95% confidence interval for the median of `x`.
+/// Each observation is `(month_key, issuer_cik, x)`.
+pub(crate) fn two_way_bootstrap_median(obs: &[(String, i64, f64)]) -> Option<(f64, f64)> {
+    if obs.len() < 2 {
+        return None;
+    }
+    let mut months: Vec<&str> = obs.iter().map(|(m, _, _)| m.as_str()).collect();
+    months.sort_unstable();
+    months.dedup();
+    let mut companies: Vec<i64> = obs.iter().map(|(_, c, _)| *c).collect();
+    companies.sort_unstable();
+    companies.dedup();
+    let nm = months.len();
+    let nc = companies.len();
+    let indexed: Vec<(usize, usize, f64)> = obs
+        .iter()
+        .map(|(m, c, x)| {
+            let mi = months.binary_search(&m.as_str()).unwrap();
+            let ci = companies.binary_search(c).unwrap();
+            (mi, ci, *x)
+        })
+        .collect();
+    let mut sorted_idx: Vec<usize> = (0..indexed.len()).collect();
+    sorted_idx.sort_by(|&a, &b| indexed[a].2.total_cmp(&indexed[b].2));
+
+    let draws = 1000usize;
+    let mut rng: u64 = 0x517c_c1b7_2722_0a95 ^ (obs.len() as u64);
+    let mut next_usize = |bound: usize| -> usize {
+        rng = rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((rng >> 33) as usize) % bound
+    };
+    let mut mw = vec![0u32; nm];
+    let mut cw = vec![0u32; nc];
+    let mut meds = Vec::with_capacity(draws);
+    for _ in 0..draws {
+        mw.fill(0);
+        cw.fill(0);
+        for _ in 0..nm {
+            mw[next_usize(nm)] += 1;
+        }
+        for _ in 0..nc {
+            cw[next_usize(nc)] += 1;
+        }
+        let total_w: u64 = sorted_idx
+            .iter()
+            .map(|&i| {
+                let (mi, ci, _) = indexed[i];
+                (mw[mi] as u64) * (cw[ci] as u64)
+            })
+            .sum();
+        if total_w == 0 {
+            continue;
+        }
+        let target = total_w.div_ceil(2);
+        let mut acc = 0u64;
+        for &i in &sorted_idx {
+            let (mi, ci, x) = indexed[i];
+            acc += (mw[mi] as u64) * (cw[ci] as u64);
+            if acc >= target {
+                meds.push(x);
+                break;
+            }
+        }
+    }
+    if meds.is_empty() {
+        return None;
+    }
+    meds.sort_by(f64::total_cmp);
+    let lo = meds[((meds.len() as f64) * 0.025).floor() as usize];
+    let hi = meds[(((meds.len() as f64) * 0.975).floor() as usize).min(meds.len() - 1)];
+    Some((lo, hi))
+}
+
+/// Insiders with at least `min_measured` measured buys (and at least 6 distinct
+/// entry months when `min_measured >= 10`), the `limit` best (`best`) or worst
+/// ranked by empirical-Bayes shrunk 12-month excess return against SPY, with
+/// two-way (month x company) bootstrap 95% confidence intervals.
 pub fn insider_records(
     client: &mut Client,
     min_measured: i64,
@@ -395,39 +858,136 @@ pub fn insider_records(
     best: bool,
 ) -> Result<Vec<InsiderRecord>, StoreError> {
     check_schema(client)?;
-    let order = if best { "DESC" } else { "ASC" };
-    Ok(client
+    let min_months: i64 = if min_measured >= 10 { 6 } else { 1 };
+    struct RawRec {
+        owner_cik: i64,
+        name: String,
+        buys: i64,
+        measured: i64,
+        months: i64,
+        companies: i64,
+        mr: Option<f64>,
+        mx: Option<f64>,
+        var_x: Option<f64>,
+        beat: Option<f64>,
+        last: Option<String>,
+    }
+    let raw: Vec<RawRec> = client
         .query(
-            &format!(
-                "WITH r AS (
-                     SELECT owner_cik, count(*) AS buys, count(x252) AS measured,
-                            count(DISTINCT issuer_cik) AS companies,
-                            percentile_cont(0.5) WITHIN GROUP (ORDER BY r252) AS mr,
-                            percentile_cont(0.5) WITHIN GROUP (ORDER BY x252) AS mx,
-                            avg((x252 > 0)::int)::float8 AS beat, max(traded_on)::text AS last
-                     FROM outcome WHERE kind = 'buy' GROUP BY owner_cik
-                 )
-                 SELECT r.owner_cik,
-                        coalesce((SELECT o.owner_name FROM filing_owner_role o
-                                  WHERE o.owner_cik = r.owner_cik ORDER BY o.accession DESC LIMIT 1), ''),
-                        r.buys, r.measured, r.companies, r.mr, r.mx, r.beat, r.last
-                 FROM r WHERE r.measured >= $1
-                 ORDER BY r.mx {order} NULLS LAST, r.measured DESC, r.owner_cik
-                 LIMIT $2"
-            ),
-            &[&min_measured, &limit],
+            "WITH r AS (
+                 SELECT owner_cik, count(*) AS buys, count(x252) AS measured,
+                        count(DISTINCT date_trunc('month', entry_day)) FILTER (WHERE x252 IS NOT NULL) AS months,
+                        count(DISTINCT issuer_cik) AS companies,
+                        percentile_cont(0.5) WITHIN GROUP (ORDER BY r252) AS mr,
+                        percentile_cont(0.5) WITHIN GROUP (ORDER BY x252) AS mx,
+                        var_samp(x252)::float8 AS var_x,
+                        avg((x252 > 0)::int)::float8 AS beat, max(traded_on)::text AS last
+                 FROM outcome WHERE kind = 'buy' GROUP BY owner_cik
+             )
+             SELECT r.owner_cik,
+                    coalesce((SELECT o.owner_name FROM filing_owner_role o
+                              WHERE o.owner_cik = r.owner_cik ORDER BY o.accession DESC LIMIT 1), ''),
+                    r.buys, r.measured, r.months, r.companies, r.mr, r.mx, r.var_x, r.beat, r.last
+             FROM r WHERE r.measured >= $1 AND r.months >= $2 AND r.mx IS NOT NULL",
+            &[&min_measured, &min_months],
         )?
         .iter()
-        .map(|r| InsiderRecord {
+        .map(|r| RawRec {
             owner_cik: r.get(0),
             name: r.get(1),
             buys: r.get(2),
             measured: r.get(3),
-            companies: r.get(4),
-            median_return_12m: r.get(5),
-            median_excess_12m: r.get(6),
-            share_beat_12m: r.get(7),
-            last_buy: r.get(8),
+            months: r.get(4),
+            companies: r.get(5),
+            mr: r.get(6),
+            mx: r.get(7),
+            var_x: r.get(8),
+            beat: r.get(9),
+            last: r.get(10),
+        })
+        .collect();
+
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Pool-wide fallback variance for insiders with identical or degenerate returns.
+    let fallback_var = {
+        let vs: Vec<f64> = raw
+            .iter()
+            .filter_map(|r| r.var_x.filter(|v| v.is_finite() && *v > 0.0))
+            .collect();
+        if vs.is_empty() {
+            0.25
+        } else {
+            vs.iter().sum::<f64>() / (vs.len() as f64)
+        }
+    };
+    let eb_inputs: Vec<(f64, f64)> = raw
+        .iter()
+        .map(|r| {
+            let x = r.mx.unwrap_or(0.0);
+            let s2 = r
+                .var_x
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(fallback_var);
+            // Effective sample size is bounded by distinct entry months.
+            let n_eff = (r.months.max(1)) as f64;
+            // Asymptotic variance of the sample median is ~ (pi/2) * s^2 / n_eff.
+            let se2 = (std::f64::consts::FRAC_PI_2 * s2) / n_eff;
+            (x, se2)
+        })
+        .collect();
+    let shrunk = empirical_bayes_shrink(&eb_inputs);
+
+    let mut ranked: Vec<(RawRec, f64)> = raw.into_iter().zip(shrunk).collect();
+    ranked.sort_by(|(a, sa), (b, sb)| {
+        let ord = if best {
+            sb.total_cmp(sa)
+        } else {
+            sa.total_cmp(sb)
+        };
+        ord.then_with(|| b.measured.cmp(&a.measured))
+            .then_with(|| a.owner_cik.cmp(&b.owner_cik))
+    });
+    ranked.truncate(limit.max(0) as usize);
+
+    let chosen_ciks: Vec<i64> = ranked.iter().map(|(r, _)| r.owner_cik).collect();
+    let mut obs_by_owner: HashMap<i64, Vec<(String, i64, f64)>> = HashMap::new();
+    if !chosen_ciks.is_empty() {
+        for row in client.query(
+            "SELECT owner_cik, to_char(entry_day, 'YYYY-MM'), issuer_cik, x252
+             FROM outcome
+             WHERE kind = 'buy' AND x252 IS NOT NULL AND owner_cik = ANY($1)",
+            &[&chosen_ciks],
+        )? {
+            obs_by_owner
+                .entry(row.get(0))
+                .or_default()
+                .push((row.get(1), row.get(2), row.get(3)));
+        }
+    }
+
+    Ok(ranked
+        .into_iter()
+        .map(|(r, s)| {
+            let ci = obs_by_owner
+                .get(&r.owner_cik)
+                .and_then(|v| two_way_bootstrap_median(v));
+            InsiderRecord {
+                owner_cik: r.owner_cik,
+                name: r.name,
+                buys: r.buys,
+                measured: r.measured,
+                months: r.months,
+                companies: r.companies,
+                median_return_12m: r.mr,
+                median_excess_12m: r.mx,
+                shrunk_excess_12m: Some(s),
+                ci_low_12m: ci.map(|(lo, _)| lo),
+                ci_high_12m: ci.map(|(_, hi)| hi),
+                share_beat_12m: r.beat,
+                last_buy: r.last,
+            }
         })
         .collect())
 }
@@ -526,7 +1086,7 @@ pub type PriceSeries = (String, Vec<(String, f64)>);
 pub fn prices_for(client: &mut Client, issuer_cik: i64) -> Result<Option<PriceSeries>, StoreError> {
     check_schema(client)?;
     let Some(row) = client.query_opt(
-        "SELECT symbol FROM issuer_price_series WHERE issuer_cik = $1 AND status = 'ok'",
+        "SELECT symbol FROM issuer_price_series WHERE issuer_cik = $1 AND status IN ('ok', 'ok_adjusted')",
         &[&issuer_cik],
     )?
     else {
@@ -567,7 +1127,7 @@ pub fn price_status(client: &mut Client) -> Result<PriceStatus, StoreError> {
                 (SELECT coalesce(max(symbols), 0)::bigint FROM (SELECT symbols FROM price_import ORDER BY imported_at DESC LIMIT 1) x),
                 (SELECT first_day::text FROM price_import ORDER BY imported_at DESC LIMIT 1),
                 (SELECT last_day::text FROM price_import ORDER BY imported_at DESC LIMIT 1),
-                (SELECT count(*) FROM issuer_price_series WHERE status = 'ok'),
+                (SELECT count(*) FROM issuer_price_series WHERE status IN ('ok', 'ok_adjusted')),
                 (SELECT count(*) FROM issuer_price_series WHERE status = 'mismatch'),
                 (SELECT count(*) FROM issuer_price_series WHERE status = 'unchecked'),
                 (SELECT count(*) FROM outcome),
@@ -586,4 +1146,57 @@ pub fn price_status(client: &mut Client) -> Result<PriceStatus, StoreError> {
         outcomes: r.get(8),
         benchmark: r.get(9),
     })
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    fn d(s: &str) -> Date {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn segment_price_ratios_recovers_forward_and_reverse_splits_and_rejects_wrong_ticker() {
+        let end = d("2026-11-24");
+        // Forward 10:1 split in mid-2024: pre-split ratio ~10.0, post-split ~1.0.
+        let fwd = vec![
+            (d("2023-02-01"), 9.95, "form4"),
+            (d("2023-08-01"), 10.05, "form4"),
+            (d("2024-02-01"), 10.0, "f13"),
+            (d("2024-09-01"), 1.01, "form4"),
+            (d("2025-03-01"), 0.99, "form4"),
+        ];
+        let segs = segment_price_ratios(&fwd, end).expect("forward split accepted");
+        assert_eq!(segs.len(), 2);
+        assert!((segs[0].factor - 10.0).abs() < 0.1);
+        assert!((segs[1].factor - 1.0).abs() < 0.1);
+
+        // Post-trade 1:30 reverse split: all trades before split have ratio ~1/30.
+        let rev = vec![
+            (d("2022-03-01"), 1.0 / 30.0, "form4"),
+            (d("2022-06-01"), 1.02 / 30.0, "form4"),
+            (d("2022-09-01"), 0.98 / 30.0, "form4"),
+        ];
+        let segs = segment_price_ratios(&rev, end).expect("reverse split accepted");
+        assert_eq!(segs.len(), 1);
+        assert!((segs[0].factor - 1.0 / 30.0).abs() < 0.005);
+
+        // Unrelated wrong ticker with wildly drifting ratios -> rejected.
+        let wrong = vec![
+            (d("2022-01-01"), 0.37, "form4"),
+            (d("2022-06-01"), 1.83, "form4"),
+            (d("2023-01-01"), 0.61, "form4"),
+            (d("2023-06-01"), 4.19, "form4"),
+        ];
+        assert!(segment_price_ratios(&wrong, end).is_none());
+    }
+
+    #[test]
+    fn empirical_bayes_shrinks_noisy_extremes_toward_mean() {
+        // Two noisy insiders (high variance) and one high-precision insider.
+        let shrunk = empirical_bayes_shrink(&[(2.0, 4.0), (-0.5, 4.0), (0.2, 0.01)]);
+        assert!(shrunk[0] < 2.0, "noisy outlier shrinks down: {:?}", shrunk);
+        assert!(shrunk[1] > -0.5, "noisy low shrinks up: {:?}", shrunk);
+    }
 }

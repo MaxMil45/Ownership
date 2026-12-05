@@ -27,6 +27,13 @@ pub const METHOD_SPEC: &str = include_str!("../../../studies/method.v1.md");
 pub const METHOD_V2: &str = "method@2";
 /// Its text (`studies/method.v2.md`).
 pub const METHOD_V2_SPEC: &str = include_str!("../../../studies/method.v2.md");
+/// `method@3`: `method@2` plus split-recovered `ok_adjusted` series,
+/// unadjusted `M̂(t)` size bands, SPY-calendar horizons, split `no_series` and
+/// delisting reporting, as-first-reported filings, point-in-time `companyfacts`
+/// share counts, cumulative cluster milestones, and `"survivors only"` labelling.
+pub const METHOD_V3: &str = "method@3";
+/// Its text (`studies/method.v3.md`).
+pub const METHOD_V3_SPEC: &str = include_str!("../../../studies/method.v3.md");
 /// method@2: ranges need this many distinct clusters among the measured cases.
 pub const MIN_CLUSTERS: usize = 10;
 /// method@2: no finding when one cluster holds more of a group's measured cases.
@@ -88,7 +95,9 @@ impl StudyDef {
 
     /// The method's text.
     pub fn method_spec(&self) -> &'static str {
-        if self.method == METHOD_V2 {
+        if self.method == METHOD_V3 {
+            METHOD_V3_SPEC
+        } else if self.method == METHOD_V2 {
             METHOD_V2_SPEC
         } else {
             METHOD_SPEC
@@ -149,6 +158,101 @@ const BUY_BY_SIZE: &str = concat!(
 FROM buys b
 WHERE b.known_on >= DATE '2015-01-01' AND b.known_on <= $1"
 );
+
+macro_rules! insider_buys_v3 {
+    () => {
+        "WITH raw_buys AS (
+    SELECT t.issuer_cik, t.owner_cik, t.transaction_date,
+           t.accession, f.accepted_at,
+           (f.accepted_at AT TIME ZONE 'America/New_York')::date AS acc_day,
+           min((f.accepted_at AT TIME ZONE 'America/New_York')::date)
+             OVER (PARTITION BY t.issuer_cik, t.owner_cik, t.transaction_date) AS first_day,
+           t.shares, t.price_per_share
+    FROM insider_transaction t
+    JOIN filing f ON f.accession = t.accession
+    WHERE NOT t.is_derivative AND t.code = 'P' AND t.acquired_disposed IS DISTINCT FROM 'D'
+      AND t.transaction_date <= (f.accepted_at AT TIME ZONE 'America/New_York')::date
+      AND t.transaction_date >= (f.accepted_at AT TIME ZONE 'America/New_York')::date - 365
+),
+buys AS (
+    -- As first reported (#12): known_on from all rows including superseded ones;
+    -- dollar value summed only over rows accepted on that first day.
+    SELECT issuer_cik, owner_cik, transaction_date,
+           first_day AS known_on,
+           (array_agg(accession ORDER BY accepted_at, accession))[1] AS first_acc,
+           sum(shares * price_per_share) FILTER (WHERE acc_day = first_day
+               AND price_per_share > 0 AND price_per_share <= 2000000
+               AND shares * price_per_share <= 2000000000)::float8 AS value
+    FROM raw_buys
+    GROUP BY issuer_cik, owner_cik, transaction_date, first_day
+)
+"
+    };
+}
+
+const BUY_BY_ROLE_V3: &str = concat!(
+    insider_buys_v3!(),
+    "SELECT 'buy'::text AS kind,
+       b.issuer_cik || '|' || b.owner_cik || '|' || b.transaction_date || '|P' AS ref,
+       CASE WHEN r.officer_title ~* '(CHIEF EXECUTIVE|(^|[^A-Z])CEO([^A-Z]|$))' THEN 'ceo'
+            WHEN r.officer_title ~* '(CHIEF FINANCIAL|(^|[^A-Z])CFO([^A-Z]|$))' THEN 'cfo'
+            WHEN r.is_officer THEN 'other_officer'
+            WHEN r.is_director THEN 'director'
+            WHEN r.is_ten_percent_owner THEN 'ten_percent_owner'
+            ELSE 'other' END AS grp,
+       b.issuer_cik, b.known_on, b.first_acc AS receipt
+FROM buys b
+LEFT JOIN LATERAL (
+    SELECT * FROM filing_owner_role r
+    WHERE r.accession = b.first_acc AND r.owner_cik = b.owner_cik
+    ORDER BY r.position LIMIT 1
+) r ON true
+WHERE b.known_on >= DATE '2015-01-01' AND b.known_on <= $1"
+);
+
+const BUY_BY_SIZE_V3: &str = concat!(
+    insider_buys_v3!(),
+    "SELECT 'buy'::text AS kind,
+       b.issuer_cik || '|' || b.owner_cik || '|' || b.transaction_date || '|P' AS ref,
+       CASE WHEN b.value IS NULL THEN 'unknown'
+            WHEN b.value < 25000 THEN 'under_25k'
+            WHEN b.value < 100000 THEN '25k_100k'
+            WHEN b.value < 1000000 THEN '100k_1m'
+            ELSE '1m_plus' END AS grp,
+       b.issuer_cik, b.known_on, b.first_acc AS receipt
+FROM buys b
+WHERE b.known_on >= DATE '2015-01-01' AND b.known_on <= $1"
+);
+
+/// Cumulative cluster-buy milestones (`ge_3`, `ge_4`, `ge_5`, `ge_10`), each
+/// dated on the exact day the k-th distinct buyer's filing became public
+/// (`buyers_by_day` in the event body, with `known_on` fallback for `ge_3`).
+const CLUSTER_BY_BUYERS_V3: &str = "
+WITH thresholds(grp, k) AS (
+    VALUES ('ge_3', 3), ('ge_4', 4), ('ge_5', 5), ('ge_10', 10)
+),
+milestones AS (
+    SELECT e.alert_key, e.issuer_cik, e.known_on AS base_known_on,
+           e.body::jsonb -> 'receipts' -> 0 ->> 'accession' AS receipt,
+           t.grp, t.k,
+           CASE
+               WHEN jsonb_typeof(e.body::jsonb -> 'buyers_by_day') = 'array' THEN
+                   (SELECT min((elem ->> 0)::date)
+                    FROM jsonb_array_elements(e.body::jsonb -> 'buyers_by_day') elem
+                    WHERE (elem ->> 1)::int >= t.k)
+               WHEN t.k = 3 THEN e.known_on
+               ELSE NULL
+           END AS milestone_day
+    FROM event_feed e
+    CROSS JOIN thresholds t
+    WHERE e.rule_id = 'insider.cluster_buy@1'
+      AND e.known_on >= DATE '2015-01-01' AND e.known_on <= $1
+)
+SELECT 'event'::text AS kind,
+       CASE WHEN grp = 'ge_3' THEN alert_key ELSE alert_key || '|' || grp END AS ref,
+       grp, issuer_cik, milestone_day AS known_on, receipt
+FROM milestones
+WHERE milestone_day IS NOT NULL AND milestone_day <= $1";
 
 const CLUSTER_BY_BUYERS: &str = "
 SELECT 'event'::text AS kind, e.alert_key AS ref,
@@ -425,6 +529,115 @@ pub static STUDIES: &[StudyDef] = &[
         cluster: Some("manager"),
         population: NEW_POSITION_BY_MANAGER,
     },
+    // method@3 studies (M̂(t) size bands, ok_adjusted, SPY-calendar horizons,
+    // split no_series + delisting counts, as-first-reported, cumulative clusters).
+    StudyDef {
+        name: "insider.buy_by_role",
+        version: 3,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/insider.buy_by_role.v3.md"),
+        groups: &[
+            "ceo",
+            "cfo",
+            "other_officer",
+            "director",
+            "ten_percent_owner",
+            "other",
+        ],
+        contrasts: &[("ceo", "director"), ("cfo", "director")],
+        cluster: Some("company"),
+        population: BUY_BY_ROLE_V3,
+    },
+    StudyDef {
+        name: "insider.buy_by_size",
+        version: 3,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/insider.buy_by_size.v3.md"),
+        groups: &["under_25k", "25k_100k", "100k_1m", "1m_plus", "unknown"],
+        contrasts: &[("1m_plus", "under_25k")],
+        cluster: Some("company"),
+        population: BUY_BY_SIZE_V3,
+    },
+    StudyDef {
+        name: "insider.cluster_buy_by_buyers",
+        version: 3,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/insider.cluster_buy_by_buyers.v3.md"),
+        groups: &["ge_3", "ge_4", "ge_5", "ge_10"],
+        contrasts: &[("ge_5", "ge_3")],
+        cluster: Some("company"),
+        population: CLUSTER_BY_BUYERS_V3,
+    },
+    StudyDef {
+        name: "insider.planned_sale_first_vs_routine",
+        version: 3,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/insider.planned_sale_first_vs_routine.v3.md"),
+        groups: &["first_in_year", "some_history", "routine"],
+        contrasts: &[("first_in_year", "routine")],
+        cluster: Some("company"),
+        population: PLANNED_FIRST_VS_ROUTINE,
+    },
+    StudyDef {
+        name: "insider.plan_ended_cooling_off",
+        version: 3,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/insider.plan_ended_cooling_off.v3.md"),
+        groups: &[
+            "within_cooling_off",
+            "after_cooling_off",
+            "adoption_unknown",
+        ],
+        contrasts: &[("within_cooling_off", "after_cooling_off")],
+        cluster: Some("company"),
+        population: PLAN_ENDED_COOLING_OFF,
+    },
+    StudyDef {
+        name: "activist.new_13d_by_intent",
+        version: 2,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/activist.new_13d_by_intent.v2.md"),
+        groups: &[
+            "engagement",
+            "deal_or_placement",
+            "insider_or_controller",
+            "investment_only",
+            "no_text",
+        ],
+        contrasts: &[("engagement", "investment_only")],
+        cluster: Some("company"),
+        population: NEW_13D_BY_INTENT,
+    },
+    StudyDef {
+        name: "official.trade_by_committee",
+        version: 2,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/official.trade_by_committee.v2.md"),
+        groups: &[
+            "buy_oversees",
+            "buy_other",
+            "buy_unknown",
+            "sale_oversees",
+            "sale_other",
+            "sale_unknown",
+        ],
+        contrasts: &[
+            ("buy_oversees", "buy_other"),
+            ("sale_oversees", "sale_other"),
+        ],
+        cluster: Some("member"),
+        population: TRADE_BY_COMMITTEE,
+    },
+    StudyDef {
+        name: "fund.new_position_by_manager",
+        version: 2,
+        method: METHOD_V3,
+        spec: include_str!("../../../studies/specs/fund.new_position_by_manager.v2.md"),
+        groups: &["focused", "mid", "broad"],
+        contrasts: &[("focused", "broad")],
+        cluster: Some("manager"),
+        population: NEW_POSITION_BY_MANAGER,
+    },
 ];
 
 /// A study by name (`insider.buy_by_role`) or id (`insider.buy_by_role@1`).
@@ -487,6 +700,11 @@ pub struct CaseInput {
     pub x252: Option<f64>,
     pub r63: Option<f64>,
     pub x63: Option<f64>,
+    /// method@3: reason when `has_series == false` (`not_in_file`, `series_mismatch`,
+    /// `series_unchecked`, `no_ticker`).
+    pub no_series_reason: Option<String>,
+    /// method@3: issuer filed Form 25/15 or 8-K 3.01/1.03 within 365 days after `known_on`.
+    pub delisted_252: bool,
 }
 
 impl CaseInput {
@@ -625,14 +843,19 @@ fn share_above_zero(v: &[f64]) -> Option<f64> {
     }
 }
 
-/// Counts of method@1's survivorship list.
+/// Counts of method@1/2/3's survivorship list.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
     pub population: u64,
     pub no_series: u64,
+    pub not_in_file: u64,
+    pub series_mismatch: u64,
+    pub series_unchecked: u64,
+    pub no_ticker: u64,
     pub no_entry: u64,
     pub too_recent: u64,
     pub ended: u64,
+    pub delisted: u64,
     pub measured: u64,
     /// Measured, but no yardstick cell for the month (should be 0).
     pub no_cell: u64,
@@ -900,8 +1123,20 @@ pub fn compute_figures(
             let g = index[c.group.as_str()];
             let n = &mut counts[g];
             n.population += 1;
+            if c.delisted_252 {
+                n.delisted += 1;
+            }
             match c.status(horizon) {
-                CaseStatus::NoSeries => n.no_series += 1,
+                CaseStatus::NoSeries => {
+                    n.no_series += 1;
+                    match c.no_series_reason.as_deref() {
+                        Some("not_in_file") => n.not_in_file += 1,
+                        Some("series_mismatch") => n.series_mismatch += 1,
+                        Some("series_unchecked") => n.series_unchecked += 1,
+                        Some("no_ticker") => n.no_ticker += 1,
+                        _ => {}
+                    }
+                }
                 CaseStatus::NoEntry => n.no_entry += 1,
                 CaseStatus::TooRecent => n.too_recent += 1,
                 CaseStatus::Ended => {
@@ -1211,24 +1446,70 @@ pub struct StudyRun {
     pub cases: Vec<CaseRecord>,
     /// When the run was stored (set when read back from the database).
     pub run_at: String,
+    /// True when computed on a price file without delisted securities (Stooq).
+    pub survivors_only: bool,
 }
 
+/// Market value at entry `t` via `M̂(t) = S₀ × P₀ × close(t) / close(t₀)`.
+/// Since `adj.factor = raw_price(t₀) / close(t₀)` (or `raw_close(t₀) / close(t₀)`),
+/// `S₀ × adj.factor × close(t)` equals `M̂(t)` and cancels all future splits
+/// and dividends after `t` identically (finding #1).
 const SIZE_BAND: &str = "CASE WHEN sh.shares IS NULL THEN 'unknown'
-            WHEN sh.shares * en.close < 3e8 THEN 'micro'
-            WHEN sh.shares * en.close < 2e9 THEN 'small'
-            WHEN sh.shares * en.close < 1e10 THEN 'mid'
+            WHEN sh.shares * adj.factor * en.close < 3e8 THEN 'micro'
+            WHEN sh.shares * adj.factor * en.close < 2e9 THEN 'small'
+            WHEN sh.shares * adj.factor * en.close < 1e10 THEN 'mid'
             ELSE 'large' END";
 
-/// Latest shares-outstanding count dated 30 days to 15 months before
-/// `known_on` (method@1: known before the case was).
+/// Latest shares-outstanding count public on or before `known_on` (finding #6):
+/// prefers `companyfacts` rows carrying exact `known_on <= t`, falling back to
+/// `issuer_shares` (`dei:`/`cover:`/`invented` with `as_of <= t - 30`, or
+/// `us-gaap:` with `as_of <= t - 100` to exclude late comparative restatements).
 fn shares_lateral(cik: &str, known_on: &str) -> String {
     format!(
         "LEFT JOIN LATERAL (
-    SELECT s.shares FROM issuer_shares s
-    WHERE s.issuer_cik = {cik} AND s.as_of <= {known_on} - 30
-      AND s.as_of >= {known_on} - INTERVAL '15 months'
-    ORDER BY s.as_of DESC, s.period DESC LIMIT 1
+    SELECT shares, as_of FROM (
+        SELECT f.shares, f.as_of, 0 AS prio, f.known_on AS pub_day,
+               (f.concept LIKE 'dei:%') AS is_dei
+        FROM shares_outstanding_fact f
+        WHERE f.cik = {cik}
+          AND f.known_on IS NOT NULL
+          AND f.known_on <= {known_on}
+          AND f.as_of >= {known_on} - INTERVAL '15 months'
+        UNION ALL
+        SELECT s.shares, s.as_of, 1 AS prio, s.as_of AS pub_day,
+               (s.concept LIKE 'dei:%') AS is_dei
+        FROM issuer_shares s
+        WHERE s.issuer_cik = {cik}
+          AND s.as_of >= {known_on} - INTERVAL '15 months'
+          AND (
+              (s.concept NOT LIKE 'us-gaap:%' AND s.as_of <= {known_on} - 30)
+              OR (s.concept LIKE 'us-gaap:%' AND s.as_of <= {known_on} - 100)
+          )
+    ) cand
+    ORDER BY prio, pub_day DESC, as_of DESC, is_dei DESC
+    LIMIT 1
 ) sh ON true"
+    )
+}
+
+/// Unadjusted-to-adjusted price ratio `P₀ / close(t₀)` at `t₀ = sh.as_of`
+/// (from `price_daily.raw_close` when present, else `price_adjustment`).
+fn adj_lateral(cik: &str, symbol: &str) -> String {
+    format!(
+        "LEFT JOIN LATERAL (
+    SELECT coalesce(
+        (SELECT p0.raw_close / p0.close FROM price_daily p0
+         WHERE p0.symbol = {symbol} AND p0.day <= sh.as_of AND p0.raw_close IS NOT NULL AND p0.close > 0
+         ORDER BY p0.day DESC LIMIT 1),
+        (SELECT pa.factor FROM price_adjustment pa
+         WHERE pa.issuer_cik = {cik} AND pa.symbol = {symbol} AND pa.from_day <= sh.as_of
+         ORDER BY pa.from_day DESC LIMIT 1),
+        (SELECT pa.factor FROM price_adjustment pa
+         WHERE pa.issuer_cik = {cik} AND pa.symbol = {symbol}
+         ORDER BY pa.from_day ASC LIMIT 1),
+        1.0::float8
+    ) AS factor
+) adj ON true"
     )
 }
 
@@ -1236,12 +1517,14 @@ fn baseline_rows(client: &mut Client) -> Result<Vec<BaselineRow>, StoreError> {
     let sql = format!(
         "SELECT to_char(o.entry_day, 'YYYY-MM'), {SIZE_BAND}, sic.sic, o.x252, o.x63
 FROM outcome o
-JOIN issuer_price_series ips ON ips.issuer_cik = o.issuer_cik AND ips.status = 'ok'
+JOIN issuer_price_series ips ON ips.issuer_cik = o.issuer_cik AND ips.status IN ('ok', 'ok_adjusted')
 JOIN price_daily en ON en.symbol = ips.symbol AND en.day = o.entry_day
-{}
+{shares}
+{adj}
 LEFT JOIN issuer_sic sic ON sic.cik = o.issuer_cik
 WHERE o.family = 'baseline.any_month'",
-        shares_lateral("o.issuer_cik", "o.known_on")
+        shares = shares_lateral("o.issuer_cik", "o.known_on"),
+        adj = adj_lateral("o.issuer_cik", "ips.symbol"),
     );
     Ok(client
         .query(&sql, &[])?
@@ -1267,37 +1550,89 @@ fn study_cases(
     price_end: &str,
 ) -> Result<Vec<LoadedCase>, StoreError> {
     let sql = format!(
-        "WITH pop AS ({pop})
+        "WITH spy_cal AS (
+    SELECT day, n, close,
+           coalesce(lag(day, 5) OVER (ORDER BY n), day - 10) AS stale_floor
+    FROM price_daily
+    WHERE symbol = $2
+),
+pop AS ({pop})
 SELECT p.kind, p.ref, p.grp, p.issuer_cik, p.known_on::text, p.receipt,
-       ips.issuer_cik IS NOT NULL AS has_series,
-       o.entry_day::text, coalesce(o.entry_day <= $1::text::date - 365, false),
-       coalesce(o.entry_day <= $1::text::date - 92, false),
-       o.r252, o.x252, o.r63, o.x63, to_char(o.entry_day, 'YYYY-MM'),
-       CASE WHEN o.entry_day IS NULL OR en.close IS NULL THEN NULL ELSE {SIZE_BAND} END,
-       sic.sic, {cluster}
+       (ips.status IN ('ok', 'ok_adjusted')) AS has_series,
+       coalesce(o.entry_day, en_fb.day)::text AS entry_day,
+       (m252.day IS NOT NULL) AS old252,
+       (m63.day IS NOT NULL) AS old63,
+       coalesce(o.r252, CASE WHEN en_fb.close > 0 THEN p252_fb.close / en_fb.close - 1 END) AS r252,
+       coalesce(o.x252, CASE WHEN en_fb.close > 0 AND me.close > 0
+                             THEN (p252_fb.close / en_fb.close) - (m252.close / me.close) END) AS x252,
+       coalesce(o.r63, CASE WHEN en_fb.close > 0 THEN p63_fb.close / en_fb.close - 1 END) AS r63,
+       coalesce(o.x63, CASE WHEN en_fb.close > 0 AND me.close > 0
+                            THEN (p63_fb.close / en_fb.close) - (m63.close / me.close) END) AS x63,
+       to_char(coalesce(o.entry_day, en_fb.day), 'YYYY-MM'),
+       CASE WHEN coalesce(o.entry_day, en_fb.day) IS NULL OR en.close IS NULL THEN NULL ELSE {SIZE_BAND} END,
+       sic.sic, {cluster},
+       CASE
+           WHEN ips.status IN ('ok', 'ok_adjusted') THEN NULL
+           WHEN ips.status = 'mismatch' THEN 'series_mismatch'
+           WHEN ips.status = 'unchecked' THEN 'series_unchecked'
+           WHEN EXISTS (SELECT 1 FROM ownership_issuer oi WHERE oi.issuer_cik = p.issuer_cik
+                        AND oi.ticker IS NOT NULL AND btrim(oi.ticker) <> '')
+                OR EXISTS (SELECT 1 FROM sec_company sc WHERE sc.cik = p.issuer_cik
+                           AND sc.ticker IS NOT NULL AND btrim(sc.ticker) <> '')
+               THEN 'not_in_file'
+           ELSE 'no_ticker'
+       END AS no_series_reason,
+       EXISTS (
+           SELECT 1 FROM delisting dl
+           WHERE dl.issuer_cik = p.issuer_cik
+             AND dl.known_on > p.known_on
+             AND dl.known_on <= p.known_on + 365
+       ) AS delisted_252
 FROM pop p
-LEFT JOIN issuer_price_series ips ON ips.issuer_cik = p.issuer_cik AND ips.status = 'ok'
-LEFT JOIN outcome o ON o.kind = p.kind AND o.ref = p.ref
-LEFT JOIN price_daily en ON en.symbol = ips.symbol AND en.day = o.entry_day
+LEFT JOIN issuer_price_series ips ON ips.issuer_cik = p.issuer_cik
+LEFT JOIN outcome o ON o.kind = p.kind AND o.ref = p.ref AND o.known_on = p.known_on
+LEFT JOIN LATERAL (
+    SELECT day, close FROM price_daily
+    WHERE symbol = ips.symbol AND day > p.known_on ORDER BY day LIMIT 1
+) en_fb ON o.entry_day IS NULL AND ips.status IN ('ok', 'ok_adjusted') AND en_fb.day <= p.known_on + 10
+LEFT JOIN price_daily en ON en.symbol = ips.symbol AND en.day = coalesce(o.entry_day, en_fb.day)
+LEFT JOIN LATERAL (
+    SELECT n, close FROM spy_cal
+    WHERE day >= coalesce(o.entry_day, en_fb.day) ORDER BY day LIMIT 1
+) me ON coalesce(o.entry_day, en_fb.day) IS NOT NULL
+LEFT JOIN spy_cal m63  ON m63.n  = me.n + 63
+LEFT JOIN spy_cal m252 ON m252.n = me.n + 252
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = ips.symbol AND day <= m63.day AND day >= m63.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p63_fb ON o.entry_day IS NULL AND m63.day IS NOT NULL AND ips.status IN ('ok', 'ok_adjusted')
+LEFT JOIN LATERAL (
+    SELECT close FROM price_daily
+    WHERE symbol = ips.symbol AND day <= m252.day AND day >= m252.stale_floor
+    ORDER BY day DESC LIMIT 1
+) p252_fb ON o.entry_day IS NULL AND m252.day IS NOT NULL AND ips.status IN ('ok', 'ok_adjusted')
 {shares}
+{adj}
 LEFT JOIN issuer_sic sic ON sic.cik = p.issuer_cik
 ORDER BY p.kind, p.ref",
         pop = def.population.replace("$1", "$1::text::date"),
         shares = shares_lateral("p.issuer_cik", "p.known_on"),
+        adj = adj_lateral("p.issuer_cik", "ips.symbol"),
         cluster = match def.cluster {
             Some("company") => "p.issuer_cik::text",
             Some(_) => "p.cluster::text",
             None => "NULL::text",
         },
     );
-    let rows = client.query(&sql, &[&price_end])?;
+    let rows = client.query(&sql, &[&price_end, &BENCHMARK])?;
     Ok(rows
         .iter()
         .map(|r| {
             let entry_day: Option<String> = r.get(7);
             let input = CaseInput {
                 group: r.get(2),
-                has_series: r.get(6),
+                has_series: r.get::<_, Option<bool>>(6).unwrap_or(false),
                 entry: entry_day.is_some(),
                 old252: r.get(8),
                 old63: r.get(9),
@@ -1309,6 +1644,8 @@ ORDER BY p.kind, p.ref",
                 band: r.get(15),
                 sic: r.get(16),
                 cluster: r.get(17),
+                no_series_reason: r.get(18),
+                delisted_252: r.get(19),
             };
             let record = CaseRecord {
                 grp: input.group.clone(),
@@ -1333,11 +1670,29 @@ pub fn run_study(client: &mut Client, def: &StudyDef) -> Result<StudyRun, StoreE
     run_study_with(client, def, DRAWS)
 }
 
+/// Loads the ordinary-month yardstick once from `outcome`, so running multiple
+/// studies (`oe study all`) does not rebuild it for each study.
+pub fn load_yardstick(client: &mut Client) -> Result<Yardstick, StoreError> {
+    check_schema(client)?;
+    Ok(Yardstick::from_rows(&baseline_rows(client)?))
+}
+
 /// [`run_study`] with another number of draws (tests).
 pub fn run_study_with(
     client: &mut Client,
     def: &StudyDef,
     draws: usize,
+) -> Result<StudyRun, StoreError> {
+    let yard = load_yardstick(client)?;
+    run_study_with_yardstick(client, def, draws, &yard)
+}
+
+/// [`run_study_with`] reusing a preloaded [`Yardstick`].
+pub fn run_study_with_yardstick(
+    client: &mut Client,
+    def: &StudyDef,
+    draws: usize,
+    yard: &Yardstick,
 ) -> Result<StudyRun, StoreError> {
     check_schema(client)?;
     let started = std::time::Instant::now();
@@ -1358,7 +1713,6 @@ pub fn run_study_with(
             &[],
         )?
         .get(0);
-    let yard = Yardstick::from_rows(&baseline_rows(client)?);
     let loaded = study_cases(client, def, &price_end)?;
     let inputs: Vec<CaseInput> = loaded.iter().map(|c| c.input.clone()).collect();
     let k = def.comparisons();
@@ -1367,7 +1721,7 @@ pub fn run_study_with(
         def.groups,
         def.contrasts,
         &inputs,
-        &yard,
+        yard,
         draws,
         seed,
         k,
@@ -1376,12 +1730,13 @@ pub fn run_study_with(
     let cases: Vec<CaseRecord> = loaded.into_iter().map(|c| c.record).collect();
     let seconds = started.elapsed().as_secs_f64();
 
+    let survivors_only = true;
     let mut tx = client.transaction()?;
     let run_id: i64 = tx
         .query_one(
             "INSERT INTO study_run (study_id, method, spec_sha256, ledger_date, price_end, draws, seed,
-                                    comparisons, seconds, cluster)
-             VALUES ($1, $2, $3, $4::text::date, $5::text::date, $6, $7, $8, $9, $10) RETURNING run_id",
+                                    comparisons, seconds, cluster, survivors_only)
+             VALUES ($1, $2, $3, $4::text::date, $5::text::date, $6, $7, $8, $9, $10, $11) RETURNING run_id",
             &[
                 &def.id(),
                 &def.method,
@@ -1393,6 +1748,7 @@ pub fn run_study_with(
                 &(k as i32),
                 &seconds,
                 &def.cluster,
+                &survivors_only,
             ],
         )?
         .get(0);
@@ -1407,12 +1763,13 @@ pub fn run_study_with(
         let alo = |r: Option<Range>| r.map(|r| r.adj_lo);
         let ahi = |r: Option<Range>| r.map(|r| r.adj_hi);
         tx.execute(
-            "INSERT INTO study_figure (run_id, kind, grp, horizon, population, no_series, no_entry,
-                 too_recent, ended, measured, no_cell, median_m, m_lo, m_hi, m_adj_lo, m_adj_hi,
+            "INSERT INTO study_figure (run_id, kind, grp, horizon, population, no_series,
+                 not_in_file, series_mismatch, series_unchecked, no_ticker, no_entry,
+                 too_recent, ended, delisted, measured, no_cell, median_m, m_lo, m_hi, m_adj_lo, m_adj_hi,
                  share_beat, share_lo, share_hi, share_adj_lo, share_adj_hi, median_x, median_r,
                  median_sector_m, sector_n, ended_median_r63, ended_r63_n, clusters, top_cluster_share)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
-                     $23,$24,$25,$26,$27,$28,$29)",
+                     $23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)",
             &[
                 &run_id,
                 &kind,
@@ -1420,9 +1777,14 @@ pub fn run_study_with(
                 &(f.horizon as i32),
                 &(c.population as i64),
                 &(c.no_series as i64),
+                &(c.not_in_file as i64),
+                &(c.series_mismatch as i64),
+                &(c.series_unchecked as i64),
+                &(c.no_ticker as i64),
                 &(c.no_entry as i64),
                 &(c.too_recent as i64),
                 &(c.ended as i64),
+                &(c.delisted as i64),
                 &(c.measured as i64),
                 &(c.no_cell as i64),
                 &f.median_m,
@@ -1494,6 +1856,7 @@ pub fn run_study_with(
         figures,
         cases,
         run_at: String::new(),
+        survivors_only,
     })
 }
 
@@ -1516,6 +1879,8 @@ mod tests {
             x252: Some(x),
             r63: Some(x / 4.0),
             x63: Some(x / 4.0),
+            no_series_reason: None,
+            delisted_252: false,
         }
     }
 
@@ -1537,9 +1902,19 @@ mod tests {
     fn every_spec_names_its_study_and_method() {
         assert!(METHOD_SPEC.contains(&format!("`{METHOD}`")));
         assert!(METHOD_V2_SPEC.contains(&format!("`{METHOD_V2}`")));
+        assert!(METHOD_V3_SPEC.contains(&format!("`{METHOD_V3}`")));
         for d in STUDIES {
-            assert!(d.method == METHOD || d.method == METHOD_V2, "{}", d.name);
-            assert_eq!(d.two_way(), d.method == METHOD_V2, "{}", d.name);
+            assert!(
+                d.method == METHOD || d.method == METHOD_V2 || d.method == METHOD_V3,
+                "{}",
+                d.name
+            );
+            assert_eq!(
+                d.two_way(),
+                d.method == METHOD_V2 || d.method == METHOD_V3,
+                "{}",
+                d.name
+            );
             if let Some(c) = d.cluster {
                 assert!(
                     d.spec.contains("**Cluster:**") && d.spec.contains(c),

@@ -25,6 +25,8 @@ mod history_db;
 #[cfg(feature = "net")]
 mod live;
 mod load;
+#[cfg(feature = "db")]
+mod modelcmd;
 #[cfg(feature = "net")]
 mod officials;
 #[cfg(feature = "db")]
@@ -209,6 +211,18 @@ USAGE:
     oe outcomes-build
         Measure the outcomes again (after new filings or events), with the prices imported.
 
+    oe daily-delistings <YYYY-MM-DD> [--to <YYYY-MM-DD>] [--include-8k]
+        Record Form 25 / 25-NSE / 15 (and optional 8-K Item 3.01 / 1.03) delisting filings
+        from the EDGAR daily index into PostgreSQL. Needs OE_USER_AGENT and DATABASE_URL.
+
+    oe companyfacts [--zip <companyfacts.zip>] [--cik <n>] [--limit <n>] [--offline]
+        Load point-in-time shares-outstanding facts (with exact filing dates) from the SEC's
+        companyfacts API or bulk zip into PostgreSQL.
+
+    oe model-train --list | <name> [--open-lockbox] [--out data/models]
+        Run a pre-registered research model (ADR 0016), store its walk-forward / lockbox run
+        in PostgreSQL, and write report.md + reliability.csv under data/models/.
+
     oe serve [--port 8730] [--allow-origin http://localhost:<port>] [--new-token]
         The ledger as a JSON API on this computer only (127.0.0.1), for the browser extension
         and the local app: GET /v1/health, POST /v1/lookup {\"name\": ...}, GET /v1/status,
@@ -392,6 +406,12 @@ fn main() -> ExitCode {
         Some("daily-13dg") => live::daily_schedule13(&args[1..]),
         #[cfg(feature = "net")]
         Some("daily-proxy") => live::daily_proxy(&args[1..]),
+        #[cfg(all(feature = "net", feature = "db"))]
+        Some("daily-delistings") => live::daily_delistings(&args[1..]),
+        #[cfg(not(all(feature = "net", feature = "db")))]
+        Some("daily-delistings") => {
+            Err("daily-delistings needs both the `net` and `db` features".into())
+        }
         #[cfg(feature = "net")]
         Some("daily-periodic") => periodic::daily_periodic(&args[1..]),
         #[cfg(feature = "net")]
@@ -445,6 +465,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("shares-outstanding") => sharescmd::shares_outstanding(&args[1..]),
         #[cfg(feature = "db")]
+        Some("companyfacts") => sharescmd::companyfacts(&args[1..]),
+        #[cfg(feature = "db")]
         Some("sic-codes") => siccmd::sic_codes(&args[1..]),
         #[cfg(feature = "db")]
         Some("aliases") => aliascmd::aliases(&args[1..]),
@@ -468,6 +490,8 @@ fn main() -> ExitCode {
         Some("outcomes-build") => history_db::outcomes_build(&args[1..]),
         #[cfg(feature = "db")]
         Some("study") => studycmd::study(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("model-train") => modelcmd::model_train(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
         | Some("db-load")
@@ -484,10 +508,12 @@ fn main() -> ExitCode {
         | Some("prices-import")
         | Some("outcomes-build")
         | Some("study")
+        | Some("model-train")
         | Some("bulk-13f")
         | Some("bulk-nport")
         | Some("sec-companies")
         | Some("shares-outstanding")
+        | Some("companyfacts")
         | Some("sic-codes")
         | Some("aliases")
         | Some("company-directory")

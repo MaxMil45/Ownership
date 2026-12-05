@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT_BATCH: usize = 500;
 
-fn database_url() -> Result<String, String> {
+pub(crate) fn database_url() -> Result<String, String> {
     std::env::var("DATABASE_URL").map_err(|_| {
         "set DATABASE_URL to your PostgreSQL connection string, for example \
          postgres://user:password@localhost:5432/ownership"

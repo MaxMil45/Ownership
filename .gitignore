@@ -17,7 +17,6 @@
 .idea/
 .DS_Store
 Thumbs.db
-CLAUDE.md
 # Web app
 web/node_modules/
 web/dist/

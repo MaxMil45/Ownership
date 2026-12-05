@@ -202,16 +202,20 @@ fn periodic_day(client: &EdgarClient, args: &PeriodicArgs, day: Date) -> Result<
                             return Ok(t);
                         };
                         t.looked_at += 1;
-                        let (status, line) = match check_one(client, *cik, accession, args, &mut t)
-                        {
-                            Ok(r) => r,
-                            Err(e) => {
-                                // Not logged: a transient error should be retried next time.
-                                eprintln!("  {accession}: {e}");
-                                t.errors += 1;
-                                continue;
-                            }
-                        };
+                        let (status, line) =
+                            match check_one(client, day, *cik, accession, args, &mut t) {
+                                Ok(r) => r,
+                                Err(CheckErr::Permanent(e)) => {
+                                    eprintln!("  {accession}: {e} (permanent; logged)");
+                                    continue;
+                                }
+                                Err(CheckErr::Transient(e)) => {
+                                    // Not logged: a transient error should be retried next time.
+                                    eprintln!("  {accession}: {e}");
+                                    t.errors += 1;
+                                    continue;
+                                }
+                            };
                         match status.as_str() {
                             "no_xbrl" => t.no_xbrl += 1,
                             "no_report" => t.no_report += 1,
@@ -250,7 +254,18 @@ fn periodic_day(client: &EdgarClient, args: &PeriodicArgs, day: Date) -> Result<
             tally.audited, tally.audit_missed
         );
     }
+    if tally.errors > 0 {
+        return Err(format!(
+            "{day}: {} periodic report(s) failed transiently after retries",
+            tally.errors
+        ));
+    }
     Ok(tally)
+}
+
+enum CheckErr {
+    Permanent(String),
+    Transient(String),
 }
 
 fn append_checked(path: &Path, accession: &str, status: &str) -> Result<(), String> {
@@ -267,28 +282,39 @@ fn append_checked(path: &Path, accession: &str, status: &str) -> Result<(), Stri
 /// if it was kept.
 fn check_one(
     client: &EdgarClient,
+    day: Date,
     cik: u64,
     accession: &str,
     args: &PeriodicArgs,
     tally: &mut Tally,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Option<String>), CheckErr> {
     let folder = filing_folder_url(cik, &accession.replace('-', ""));
-    let header = client
-        .get_text(&format!("{folder}{accession}.hdr.sgml"))
-        .map_err(|e| e.to_string())
-        .and_then(|t| parse_header_sgml(&t).map_err(|e| e.to_string()))?;
+    let hdr_url = format!("{folder}{accession}.hdr.sgml");
+    let header_text = super::live::get_text_retry(client, &hdr_url).map_err(|e| match e {
+        EdgarError::Status { code: 404, .. } => {
+            super::live::log_permanent_failure(
+                day,
+                "periodic",
+                accession,
+                &e.to_string(),
+                &hdr_url,
+            );
+            CheckErr::Permanent(e.to_string())
+        }
+        other => CheckErr::Transient(other.to_string()),
+    })?;
+    let header = parse_header_sgml(&header_text).map_err(|e| CheckErr::Transient(e.to_string()))?;
 
-    let summary = match client.get_text(&format!("{folder}FilingSummary.xml")) {
+    let summary = match super::live::get_text_retry(client, &format!("{folder}FilingSummary.xml")) {
         Ok(t) => parse_filing_summary(&t),
         Err(EdgarError::Status { code: 404, .. }) => return Ok(("no_xbrl".into(), None)),
-        Err(e) => return Err(e.to_string()),
+        Err(e) => return Err(CheckErr::Transient(e.to_string())),
     };
     let Some(report) = summary.insider_trading_report() else {
         return Ok(("no_report".into(), None));
     };
-    let page = client
-        .get_text(&format!("{folder}{}", report.html_file))
-        .map_err(|e| e.to_string())?;
+    let page = super::live::get_text_retry(client, &format!("{folder}{}", report.html_file))
+        .map_err(|e| CheckErr::Transient(e.to_string()))?;
     let (shows_termination, shows_adoption) = oe_item408::report_page_flags(&page);
     let shows_change = shows_termination || shows_adoption;
 
@@ -296,13 +322,11 @@ fn check_one(
     if !(shows_change || args.save_all || audit_this) {
         return Ok((STATUS_NO_CHANGE.into(), None));
     }
-    let main = summary
-        .main_document
-        .as_deref()
-        .ok_or("FilingSummary.xml does not name the main document")?;
-    let html = client
-        .get_text(&format!("{folder}{main}"))
-        .map_err(|e| e.to_string())?;
+    let main = summary.main_document.as_deref().ok_or_else(|| {
+        CheckErr::Transient("FilingSummary.xml does not name the main document".into())
+    })?;
+    let html = super::live::get_text_retry(client, &format!("{folder}{main}"))
+        .map_err(|e| CheckErr::Transient(e.to_string()))?;
     let doc = oe_item408::extract(&html);
     let terminated = doc
         .arrangements
@@ -332,7 +356,8 @@ fn check_one(
         .map(|c| c.to_string())
         .unwrap_or_else(|| format!("{cik:010}"));
     let dir = args.out.join(&company);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| CheckErr::Transient(format!("{}: {e}", dir.display())))?;
     let path = dir.join(format!("{accession}.htm"));
     let original_sha256 = oe_core::sha256_hex(html.as_bytes());
     let kept = if args.full {
@@ -340,7 +365,8 @@ fn check_one(
     } else {
         oe_item408::excerpt(&html)
     };
-    std::fs::write(&path, &kept).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::write(&path, &kept)
+        .map_err(|e| CheckErr::Transient(format!("{}: {e}", path.display())))?;
     let known_on = header.known_on().map(|d| d.to_string()).unwrap_or_default();
     let period = header.period.map(|d| d.to_string()).unwrap_or_default();
     let filing_date = header
@@ -361,7 +387,8 @@ fn check_one(
         // The ledger's fingerprint: the full report's, also for an excerpt.
         ("original_sha256", &original_sha256),
     ]);
-    std::fs::write(meta_path(&path), meta).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::write(meta_path(&path), meta)
+        .map_err(|e| CheckErr::Transient(format!("{}: {e}", path.display())))?;
 
     let line = format!(
         "{accession}  {:<5} {:<30.30} accepted {}  {} arrangement(s), {adopted} adopted, {terminated} terminated",

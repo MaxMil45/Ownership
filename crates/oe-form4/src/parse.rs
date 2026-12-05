@@ -4,8 +4,8 @@
 //! matches on the end of that path, so unknown elements are skipped safely
 //! and footnote references inside values are ignored.
 
-use crate::xml::{tokenize, Token, XmlError};
 use oe_core::text::{parse_decimal, parse_flag as flag};
+use oe_core::xml::{tokenize, Token, XmlError};
 use oe_core::{
     AcquiredDisposed, Cik, Date, Issuer, OwnershipDocument, OwnershipNature, Relationship,
     ReportingOwner, Transaction, TransactionCode,
@@ -84,6 +84,7 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
 
     let mut doc = DocBuilder::default();
     let mut stack: Vec<&str> = Vec::new();
+    let mut text_buf: Vec<String> = Vec::new();
     let mut owner: Option<OwnerBuilder> = None;
     let mut txn: Option<TxnBuilder> = None;
 
@@ -91,6 +92,7 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
         match token {
             Token::Start(name) => {
                 stack.push(name);
+                text_buf.push(String::new());
                 match *name {
                     "reportingOwner" => owner = Some(OwnerBuilder::default()),
                     "nonDerivativeTransaction" => txn = Some(TxnBuilder::default()),
@@ -104,6 +106,17 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
                 }
             }
             Token::End(name) => {
+                if let Some(text) = text_buf.pop() {
+                    if !text.is_empty() {
+                        if let Some(t) = txn.as_mut() {
+                            assign_txn(t, &stack, Some(text));
+                        } else if let Some(o) = owner.as_mut() {
+                            assign_owner(o, &stack, &text);
+                        } else {
+                            assign_doc(&mut doc, &stack, Some(text));
+                        }
+                    }
+                }
                 stack.pop();
                 match *name {
                     "reportingOwner" => doc.owners.extend(owner.take()),
@@ -115,13 +128,8 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
             }
             Token::Empty(_) => {}
             Token::Text(text) => {
-                let value = Some(text.clone());
-                if let Some(t) = txn.as_mut() {
-                    assign_txn(t, &stack, value);
-                } else if let Some(o) = owner.as_mut() {
-                    assign_owner(o, &stack, text);
-                } else {
-                    assign_doc(&mut doc, &stack, value);
+                if let Some(buf) = text_buf.last_mut() {
+                    buf.push_str(text);
                 }
             }
         }

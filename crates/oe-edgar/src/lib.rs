@@ -5,6 +5,7 @@
 //! requests per second. This crate enforces both, so no other code has to
 //! remember to.
 
+pub mod companyfacts;
 pub mod cover;
 pub mod daily_index;
 pub mod feed;
@@ -18,6 +19,9 @@ mod sgml;
 pub mod submission;
 pub mod submissions;
 
+pub use companyfacts::{
+    companyfacts_url, parse_companyfacts_shares, CompanySharesFact, COMPANYFACTS_ZIP_URL,
+};
 pub use cover::{parse_cover_shares, CoverShares};
 pub use daily_index::{daily_index_url, parse_form_index, FormIndex, IndexEntry};
 pub use feed::{
@@ -29,6 +33,7 @@ pub use frames::{
     frame_url, parse_frame, quarter_instant, quarter_of, Frame, FrameError, FrameFact,
 };
 pub use header::{parse_header_sgml, FilingHeader, HeaderError};
+pub use sgml::extract_8k_items;
 pub use submission::{parse_full_submission, FullSubmission, SubmissionError};
 pub use submissions::{
     find_ticker, history_page_url, parse_company_tickers, parse_fund_series, parse_history_page,

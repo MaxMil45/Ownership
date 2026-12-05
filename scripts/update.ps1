@@ -113,42 +113,67 @@ try {
         if ($LASTEXITCODE -ne 0) { $failed += $s.Name; Say "$($s.Name): some days failed (listed above); run again to retry them" }
     }
 
+    $dbFailed = @()
+    function Check-DbStep([string]$label) {
+        if ($LASTEXITCODE -ne 0) {
+            $script:dbFailed += $label
+            Say "FAILED: $label (exit $LASTEXITCODE)"
+        }
+    }
+
     $days = [int][Math]::Ceiling(((Get-Date) - $start).TotalDays) + 1
     Say "loading files written in the last $days day(s)"
     foreach ($dir in "data/form4", "data/form144", "data/sched13", "data/proxy", "data/periodic") {
-        if (Test-Path $dir) { & $oe db-load $dir --changed-within $days | Select-Object -Last 1 }
+        if (Test-Path $dir) {
+            & $oe db-load $dir --changed-within $days | Select-Object -Last 1
+            Check-DbStep "db-load $dir"
+        }
     }
 
     Say "refreshing the database statistics"
     & $oe db-maintain
+    Check-DbStep "db-maintain"
 
     if (Test-Path "data\officials\house") {
         Say "reading the House members' reports"
         & $oe ptr-load
+        Check-DbStep "ptr-load"
     }
 
     # A new 13F data set appears every three months; only missing ones are downloaded.
     Say "refreshing the SEC's company list"
     & $oe sec-companies | Select-Object -Last 1
+    Check-DbStep "sec-companies"
     Say "checking for a new Form 13F data set"
     & $oe bulk-13f | Select-Object -Last 2
-    if ($LASTEXITCODE -ne 0) { Say "13F data sets: not updated (see above); the rest goes on" }
+    if ($LASTEXITCODE -ne 0) {
+        $dbFailed += "bulk-13f"
+        Say "13F data sets: not updated (see above); the rest goes on"
+    }
     Say "13F fund families (other managers)"
     & $oe f13-families | Select-Object -Last 1
+    Check-DbStep "f13-families"
     Say "13F lines by included manager (fund families)"
     & $oe f13-members | Select-Object -Last 1
+    Check-DbStep "f13-members"
     Say "mutual fund and ETF holdings (Form N-PORT data sets)"
     & $oe bulk-nport | Select-Object -Last 1
+    Check-DbStep "bulk-nport"
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding | Select-Object -Last 1
+    Check-DbStep "shares-outstanding"
     Say "industry codes of held companies (fund pages)"
     & $oe sic-codes | Select-Object -Last 1
+    Check-DbStep "sic-codes"
     Say "former company names (search and company pages)"
     & $oe aliases | Select-Object -Last 1
+    Check-DbStep "aliases"
     Say "company directory (search and pages for every issuer)"
     & $oe company-directory
+    Check-DbStep "company-directory"
     Say "rebuilding the name index"
     & $oe people-index
+    Check-DbStep "people-index"
     Say "investor registry"
     $regOut = & $oe registry-build 2>&1
     $regExit = $LASTEXITCODE
@@ -160,26 +185,28 @@ try {
         } else {
             Say "registry build failed (see above; people-index already updated)"
         }
+        $dbFailed += "registry-build"
     }
 
     # Rebuild the event feed AFTER 13F, shares-outstanding and registry-build so
     # fund-position events and canonical investor_ids in event_feed stay current.
     Say "rebuilding the events"
     & $oe events-build | Select-Object -Last 1
+    Check-DbStep "events-build"
     Say "measuring what happened after events and trades (when prices are imported)"
     & $oe outcomes-build
+    Check-DbStep "outcomes-build"
 
-    if ($failed.Count -eq 0) {
-        Set-Content $stateFile $b
-        if ($regExit -ne 0) {
-            Say "downloads up to date through $b, but registry-build failed (exiting non-zero)"
-            exit 3
-        }
-        Say "done: up to date through $b"
-    } else {
+    if ($dbFailed.Count -gt 0) {
+        Say "done, but not marked up to date: database step(s) failed ($($dbFailed -join ', ')). Run .\scripts\update.ps1 again."
+        exit 4
+    }
+    if ($failed.Count -gt 0) {
         Say "done, but not marked up to date: $($failed -join ', ') had failed days. Run .\scripts\update.ps1 again."
         exit 2
     }
+    Set-Content $stateFile $b
+    Say "done: up to date through $b"
 }
 finally {
     Remove-Item $lock -ErrorAction SilentlyContinue

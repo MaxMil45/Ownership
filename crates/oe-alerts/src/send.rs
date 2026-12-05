@@ -159,6 +159,7 @@ mod tests {
             details: vec![],
             people: vec![],
             receipts: vec![],
+            buyers_by_day: vec![],
         }
     }
 

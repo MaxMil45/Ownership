@@ -352,8 +352,12 @@ export interface InsiderRecord {
   buys: number;
   measured: number;
   companies: number;
+  months?: number;
   median_return_12m: number | null;
   median_excess_12m: number | null;
+  shrunk_excess_12m?: number | null;
+  ci_low_12m?: number | null;
+  ci_high_12m?: number | null;
   share_beat_12m: number | null;
   last_buy: string | null;
 }
@@ -377,7 +381,7 @@ export interface Outcome {
 
 export const getHistory = (signal?: AbortSignal) => request<HistoryResponse>("/history", { signal });
 export const getInsiderRecords = (best: boolean, signal?: AbortSignal) =>
-  request<{ insiders: InsiderRecord[] }>(`/history/insiders?best=${best ? 1 : 0}&min=3&limit=20`, { signal });
+  request<{ caveat?: string; insiders: InsiderRecord[] }>(`/history/insiders?best=${best ? 1 : 0}&min=10&limit=20`, { signal });
 export const getExtremes = (family: string, best: boolean, signal?: AbortSignal) =>
   request<{ outcomes: Outcome[] }>(
     `/history/extremes?family=${encodeURIComponent(family)}&best=${best ? 1 : 0}&limit=10`,
@@ -889,9 +893,14 @@ export interface StudyFigure {
   horizon: 252 | 63;
   population: number;
   no_series: number;
+  not_in_file?: number;
+  series_mismatch?: number;
+  series_unchecked?: number;
+  no_ticker?: number;
   no_entry: number;
   too_recent: number;
   ended: number;
+  delisted?: number;
   measured: number;
   no_cell: number;
   median_m: number | null;
@@ -904,7 +913,7 @@ export interface StudyFigure {
   sector_n: number;
   ended_median_r63: number | null;
   ended_r63_n: number;
-  /** Method 2 only: distinct clusters and the largest one's share of the cases. */
+  /** Method 2/3 only: distinct clusters and the largest one's share of the cases. */
   clusters: number | null;
   top_cluster_share: number | null;
   finding: boolean;
@@ -922,6 +931,7 @@ export interface StudyRunView {
   draws: number;
   seed: number;
   seconds: number;
+  survivors_only?: boolean;
   figures: StudyFigure[];
 }
 
@@ -999,3 +1009,130 @@ export async function downloadStudyCsv(id: string, what: "figures" | "cases"): P
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+// ---- pre-registered research models (ADR 0016) ----------------------------
+
+export interface ModelSkillSummary {
+  n: number;
+  positives: number;
+  months: number;
+  companies: number;
+  ll_baseline: number;
+  ll_model: number;
+  delta_ll: number;
+  ll_skill: number;
+  skill_ci_low: number | null;
+  skill_ci_high: number | null;
+  delta_ci_low: number | null;
+  delta_ci_high: number | null;
+  brier_baseline: number;
+  brier_model: number;
+  brier_skill: number;
+  roc_auc: number | null;
+  ece: number;
+}
+
+export interface ModelFold {
+  year: number;
+  train_n: number;
+  test_n: number;
+  positives: number;
+  ll_baseline: number;
+  ll_model: number;
+  ll_skill: number;
+  brier_skill: number;
+  roc_auc: number | null;
+  ece: number;
+}
+
+export interface ModelReliabilityBin {
+  bin: number;
+  count: number;
+  mean_pred: number;
+  mean_obs: number;
+  min_pred: number;
+  max_pred: number;
+}
+
+export interface ModelWeights {
+  intercept: number;
+  lambda: number;
+  platt_a: number;
+  platt_b: number;
+  features: { name: string; weight: number; mean: number; std: number }[];
+}
+
+export interface ModelRunView {
+  run_id: number;
+  model_id: string;
+  track: number;
+  method: string;
+  spec_sha256: string;
+  ledger_date: string | null;
+  price_end: string | null;
+  train_start: string | null;
+  train_end: string | null;
+  lockbox_start: string;
+  lockbox_end: string;
+  lockbox_opened: boolean;
+  survivors_only: boolean;
+  no_live_edge: boolean;
+  verdict: "pass" | "not_shown" | "kill";
+  metrics: {
+    positive_folds: number;
+    total_folds: number;
+    deregistered_30d: number;
+    folds: ModelFold[];
+    pooled_walkforward: ModelSkillSummary;
+    lockbox: ModelSkillSummary | null;
+  };
+  reliability: ModelReliabilityBin[];
+  weights: ModelWeights;
+  ran_at: string;
+}
+
+export interface ModelSpecView {
+  model_id: string;
+  name: string;
+  version: number;
+  track: number;
+  method: string;
+  spec_sha256: string;
+  lockbox_start: string;
+  lockbox_end: string;
+  survivors_only: boolean;
+  spec: string;
+  latest_run: ModelRunView | null;
+}
+
+export interface ModelsResponse {
+  method: string;
+  caveat: string;
+  models: ModelSpecView[];
+}
+
+export interface ModelScoreView {
+  run_id: number;
+  model_id: string;
+  case_ref: string;
+  issuer_cik: number;
+  known_on: string;
+  split: string;
+  prob: number;
+  ci_low: number;
+  ci_high: number;
+  base_rate: number;
+  similar_n: number;
+  receipts: { feature: string; log_odds: number }[];
+}
+
+export interface ModelScoresResponse {
+  caveat: string;
+  scores: ModelScoreView[];
+}
+
+export const getModels = (signal?: AbortSignal) => request<ModelsResponse>("/models", { signal });
+export const getModelRun = (id: number, signal?: AbortSignal) =>
+  request<ModelRunView>(`/models/run?id=${encodeURIComponent(String(id))}`, { signal });
+export const getModelScores = (cik: number, signal?: AbortSignal) =>
+  request<ModelScoresResponse>(`/models/score?cik=${encodeURIComponent(String(cik))}`, { signal });

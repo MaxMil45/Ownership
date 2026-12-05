@@ -15,6 +15,7 @@ pub mod amend;
 pub mod changes;
 pub mod company;
 pub mod db;
+pub mod delisting;
 pub mod events;
 pub mod f13;
 pub mod f13_events;
@@ -23,6 +24,7 @@ pub mod holders;
 pub mod house;
 pub mod members;
 pub mod mentions;
+pub mod models;
 pub mod notices;
 pub mod nport;
 pub mod officials;
@@ -52,16 +54,19 @@ pub use db::{
     maintain, migrate, status, trade_history, FlowDay, HistoryTrade, LinkReport, LoadReport,
     MaintainReport, Status, StoreError, MIGRATIONS,
 };
+pub use delisting::{
+    delisting_count, load_delistings, DelistingRow, DELISTING_8K_ITEMS, DELISTING_FORMS,
+};
 pub use events::{
     event_counts, latest_tickers, ledger_purchases, query_events, replace_event_feed, EventFilter,
     EventPage, EventRow, LedgerPurchase, PurchasesLeftOut,
 };
 pub use f13::{
     company_holders, f13_periods, issuer_name_index, latest_complete_period, link_holdings,
-    link_holdings_checked, load_data_set, load_other_managers, manager_holdings, rebuild_positions,
-    rebuild_positions_for, relink_data_set, CompanyHolders, F13BuildReport, F13LoadReport,
-    F13RelinkReport, HolderQuarter, HolderRow, IssuerIndex, ManagerHoldings, Outstanding,
-    PositionRow,
+    link_holdings_checked, load_data_set, load_other_managers, loaded_other_manager_sets,
+    manager_holdings, mark_other_manager_set, rebuild_positions, rebuild_positions_for,
+    relink_data_set, CompanyHolders, F13BuildReport, F13LoadReport, F13RelinkReport, HolderQuarter,
+    HolderRow, IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
 };
 pub use f13_events::{
     f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
@@ -75,6 +80,12 @@ pub use house::{
 };
 pub use members::{
     family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
+};
+pub use models::{
+    build_track1_samples, extract_track1_dataset, extract_track2_dataset, find_model,
+    latest_model_runs, local_scores_for_issuer, model_run_detail, run_model, ModelDef,
+    RawInsiderEvent, StoredModelRun, StoredModelScore, TimedInvestorLink, Track1Dataset, MODELS,
+    MODEL_METHOD, MODEL_METHOD_SPEC,
 };
 pub use notices::{investor_notices, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{
@@ -97,10 +108,11 @@ pub use people::{
     Lookup, PeopleIndexReport, PersonCard, Receipt, RelationshipSummary, Trade, MAX_LINKED_KEYS,
 };
 pub use prices::{
-    build_outcomes, check_series, import_prices, insider_records, outcome_summary, outcomes,
-    price_status, prices_for, wanted_symbols, CheckReport, HorizonStats, ImportReport,
-    InsiderRecord, OutcomeReport, OutcomeRow, OutcomeSummary, OutcomesOf, PriceSeries, PriceStatus,
-    BENCHMARK, HORIZONS,
+    build_outcomes, check_series, import_prices, import_prices_with_raw, insider_records,
+    outcome_summary, outcomes, price_status, prices_for, segment_price_ratios, wanted_symbols,
+    CheckReport, HorizonStats, ImportReport, InsiderRecord, OutcomeReport, OutcomeRow,
+    OutcomeSummary, OutcomesOf, PriceAdjustmentSegment, PriceSeries, PriceStatus, BENCHMARK,
+    HORIZONS,
 };
 pub use profile::{
     issuers_needing_sic, manager_profile, profile_from_rows, sic_division, store_issuer_sic,
@@ -127,13 +139,14 @@ pub use rows::{
     prepare, prepare_bulk, FilingRow, OwnerRole, PrepareError, Prepared, Sidecar, TransactionRow,
 };
 pub use shares::{
-    build_issuer_shares, missing_share_counts, periods_for_shares, replace_shares_frame,
-    store_cover_counts, CoverCount, COVER_CONCEPT, SHARES_CONCEPTS,
+    build_issuer_shares, companyfacts_loaded_ciks, missing_share_counts, periods_for_shares,
+    replace_shares_frame, store_companyfacts_shares, store_cover_counts, CoverCount, COVER_CONCEPT,
+    SHARES_CONCEPTS,
 };
 pub use study::{
-    compute_figures, find_study, run_study, run_study_with, CaseInput, CaseRecord, CaseStatus,
-    Counts, Figure, FigureKind, Range, StudyDef, StudyRun, Yardstick, MAX_CLUSTER_SHARE, METHOD,
-    METHOD_V2, STUDIES,
+    compute_figures, find_study, load_yardstick, run_study, run_study_with,
+    run_study_with_yardstick, CaseInput, CaseRecord, CaseStatus, Counts, Figure, FigureKind, Range,
+    StudyDef, StudyRun, Yardstick, MAX_CLUSTER_SHARE, METHOD, METHOD_V2, METHOD_V3, STUDIES,
 };
 pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
 

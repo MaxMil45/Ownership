@@ -29,9 +29,40 @@ pub(crate) fn format_stamp(s: &str) -> Option<String> {
     (h < 24 && m < 60 && sec < 60).then(|| format!("{date}T{h:02}:{m:02}:{sec:02}"))
 }
 
+/// Extracts Form 8-K item numbers (e.g. `"3.01"`, `"1.03"`) from an EDGAR
+/// `.hdr.sgml` or complete submission header (`ITEM INFORMATION:` / `<ITEMS>`).
+pub fn extract_8k_items(text: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let val = trimmed
+            .strip_prefix("ITEM INFORMATION:")
+            .or_else(|| trimmed.strip_prefix("<ITEMS>"));
+        if let Some(raw) = val {
+            let item = raw.trim();
+            if !item.is_empty() && !items.iter().any(|x| x == item) {
+                items.push(item.to_string());
+            }
+        }
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_8k_items_from_sgml_header() {
+        let hdr = "ACCESSION NUMBER: 0001193125-26-000001\n\
+                   CONFORMED SUBMISSION TYPE: 8-K\n\
+                   ITEM INFORMATION: 3.01\n\
+                   ITEM INFORMATION: 9.01\n\
+                   ITEM INFORMATION: 1.03\n";
+        assert_eq!(extract_8k_items(hdr), vec!["3.01", "9.01", "1.03"]);
+        let xml_hdr = "<ITEMS>3.01\n<ITEMS>1.03\n";
+        assert_eq!(extract_8k_items(xml_hdr), vec!["3.01", "1.03"]);
+    }
 
     #[test]
     fn dates_and_stamps() {

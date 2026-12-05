@@ -310,29 +310,45 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
 /// data sets loaded first; safe to repeat. Run `oe registry-build` after.
 pub fn f13_families(argv: &[String]) -> Result<(), String> {
     let mut dir = PathBuf::from(DEFAULT_DIR);
+    let mut redo = false;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--dir" => dir = PathBuf::from(it.next().ok_or("--dir needs a folder")?),
+            "--redo" => redo = true,
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
     let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let done = if redo {
+        std::collections::HashSet::new()
+    } else {
+        oe_store::loaded_other_manager_sets(&mut client).map_err(|e| e.to_string())?
+    };
     let mut zips: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "zip"))
         .collect();
     zips.sort();
-    let (mut read, mut added) = (0usize, 0usize);
+    let (mut read, mut added, mut skipped) = (0usize, 0usize, 0usize);
     for z in &zips {
+        let set_name = z
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if done.contains(&set_name) {
+            skipped += 1;
+            continue;
+        }
         let bytes = std::fs::read(z).map_err(|e| format!("{}: {e}", z.display()))?;
         let rows = oe_bulk::f13::read_other_managers(&bytes)
             .map_err(|e| format!("{}: {e}", z.display()))?;
         let (r, a) =
             oe_store::load_other_managers(&mut client, &rows).map_err(|e| e.to_string())?;
+        oe_store::mark_other_manager_set(&mut client, &set_name, r).map_err(|e| e.to_string())?;
         println!(
             "{}: {r} other managers, {a} new",
             z.file_name()
@@ -343,7 +359,7 @@ pub fn f13_families(argv: &[String]) -> Result<(), String> {
         added += a;
     }
     println!(
-        "{} data sets: {read} other managers read, {added} new",
+        "{} data sets ({skipped} skipped): {read} other managers read, {added} new",
         zips.len()
     );
     Ok(())

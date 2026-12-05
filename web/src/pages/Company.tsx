@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { findCompanies, getCompany, getEvents, getOfficialTrades, getPrices, getTrades, type CompanyResponse } from "../api";
+import { findCompanies, getCompany, getEvents, getModelScores, getOfficialTrades, getPrices, getTrades, type CompanyResponse } from "../api";
 import { OfficialTradeTable, ownerLabel, rangeLabel, sideLabel } from "./Congress";
 import { BuySellChart } from "../charts";
 import { InsightList, TradeExplanations } from "../ExplainBlocks";
@@ -85,6 +85,11 @@ export function Company({ route }: { route: Route }) {
     (s) => (valid ? getOfficialTrades({ cik: String(cik), limit: 200 }, s) : Promise.resolve(null)),
     [cik],
   );
+  // Local-only Track 1 research estimate (returned ONLY when a Track 1 model has verdict = "pass").
+  const modelScores = useAsync(
+    (s) => (valid ? getModelScores(cik, s).catch(() => null) : Promise.resolve(null)),
+    [cik],
+  );
   const [years, setYears] = useState<number | null>(5);
   const owner = Number(route.params.owner ?? "") || null;
   // Whose trades the chart marks: one person when the address names them.
@@ -142,6 +147,17 @@ export function Company({ route }: { route: Route }) {
               <div className="muted">
                 Facts from insiders' own filings: what they bought and sold, not why.
               </div>
+              {modelScores.data && modelScores.data.scores.length > 0 && (() => {
+                const s = modelScores.data.scores[0]!;
+                return (
+                  <div className="sub" style={{ marginTop: 8 }}>
+                    <strong>Research estimate</strong> (<a href={hashFor("/models")}><code>{s.model_id}</code></a>,{" "}
+                    {s.known_on}): {(s.prob * 100).toFixed(1)}% ({(s.ci_low * 100).toFixed(1)}–{(s.ci_high * 100).toFixed(1)}%);
+                    base rate {(s.base_rate * 100).toFixed(1)}%; {count(s.similar_n)} similar cases —{" "}
+                    {modelScores.data.caveat}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="card">

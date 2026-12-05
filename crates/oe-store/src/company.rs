@@ -244,12 +244,7 @@ pub fn find_companies_by_former_name(
     if t.chars().count() < 3 {
         return Ok(Vec::new());
     }
-    let pattern = format!(
-        "%{}%",
-        t.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
+    let pattern = format!("%{}%", crate::rows::escape_like(t));
     Ok(client
         .query(
             "SELECT cik, coalesce(cur, name) AS shown, ticker, name FROM (
@@ -322,16 +317,11 @@ pub fn find_companies(
     if p.is_empty() {
         return Ok(Vec::new());
     }
-    let escape = |t: &str| {
-        t.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    };
-    let prefix = format!("{}%", escape(p));
+    let prefix = format!("{}%", crate::rows::escape_like(p));
     // Anywhere in the name ("Platforms" finds "Meta Platforms"), once the
     // text is long enough not to match everything.
     let inside = if p.chars().count() >= 3 {
-        format!("%{}%", escape(p))
+        format!("%{}%", crate::rows::escape_like(p))
     } else {
         prefix.clone()
     };
@@ -415,11 +405,11 @@ pub fn replace_issuer_directory(client: &mut Client) -> Result<DirectoryCounts, 
     )?;
     let f13 = tx.execute(
         "INSERT INTO issuer_directory (cik, name, source)
-         SELECT DISTINCT ON (l.issuer_cik) l.issuer_cik, h.issuer_name, 'f13'
-         FROM f13_holding_link l JOIN f13_holding h USING (accession, line)
-         WHERE l.issuer_cik IS NOT NULL AND btrim(h.issuer_name) <> ''
-           AND l.issuer_cik NOT IN (SELECT cik FROM issuer_directory)
-         ORDER BY l.issuer_cik, h.accession DESC, h.line",
+         SELECT DISTINCT ON (p.issuer_cik) p.issuer_cik, p.issuer_name, 'f13'
+         FROM f13_position p
+         WHERE p.issuer_cik IS NOT NULL AND btrim(p.issuer_name) <> ''
+           AND NOT EXISTS (SELECT 1 FROM issuer_directory d WHERE d.cik = p.issuer_cik)
+         ORDER BY p.issuer_cik, p.period DESC, p.accession DESC",
         &[],
     )?;
     tx.commit()?;

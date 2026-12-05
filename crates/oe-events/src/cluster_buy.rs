@@ -52,6 +52,10 @@ pub struct ClusterBuyEvent {
     /// distinct insider's filing was accepted. `None` if any of those dates
     /// is unknown.
     pub known_on: Option<Date>,
+    /// Cumulative distinct buyers known as of each acceptance date (`[(date, n)]`),
+    /// so studies can enter milestone groups (`>=3`, `>=4`, `>=5`, `>=10`) without
+    /// look-ahead (finding #4).
+    pub buyers_by_day: Vec<(Date, usize)>,
 }
 
 /// The calendar months in which each insider traded each issuer (code P or
@@ -153,11 +157,20 @@ fn build_event(issuer: Cik, window: &[&InsiderTrade], min_insiders: usize) -> Cl
     }
 
     let mut known: Vec<Option<Date>> = first_known.into_values().collect();
-    let known_on = if known.iter().all(Option::is_some) {
+    let (known_on, buyers_by_day) = if known.iter().all(Option::is_some) {
         known.sort();
-        known.get(min_insiders - 1).copied().flatten()
+        let mut by_day: Vec<(Date, usize)> = Vec::new();
+        for (idx, d) in known.iter().flatten().enumerate() {
+            let count = idx + 1;
+            if let Some(last) = by_day.last_mut().filter(|(ld, _)| *ld == *d) {
+                last.1 = count;
+            } else {
+                by_day.push((*d, count));
+            }
+        }
+        (known.get(min_insiders - 1).copied().flatten(), by_day)
     } else {
-        None
+        (None, Vec::new())
     };
 
     let total_value = window.iter().filter_map(|t| t.value()).sum();
@@ -174,6 +187,7 @@ fn build_event(issuer: Cik, window: &[&InsiderTrade], min_insiders: usize) -> Cl
         trades_without_value,
         trades: window.iter().map(|t| (*t).clone()).collect(),
         known_on,
+        buyers_by_day,
     }
 }
 

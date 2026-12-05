@@ -334,6 +334,7 @@ mod tests {
             ],
             people: Vec::new(),
             receipts: Vec::new(),
+            buyers_by_day: Vec::new(),
         };
         hide_dollar_total(&mut a);
         assert_eq!(a.amount_usd, None);

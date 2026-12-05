@@ -122,6 +122,7 @@ mod tests {
             details: Vec::new(),
             people: Vec::new(),
             receipts: Vec::new(),
+            buyers_by_day: Vec::new(),
         }
     }
 

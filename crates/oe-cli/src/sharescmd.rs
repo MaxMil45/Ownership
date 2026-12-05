@@ -383,6 +383,156 @@ fn download(_url: &str, _file: &Path) -> Result<(), String> {
     )
 }
 
+/// `oe companyfacts [--zip data/sec/companyfacts.zip] [--cik N] [--offline]`:
+/// loads point-in-time shares-outstanding facts (with `filed` as `known_on`,
+/// backfilling 2015+) from SEC `companyfacts` JSON (bulk zip or per-CIK API).
+pub fn companyfacts(argv: &[String]) -> Result<(), String> {
+    let mut zip_path: Option<PathBuf> = None;
+    let mut single_cik: Option<u64> = None;
+    let mut offline = false;
+    let mut limit: Option<usize> = None;
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--zip" => zip_path = Some(PathBuf::from(it.next().ok_or("--zip needs a file")?)),
+            "--cik" => {
+                single_cik = Some(
+                    it.next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--cik needs a numeric CIK")?,
+                )
+            }
+            "--limit" => {
+                limit = Some(
+                    it.next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--limit needs a number")?,
+                )
+            }
+            "--offline" => offline = true,
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+
+    // Mode 1: read a local (or downloaded) bulk `companyfacts.zip`.
+    if let Some(zp) = zip_path {
+        if !zp.exists() {
+            if offline {
+                return Err(format!("{} does not exist (--offline)", zp.display()));
+            }
+            #[cfg(feature = "net")]
+            {
+                if let Some(p) = zp.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+                }
+                let edgar = oe_edgar::EdgarClient::from_env().map_err(|e| e.to_string())?;
+                println!(
+                    "streaming {} -> {} ...",
+                    oe_edgar::COMPANYFACTS_ZIP_URL,
+                    zp.display()
+                );
+                let n = edgar
+                    .save_to_file(oe_edgar::COMPANYFACTS_ZIP_URL, &zp)
+                    .map_err(|e| e.to_string())?;
+                println!("downloaded {:.1} MB", n as f64 / 1e6);
+            }
+            #[cfg(not(feature = "net"))]
+            {
+                return Err("this build has no `net` feature; pass an existing --zip".into());
+            }
+        }
+        let wanted: std::collections::HashSet<i64> = oe_store::wanted_symbols(&mut client)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|(cik, _)| cik)
+            .collect();
+        let done = oe_store::companyfacts_loaded_ciks(&mut client).map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(&zp).map_err(|e| format!("{}: {e}", zp.display()))?;
+        let archive =
+            oe_bulk::zip::Archive::open(&bytes).map_err(|e| format!("{}: {e}", zp.display()))?;
+        let (mut companies, mut total_facts) = (0usize, 0u64);
+        for entry in &archive.entries {
+            if let Some(lim) = limit {
+                if companies >= lim {
+                    break;
+                }
+            }
+            let Some(stem) = entry
+                .name
+                .rsplit('/')
+                .next()
+                .and_then(|n| n.strip_prefix("CIK"))
+                .and_then(|n| n.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let Ok(cik) = stem.parse::<i64>() else {
+                continue;
+            };
+            if single_cik.is_some_and(|c| c as i64 != cik)
+                || (single_cik.is_none() && (!wanted.contains(&cik) || done.contains(&cik)))
+            {
+                continue;
+            }
+            let data = archive
+                .read(entry)
+                .map_err(|e| format!("{}: {e}", entry.name))?;
+            let text = String::from_utf8_lossy(&data);
+            match oe_edgar::parse_companyfacts_shares(&text) {
+                Ok((_, facts)) => {
+                    let stored = oe_store::store_companyfacts_shares(&mut client, cik, &facts)
+                        .map_err(|e| e.to_string())?;
+                    companies += 1;
+                    total_facts += stored;
+                }
+                Err(e) => eprintln!("  CIK {cik}: {e}"),
+            }
+        }
+        println!(
+            "companyfacts zip: {companies} companies loaded, {total_facts} share facts stored"
+        );
+        return Ok(());
+    }
+
+    // Mode 2: per-CIK SEC API fetch (cached in data/sec/companyfacts/).
+    let fetcher = Fetcher::new(offline)?;
+    let done = oe_store::companyfacts_loaded_ciks(&mut client).map_err(|e| e.to_string())?;
+    let ciks: Vec<i64> = if let Some(c) = single_cik {
+        vec![c as i64]
+    } else {
+        oe_store::wanted_symbols(&mut client)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|(cik, _)| cik)
+            .filter(|cik| !done.contains(cik))
+            .take(limit.unwrap_or(usize::MAX))
+            .collect()
+    };
+    let (mut loaded, mut total_facts) = (0usize, 0u64);
+    for cik in ciks {
+        let cache = PathBuf::from("data/sec/companyfacts").join(format!("CIK{cik:010}.json"));
+        let api_url = oe_edgar::companyfacts_url(cik as u64);
+        match fetcher.cached(&api_url, &cache, Some(30)) {
+            Ok(Some(text)) => match oe_edgar::parse_companyfacts_shares(&text) {
+                Ok((_, facts)) => {
+                    let stored = oe_store::store_companyfacts_shares(&mut client, cik, &facts)
+                        .map_err(|e| e.to_string())?;
+                    loaded += 1;
+                    total_facts += stored;
+                }
+                Err(e) => eprintln!("  CIK {cik}: {e}"),
+            },
+            Ok(None) => {}
+            Err(e) => eprintln!("  CIK {cik}: {e}"),
+        }
+    }
+    println!("companyfacts: {loaded} companies loaded, {total_facts} share facts stored");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

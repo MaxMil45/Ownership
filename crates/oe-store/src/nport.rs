@@ -570,12 +570,7 @@ pub fn find_funds(
     if t.chars().count() < 3 {
         return Ok(Vec::new());
     }
-    let pattern = format!(
-        "%{}%",
-        t.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
+    let pattern = format!("%{}%", crate::rows::escape_like(t));
     Ok(client
         .query(
             "SELECT * FROM (

@@ -49,7 +49,7 @@ pub(crate) fn pg_text_array(items: &[String]) -> String {
 }
 
 fn opt(v: Option<String>) -> String {
-    v.map_or_else(|| "\\N".to_string(), |s| copy_field(&s))
+    crate::rows::copy_opt(v.as_deref())
 }
 
 fn num(v: Option<f64>) -> String {
@@ -157,7 +157,14 @@ pub fn query_events(client: &mut Client, f: &EventFilter) -> Result<EventPage, S
         if r.contains('@') {
             add(c, p, "rule_id = ?", Box::new(r.clone()));
         } else {
-            add(c, p, "split_part(rule_id, '@', 1) = ?", Box::new(r.clone()));
+            let escaped = crate::rows::escape_like(r);
+            add(c, p, "(rule_id = ? OR rule_id LIKE ?)", Box::new(r.clone()));
+            // Rewrite the second placeholder to use a separate escaped prefix parameter.
+            let prefix_param = format!("{escaped}@%");
+            let idx = p.len();
+            p.push(Box::new(prefix_param));
+            let last = c.last_mut().unwrap();
+            *last = format!("(rule_id = ${idx} OR rule_id LIKE ${})", idx + 1);
         }
     }
     if let Some(t) = &f.ticker {
@@ -179,12 +186,7 @@ pub fn query_events(client: &mut Client, f: &EventFilter) -> Result<EventPage, S
     }
     if let Some(text) = &f.text {
         for word in text.split_whitespace().take(8) {
-            let pattern = format!(
-                "%{}%",
-                word.replace('\\', "\\\\")
-                    .replace('%', "\\%")
-                    .replace('_', "\\_")
-            );
+            let pattern = format!("%{}%", crate::rows::escape_like(word));
             add(
                 c,
                 p,
@@ -221,11 +223,12 @@ pub fn query_events(client: &mut Client, f: &EventFilter) -> Result<EventPage, S
         .map(|r| r.get(0))
         .collect();
     let built_at = client
-        .query_one(
-            "SELECT to_char(max(built_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM event_feed",
+        .query_opt(
+            "SELECT to_char(built_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+             FROM event_feed LIMIT 1",
             &[],
         )?
-        .get(0);
+        .and_then(|r| r.get(0));
     Ok(EventPage {
         total,
         events,

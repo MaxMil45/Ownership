@@ -7,6 +7,7 @@ import { Events } from "./pages/Events";
 import { Guide } from "./pages/Guide";
 import { History } from "./pages/History";
 import { Lookup } from "./pages/Lookup";
+import { Models } from "./pages/Models";
 import { Overview } from "./pages/Overview";
 import { Review } from "./pages/Review";
 import { Search } from "./pages/Search";
@@ -24,6 +25,7 @@ const NAV = [
   { path: "/congress", label: "Congress" },
   { path: "/history", label: "What happened after" },
   { path: "/studies", label: "Studies" },
+  { path: "/models", label: "Models" },
   { path: "/review", label: "Review" },
   { path: "/guide", label: "Guide" },
 ];
@@ -73,6 +75,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "Questions asked of the past, written down before they were run: for example, did an insider's buy do better when the buyer was the chief executive? Each shows how many cases were measured, how sure the result is, and the filings behind every case. History, not advice.",
     terms: ["vs_market", "yardstick", "known_on", "receipt"],
+  },
+  "/models": {
+    title: "Research models",
+    intro:
+      "Pre-registered calibrated probability models (ADR 0016): walk-forward skill over a simple baseline, single-look lockbox verification, and calibration reliability curves. What followed similar filings in the past; not a recommendation.",
+    terms: ["known_on", "receipt"],
   },
   "/review": {
     title: "Review",
@@ -145,6 +153,7 @@ export function App() {
       {path === "/lookup" && <Lookup route={route} />}
       {path === "/history" && <History />}
       {path === "/studies" && <Studies route={route} />}
+      {path === "/models" && <Models />}
       {path === "/review" && <Review route={route} />}
       {path === "/guide" && <Guide route={route} />}
       {path === "/settings" && <Settings />}

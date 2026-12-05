@@ -298,15 +298,25 @@ pub fn holder_view(
     }
     let mut insiders_listed = 0usize;
     for row in client.query(
-        "SELECT DISTINCT ON (t.owner_cik, t.direct_indirect)
-                t.owner_cik, t.direct_indirect::text, t.shares_after::float8, t.transaction_date::text,
-                f.accession, f.filer_cik, (f.accepted_at AT TIME ZONE 'America/New_York')::date::text
-         FROM insider_transaction t
-         JOIN filing f ON f.accession = t.accession
-         WHERE t.issuer_cik = $1 AND NOT t.is_derivative AND t.shares_after > 0
-           AND t.transaction_date >= (now() - interval '3 years')::date
-           AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
-         ORDER BY t.owner_cik, t.direct_indirect, t.transaction_date DESC, f.accepted_at DESC",
+        "SELECT owner_cik, direct_indirect, shares_after, transaction_date, accession, filer_cik, filed_on
+         FROM (
+             SELECT DISTINCT ON (t.owner_cik, t.direct_indirect)
+                    t.owner_cik, t.direct_indirect::text AS direct_indirect,
+                    t.shares_after::float8 AS shares_after,
+                    t.transaction_date::text AS transaction_date,
+                    f.accession, f.filer_cik,
+                    (f.accepted_at AT TIME ZONE 'America/New_York')::date::text AS filed_on
+             FROM insider_transaction t
+             JOIN filing f ON f.accession = t.accession
+             WHERE t.issuer_cik = $1 AND NOT t.is_derivative
+               AND t.shares_after IS NOT NULL
+               AND t.transaction_date >= (now() - interval '3 years')::date
+               AND t.transaction_date <= (f.accepted_at AT TIME ZONE 'America/New_York')::date
+               AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
+             ORDER BY t.owner_cik, t.direct_indirect,
+                      t.transaction_date DESC, f.accepted_at DESC, t.accession DESC, t.row_in_filing DESC
+         ) latest
+         WHERE shares_after > 0",
         &[&issuer_cik],
     )? {
         let owner: i64 = row.get(0);

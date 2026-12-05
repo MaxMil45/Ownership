@@ -38,19 +38,20 @@ pub fn prices_import(argv: &[String]) -> Result<(), String> {
     );
     let mut read = oe_prices::ReadReport::default();
     let mut skipped_rows = 0usize;
-    let imported = oe_store::import_prices(&mut client, &path.display().to_string(), |sink| {
-        let mut first_error: Option<String> = None;
-        read = oe_prices::read_wanted(&path, &wanted, |sym, series| {
-            skipped_rows += series.skipped;
-            if first_error.is_none() {
-                if let Err(e) = sink(sym, &series.days) {
-                    first_error = Some(e);
+    let imported =
+        oe_store::import_prices_with_raw(&mut client, &path.display().to_string(), |sink| {
+            let mut first_error: Option<String> = None;
+            read = oe_prices::read_wanted(&path, &wanted, |sym, series| {
+                skipped_rows += series.skipped;
+                if first_error.is_none() {
+                    if let Err(e) = sink(sym, &series.days, &series.raw_closes) {
+                        first_error = Some(e);
+                    }
                 }
-            }
-        })?;
-        first_error.map_or(Ok(()), Err)
-    })
-    .map_err(|e| e.to_string())??;
+            })?;
+            first_error.map_or(Ok(()), Err)
+        })
+        .map_err(|e| e.to_string())??;
     println!(
         "{} price files in the source; {} wanted series read, {} stored with {} days since {} ({} rows that were not a date and a price skipped)",
         read.files,
@@ -71,8 +72,8 @@ pub fn prices_import(argv: &[String]) -> Result<(), String> {
     }
     let c = oe_store::check_series(&mut client).map_err(|e| e.to_string())?;
     println!(
-        "checked against insiders' reported prices: {} companies ok, {} mismatched (left out), {} with too few trades to check (left out), {} with no series in the file",
-        c.ok, c.mismatch, c.unchecked, c.no_prices
+        "checked against insiders' reported prices: {} ok, {} ok_adjusted (split-recovered), {} mismatched (left out), {} with too few trades to check (left out), {} with no series in the file",
+        c.ok, c.ok_adjusted, c.mismatch, c.unchecked, c.no_prices
     );
     outcomes(&mut client)?;
     println!("done in {:.0} s", started.elapsed().as_secs_f64());
@@ -106,8 +107,8 @@ pub fn outcomes_build(argv: &[String]) -> Result<(), String> {
     // Tickers and filings change between runs: check the series again first.
     let c = oe_store::check_series(&mut client).map_err(|e| e.to_string())?;
     println!(
-        "price series: {} companies ok, {} mismatched, {} with too few trades to check",
-        c.ok, c.mismatch, c.unchecked
+        "price series: {} ok, {} ok_adjusted, {} mismatched, {} with too few trades to check",
+        c.ok, c.ok_adjusted, c.mismatch, c.unchecked
     );
     outcomes(&mut client)
 }

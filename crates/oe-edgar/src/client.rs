@@ -42,6 +42,10 @@ impl std::error::Error for EdgarError {}
 
 pub struct EdgarClient {
     agent: ureq::Agent,
+    /// Separate agent for streamed bulk downloads (`save_to_file`): connect
+    /// and per-read timeouts, with no overall request deadline that would cut
+    /// off multi-hundred-megabyte zips on slower links.
+    stream_agent: ureq::Agent,
     limiter: RateLimiter,
 }
 
@@ -53,8 +57,14 @@ impl EdgarClient {
             .user_agent(&ua)
             .timeout(Duration::from_secs(30))
             .build();
+        let stream_agent = ureq::AgentBuilder::new()
+            .user_agent(&ua)
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(60))
+            .build();
         Ok(EdgarClient {
             agent,
+            stream_agent,
             limiter: RateLimiter::per_second(REQUESTS_PER_SECOND),
         })
     }
@@ -63,16 +73,23 @@ impl EdgarClient {
     /// disclosures): its own rate limit, and a plain product name as the
     /// User-Agent, with no personal details (those are for the SEC only).
     pub fn other_site(requests_per_second: u32) -> Self {
+        let ua = concat!(
+            "OwnershipEngine/",
+            env!("CARGO_PKG_VERSION"),
+            " (open-source research tool)"
+        );
         let agent = ureq::AgentBuilder::new()
-            .user_agent(concat!(
-                "OwnershipEngine/",
-                env!("CARGO_PKG_VERSION"),
-                " (open-source research tool)"
-            ))
+            .user_agent(ua)
             .timeout(Duration::from_secs(60))
+            .build();
+        let stream_agent = ureq::AgentBuilder::new()
+            .user_agent(ua)
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(60))
             .build();
         EdgarClient {
             agent,
+            stream_agent,
             limiter: RateLimiter::per_second(requests_per_second.max(1)),
         }
     }
@@ -109,7 +126,7 @@ impl EdgarClient {
             url: url.to_string(),
             message,
         };
-        let mut reader = self.open(url)?;
+        let mut reader = self.open_with(&self.stream_agent, url)?;
         let part = path.with_extension(match path.extension() {
             Some(e) => format!("{}.part", e.to_string_lossy()),
             None => "part".to_string(),
@@ -123,8 +140,16 @@ impl EdgarClient {
     }
 
     fn open(&self, url: &str) -> Result<Box<dyn Read + Send + Sync + 'static>, EdgarError> {
+        self.open_with(&self.agent, url)
+    }
+
+    fn open_with(
+        &self,
+        agent: &ureq::Agent,
+        url: &str,
+    ) -> Result<Box<dyn Read + Send + Sync + 'static>, EdgarError> {
         self.limiter.acquire();
-        let response = self.agent.get(url).call().map_err(|e| match e {
+        let response = agent.get(url).call().map_err(|e| match e {
             ureq::Error::Status(code, _) => EdgarError::Status {
                 url: url.to_string(),
                 code,

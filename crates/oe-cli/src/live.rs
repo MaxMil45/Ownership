@@ -140,14 +140,70 @@ pub fn days_between(from: Date, to: Option<Date>) -> Vec<Date> {
 /// Seconds to wait before each new try of a daily index the SEC failed to
 /// serve (a 5xx, a 429 or a dropped connection). Waiting only slows us down.
 const INDEX_RETRY_WAITS: [u64; 3] = [5, 30, 120];
+/// Retries for an individual filing fetch on transient SEC errors (5xx/429/transport).
+const FILING_RETRY_WAITS: [u64; 2] = [2, 8];
+/// Permanent per-filing failures (e.g. index 404 or missing XML) are logged here
+/// without blocking the day's catch-up.
+const FAILED_FILINGS_LOG: &str = "data/update/failed-filings.tsv";
 
 /// An error worth trying again later: the server was busy or the network
 /// dropped, not a missing or refused file.
-fn is_transient(e: &EdgarError) -> bool {
+pub(crate) fn is_transient(e: &EdgarError) -> bool {
     match e {
         EdgarError::Status { code, .. } => *code == 429 || *code >= 500,
         EdgarError::Transport { .. } => true,
         _ => false,
+    }
+}
+
+/// Fetches a URL as text, retrying transient errors twice with backoff.
+pub(crate) fn get_text_retry(client: &EdgarClient, url: &str) -> Result<String, EdgarError> {
+    let mut waits = FILING_RETRY_WAITS.iter();
+    loop {
+        match client.get_text(url) {
+            Ok(body) => return Ok(body),
+            Err(e) if is_transient(&e) => match waits.next() {
+                Some(&secs) => {
+                    std::thread::sleep(std::time::Duration::from_secs(secs));
+                }
+                None => return Err(e),
+            },
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Appends one permanently failed filing (404 at index path, or missing XML)
+/// to `data/update/failed-filings.tsv` so catch-up does not stall forever.
+pub(crate) fn log_permanent_failure(
+    day: Date,
+    kind: &str,
+    accession: &str,
+    reason: &str,
+    url: &str,
+) {
+    use std::io::Write;
+    use std::sync::Mutex;
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = Path::new(FAILED_FILINGS_LOG);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(
+            f,
+            "{day}\t{}\t{}\t{}\t{}",
+            clean(kind),
+            clean(accession),
+            clean(reason),
+            clean(url)
+        );
     }
 }
 
@@ -466,11 +522,22 @@ fn parse_form144(accession: &str, xml: &str) -> ParsedFiling {
     }
 }
 
+enum SaveErr {
+    /// Permanent (e.g. HTTP 404 at the index path): log and do not block the day.
+    Permanent(String),
+    /// Transient or unexpected error after retries: must fail the day so `update.ps1` retries.
+    Transient(String),
+}
+
 /// Downloads one filing's complete submission text, and saves its XML plus a
 /// sidecar under `root/<issuer CIK>/`.
-fn save_filing(client: &EdgarClient, url: &str, root: &Path, kind: Kind) -> Result<Saved, String> {
-    let text = client.get_text(url).map_err(|e| e.to_string())?;
-    let sub = parse_full_submission(&text).map_err(|e| format!("{url}: {e}"))?;
+fn save_filing(client: &EdgarClient, url: &str, root: &Path, kind: Kind) -> Result<Saved, SaveErr> {
+    let text = get_text_retry(client, url).map_err(|e| match e {
+        EdgarError::Status { code: 404, .. } => SaveErr::Permanent(e.to_string()),
+        other => SaveErr::Transient(other.to_string()),
+    })?;
+    let sub =
+        parse_full_submission(&text).map_err(|e| SaveErr::Transient(format!("{url}: {e}")))?;
     let xml = match kind {
         Kind::Ownership => sub.ownership_xml.as_deref(),
         Kind::Form144 | Kind::Schedule13 => sub.primary_xml.as_deref(),
@@ -496,9 +563,11 @@ fn save_filing(client: &EdgarClient, url: &str, root: &Path, kind: Kind) -> Resu
         Some(cik) => root.join(cik),
         None => root.join(UNPARSED_DIR),
     };
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| SaveErr::Transient(format!("{}: {e}", dir.display())))?;
     let xml_path = dir.join(format!("{}.xml", sub.accession));
-    std::fs::write(&xml_path, xml).map_err(|e| format!("{}: {e}", xml_path.display()))?;
+    std::fs::write(&xml_path, xml)
+        .map_err(|e| SaveErr::Transient(format!("{}: {e}", xml_path.display())))?;
 
     let known_on = sub.known_on().map(|d| d.to_string()).unwrap_or_default();
     let company_cik = company_cik.unwrap_or_default();
@@ -512,7 +581,7 @@ fn save_filing(client: &EdgarClient, url: &str, root: &Path, kind: Kind) -> Resu
         ("url", url),
     ]);
     std::fs::write(meta_path(&xml_path), meta)
-        .map_err(|e| format!("{}: {e}", xml_path.display()))?;
+        .map_err(|e| SaveErr::Transient(format!("{}: {e}", xml_path.display())))?;
 
     Ok(match summary {
         Ok(line) => Saved::Parsed(line, Some(xml_path)),
@@ -609,9 +678,19 @@ fn daily_one(client: &EdgarClient, args: &DailyArgs, day: Date, kind: Kind) -> R
             Some(a) => todo.push((a.to_string(), entry.url())),
         }
     }
-    let (saved, more_failed) = download_all(&todo, |url| save_filing(client, url, &args.out, kind));
-    failed += more_failed;
-    println!("done: {saved} saved, {skipped} already present, {failed} failed");
+    let (saved, perm_failed, trans_failed) = download_all(&todo, day, kind.label(), |url| {
+        save_filing(client, url, &args.out, kind)
+    });
+    let total_failed = failed + perm_failed + trans_failed;
+    println!(
+        "done: {saved} saved, {skipped} already present, {total_failed} failed ({perm_failed} permanent logged, {trans_failed} transient)"
+    );
+    if failed + trans_failed > 0 {
+        return Err(format!(
+            "{day}: {} filing(s) failed transiently after retries",
+            failed + trans_failed
+        ));
+    }
     Ok(())
 }
 
@@ -622,15 +701,18 @@ fn daily_one(client: &EdgarClient, args: &DailyArgs, day: Date, kind: Kind) -> R
 const DOWNLOAD_THREADS: usize = 6;
 
 /// Saves every `(accession, url)` with `save`, on [`DOWNLOAD_THREADS`]
-/// threads. Returns (saved, failed). Order of the printed lines may vary.
+/// threads. Returns `(saved, permanent_failed, transient_failed)`.
 fn download_all(
     todo: &[(String, String)],
-    save: impl Fn(&str) -> Result<Saved, String> + Sync,
-) -> (usize, usize) {
+    day: Date,
+    kind_label: &str,
+    save: impl Fn(&str) -> Result<Saved, SaveErr> + Sync,
+) -> (usize, usize, usize) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
     let saved = AtomicUsize::new(0);
-    let failed = AtomicUsize::new(0);
+    let perm_failed = AtomicUsize::new(0);
+    let trans_failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..DOWNLOAD_THREADS.min(todo.len()) {
             scope.spawn(|| loop {
@@ -649,17 +731,27 @@ fn download_all(
                     }
                     Ok(Saved::NoOwnershipXml(msg)) => {
                         eprintln!("  {msg}");
-                        failed.fetch_add(1, Ordering::Relaxed);
+                        log_permanent_failure(day, kind_label, accession, &msg, url);
+                        perm_failed.fetch_add(1, Ordering::Relaxed);
                     }
-                    Err(e) => {
+                    Err(SaveErr::Permanent(e)) => {
+                        eprintln!("  {accession}: {e} (permanent; logged)");
+                        log_permanent_failure(day, kind_label, accession, &e, url);
+                        perm_failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(SaveErr::Transient(e)) => {
                         eprintln!("  {accession}: {e}");
-                        failed.fetch_add(1, Ordering::Relaxed);
+                        trans_failed.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             });
         }
     });
-    (saved.into_inner(), failed.into_inner())
+    (
+        saved.into_inner(),
+        perm_failed.into_inner(),
+        trans_failed.into_inner(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -675,6 +767,87 @@ pub fn daily_proxy(args: &[String]) -> Result<(), String> {
     each_day(&args, |day| daily_proxy_one(&client, &args, day))
 }
 
+/// `oe daily-delistings <YYYY-MM-DD> [--to <YYYY-MM-DD>] [--include-8k]`:
+/// reads the EDGAR daily index for Form 25 / 25-NSE / Form 15 delisting and
+/// deregistration notices (and optionally 8-K `.hdr.sgml` headers for Items
+/// 3.01 delisting notice and 1.03 bankruptcy) and stores them in `delisting`.
+#[cfg(feature = "db")]
+pub fn daily_delistings(argv: &[String]) -> Result<(), String> {
+    let mut from: Option<Date> = None;
+    let mut to: Option<Date> = None;
+    let mut include_8k = false;
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--to" => {
+                let s = it.next().ok_or("--to needs YYYY-MM-DD")?;
+                to = Some(s.parse().map_err(|_| format!("invalid --to date {s:?}"))?);
+            }
+            "--include-8k" => include_8k = true,
+            s if s.starts_with('-') => return Err(format!("unexpected argument {s:?}")),
+            s if from.is_none() => {
+                from = Some(s.parse().map_err(|_| format!("invalid date {s:?}"))?);
+            }
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    let from = from.ok_or("daily-delistings needs a date YYYY-MM-DD")?;
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut db = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let client = client()?;
+    let mut total_added = 0u64;
+    each_day_between(from, to, |day| {
+        let index = fetch_daily_index(&client, day)?;
+        let mut rows: Vec<oe_store::DelistingRow> = Vec::new();
+        for entry in index.unique_filings(oe_store::DELISTING_FORMS) {
+            if let Some(acc) = entry.accession() {
+                rows.push(oe_store::DelistingRow {
+                    issuer_cik: entry.cik as i64,
+                    known_on: entry.date_filed.to_string(),
+                    form: entry.form.clone(),
+                    accession: acc.to_string(),
+                    item: String::new(),
+                });
+            }
+        }
+        if include_8k {
+            for entry in index.unique_filings(&["8-K", "8-K/A"]) {
+                let Some(acc) = entry.accession() else {
+                    continue;
+                };
+                let hdr_url = format!(
+                    "{}{acc}.hdr.sgml",
+                    filing_folder_url(entry.cik, &acc.replace('-', ""))
+                );
+                let Ok(text) = get_text_retry(&client, &hdr_url) else {
+                    continue;
+                };
+                for item in oe_edgar::extract_8k_items(&text) {
+                    if oe_store::DELISTING_8K_ITEMS.contains(&item.as_str()) {
+                        rows.push(oe_store::DelistingRow {
+                            issuer_cik: entry.cik as i64,
+                            known_on: entry.date_filed.to_string(),
+                            form: entry.form.clone(),
+                            accession: acc.to_string(),
+                            item,
+                        });
+                    }
+                }
+            }
+        }
+        let added = oe_store::load_delistings(&mut db, &rows).map_err(|e| e.to_string())?;
+        total_added += added;
+        println!(
+            "{day}: {} delisting/bankruptcy filing(s), {added} new",
+            rows.len()
+        );
+        Ok(())
+    })?;
+    println!("total new delisting rows stored: {total_added}");
+    Ok(())
+}
+
 fn daily_proxy_one(client: &EdgarClient, args: &DailyArgs, day: Date) -> Result<(), String> {
     let index = fetch_daily_index(client, day)?;
     let filings = index.unique_filings(oe_events::proxy_contest::CONTEST_FORMS);
@@ -686,29 +859,47 @@ fn daily_proxy_one(client: &EdgarClient, args: &DailyArgs, day: Date) -> Result<
     );
 
     let mut known = saved_accessions(&args.out);
-    let (mut saved, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+    let (mut saved, mut skipped, mut perm_failed, mut trans_failed) =
+        (0usize, 0usize, 0usize, 0usize);
     for entry in filings.into_iter().take(args.limit.unwrap_or(usize::MAX)) {
         let Some(accession) = entry.accession() else {
-            failed += 1;
+            trans_failed += 1;
             continue;
         };
         if known.contains(accession) {
             skipped += 1;
             continue;
         }
+        let url = format!(
+            "{}{accession}.hdr.sgml",
+            filing_folder_url(entry.cik, &accession.replace('-', ""))
+        );
         match save_proxy_header(client, entry.cik, accession, &args.out) {
             Ok((line, _)) => {
                 println!("  {line}");
                 saved += 1;
                 known.insert(accession.to_string());
             }
-            Err(e) => {
+            Err(SaveErr::Permanent(e)) => {
+                eprintln!("  {accession}: {e} (permanent; logged)");
+                log_permanent_failure(day, "proxy", accession, &e, &url);
+                perm_failed += 1;
+            }
+            Err(SaveErr::Transient(e)) => {
                 eprintln!("  {accession}: {e}");
-                failed += 1;
+                trans_failed += 1;
             }
         }
     }
-    println!("done: {saved} saved, {skipped} already present, {failed} failed");
+    println!(
+        "done: {saved} saved, {skipped} already present, {} failed ({perm_failed} permanent logged, {trans_failed} transient)",
+        perm_failed + trans_failed
+    );
+    if trans_failed > 0 {
+        return Err(format!(
+            "{day}: {trans_failed} proxy header(s) failed transiently after retries"
+        ));
+    }
     Ok(())
 }
 
@@ -720,21 +911,26 @@ fn save_proxy_header(
     cik: u64,
     accession: &str,
     root: &Path,
-) -> Result<(String, PathBuf), String> {
+) -> Result<(String, PathBuf), SaveErr> {
     let url = format!(
         "{}{accession}.hdr.sgml",
         filing_folder_url(cik, &accession.replace('-', ""))
     );
-    let text = client.get_text(&url).map_err(|e| e.to_string())?;
-    let h = oe_edgar::parse_header_sgml(&text).map_err(|e| e.to_string())?;
+    let text = get_text_retry(client, &url).map_err(|e| match e {
+        EdgarError::Status { code: 404, .. } => SaveErr::Permanent(e.to_string()),
+        other => SaveErr::Transient(other.to_string()),
+    })?;
+    let h = oe_edgar::parse_header_sgml(&text).map_err(|e| SaveErr::Transient(e.to_string()))?;
     let subject = h
         .subject
         .as_ref()
-        .ok_or("the header names no subject company")?;
+        .ok_or_else(|| SaveErr::Permanent("the header names no subject company".into()))?;
     let dir = root.join(subject.cik.to_string());
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| SaveErr::Transient(format!("{}: {e}", dir.display())))?;
     let path = dir.join(format!("{accession}.hdr.sgml"));
-    std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::write(&path, &text)
+        .map_err(|e| SaveErr::Transient(format!("{}: {e}", path.display())))?;
     let filers: Vec<&str> = h.filed_by.iter().map(|p| p.name.as_str()).collect();
     let line = format!(
         "{accession}  {:<8} {:<34.34} filed by {}",
@@ -1022,7 +1218,11 @@ fn save_feed_entry(
             eprintln!("  {msg}");
             (true, None)
         }
-        Err(e) => {
+        Err(SaveErr::Permanent(e)) => {
+            eprintln!("  {}: {e}", entry.accession);
+            (true, None)
+        }
+        Err(SaveErr::Transient(e)) => {
             eprintln!("  {}: {e}", entry.accession);
             (false, None)
         }
@@ -1285,10 +1485,11 @@ mod tests {
             .map(|i| (format!("acc-{i}"), format!("url-{i}")))
             .collect();
         let seen = Mutex::new(Vec::new());
-        let (saved, failed) = download_all(&todo, |url| {
+        let day = Date::from_ymd(2026, 11, 20).unwrap();
+        let (saved, perm_failed, trans_failed) = download_all(&todo, day, "test", |url| {
             seen.lock().unwrap().push(url.to_string());
             if url.ends_with('7') {
-                Err("boom".into())
+                Err(SaveErr::Transient("boom".into()))
             } else {
                 Ok(Saved::Parsed(url.to_string(), None))
             }
@@ -1297,9 +1498,12 @@ mod tests {
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), 50, "every item, once");
-        // url-7, url-17, url-27, url-37, url-47 fail.
-        assert_eq!((saved, failed), (45, 5));
-        assert_eq!(download_all(&[], |_| unreachable!()), (0, 0));
+        // url-7, url-17, url-27, url-37, url-47 fail transiently.
+        assert_eq!((saved, perm_failed, trans_failed), (45, 0, 5));
+        assert_eq!(
+            download_all(&[], day, "test", |_| unreachable!()),
+            (0, 0, 0)
+        );
     }
 
     #[test]

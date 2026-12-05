@@ -43,37 +43,12 @@ pub struct Fact {
 /// All contexts in the document, by id.
 pub fn contexts(html: &str) -> HashMap<String, Context> {
     let mut out = HashMap::new();
-    let mut from = 0;
-    while let Some(rel) = html[from..].find("context id=\"") {
-        let at = from + rel;
-        from = at + 1;
-        // Must be a start tag: `<xbrli:context id=` or `<context id=`.
-        let before = &html[..at];
-        let prefix_len = if before.ends_with("<xbrli:") {
-            7
-        } else if before.ends_with('<') {
-            1
-        } else {
-            continue;
-        };
-        let id_start = at + "context id=\"".len();
-        let Some(id_len) = html[id_start..].find('"') else {
-            continue;
-        };
-        let id = &html[id_start..id_start + id_len];
-        let close = if prefix_len == 7 {
-            "</xbrli:context>"
-        } else {
-            "</context>"
-        };
-        let Some(end_rel) = html[id_start..].find(close) else {
-            continue;
-        };
-        let body = &html[id_start..id_start + end_rel];
+    for (id, _open_at, body_start, body_end, _close_end) in iter_contexts(html) {
+        let body = &html[body_start..body_end];
         out.insert(
-            id.to_string(),
+            id.clone(),
             Context {
-                id: id.to_string(),
+                id,
                 arrangement: member(body, "ecd:TradingArrAxis"),
                 individual: member(body, "ecd:IndividualAxis"),
                 end: tag_text(body, "endDate>")
@@ -85,16 +60,61 @@ pub fn contexts(html: &str) -> HashMap<String, Context> {
     out
 }
 
-/// The text of an `explicitMember` for a dimension.
+/// Scans `<xbrli:context ...>...</xbrli:context>` and `<context ...>...</context>`
+/// elements regardless of attribute order, whitespace, or quote style.
+fn iter_contexts(html: &str) -> Vec<(String, usize, usize, usize, usize)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(rel) = html[from..].find("context") {
+        let at = from + rel;
+        from = at + 7;
+        let before = &html[..at];
+        let (open_at, close) = if before.ends_with("<xbrli:") {
+            (at - 7, "</xbrli:context>")
+        } else if before.ends_with('<') {
+            (at - 1, "</context>")
+        } else {
+            continue;
+        };
+        match html[at + 7..].chars().next() {
+            Some(c) if c.is_whitespace() || c == '>' => {}
+            _ => continue,
+        }
+        let Some(tag_len) = tag_end(&html[open_at..]).map(|i| i + 1) else {
+            continue;
+        };
+        let tag = &html[open_at..open_at + tag_len];
+        let Some(id) = attr(tag, "id") else {
+            continue;
+        };
+        let body_start = open_at + tag_len;
+        let Some(end_rel) = html[body_start..].find(close) else {
+            continue;
+        };
+        let body_end = body_start + end_rel;
+        found.push((id, open_at, body_start, body_end, body_end + close.len()));
+    }
+    found
+}
+
+/// The text of an `explicitMember` for a dimension (quote- and whitespace-aware).
 fn member(body: &str, dimension: &str) -> Option<String> {
-    let needle = format!("dimension=\"{dimension}\"");
-    let at = body.find(&needle)? + needle.len();
-    let rest = &body[at..];
-    let gt = rest.find('>')?;
-    let rest = &rest[gt + 1..];
-    let lt = rest.find('<')?;
-    let value = rest[..lt].trim();
-    (!value.is_empty()).then(|| value.to_string())
+    let mut from = 0;
+    while let Some(rel) = body[from..].find('<') {
+        let start = from + rel;
+        from = start + 1;
+        let Some(tag_len) = tag_end(&body[start..]).map(|i| i + 1) else {
+            continue;
+        };
+        let tag = &body[start..start + tag_len];
+        if attr(tag, "dimension").as_deref() == Some(dimension) {
+            let rest = &body[start + tag_len..];
+            let lt = rest.find('<')?;
+            let value = rest[..lt].trim();
+            return (!value.is_empty()).then(|| value.to_string());
+        }
+    }
+    None
 }
 
 /// The text after the first `marker` (for example `endDate>`) up to the next `<`.
@@ -204,38 +224,58 @@ pub fn fact_spans(html: &str, wanted: impl Fn(&str) -> bool) -> Vec<(usize, usiz
 /// The byte range of each `<xbrli:context>` (or `<context>`) element, by id.
 pub fn context_spans(html: &str) -> HashMap<String, (usize, usize)> {
     let mut out = HashMap::new();
-    let mut from = 0;
-    while let Some(rel) = html[from..].find("context id=\"") {
-        let at = from + rel;
-        from = at + 1;
-        let before = &html[..at];
-        let (open_at, close) = if before.ends_with("<xbrli:") {
-            (at - 7, "</xbrli:context>")
-        } else if before.ends_with('<') {
-            (at - 1, "</context>")
-        } else {
-            continue;
-        };
-        let id_start = at + "context id=\"".len();
-        let Some(id_len) = html[id_start..].find('"') else {
-            continue;
-        };
-        let Some(end_rel) = html[id_start..].find(close) else {
-            continue;
-        };
-        let id = html[id_start..id_start + id_len].to_string();
+    for (id, open_at, _body_start, _body_end, close_end) in iter_contexts(html) {
         // The last one wins, as in [`contexts`].
-        out.insert(id, (open_at, id_start + end_rel + close.len()));
+        out.insert(id, (open_at, close_end));
     }
     out
 }
 
-/// The value of ` name="..."` in a tag.
-fn attr(tag: &str, name: &str) -> Option<String> {
-    let needle = format!(" {name}=\"");
-    let at = tag.find(&needle)? + needle.len();
-    let len = tag[at..].find('"')?;
-    Some(decode_entities(&tag[at..at + len]))
+/// The value of an attribute in a start tag, handling any ASCII whitespace
+/// (spaces, tabs, newlines) around names and `=` and both `"` and `'` quotes.
+fn attr(tag: &str, wanted: &str) -> Option<String> {
+    // Strip leading `<` and trailing `>` / `/>`, then skip the element name.
+    let inner = tag
+        .strip_prefix('<')?
+        .trim_end_matches('>')
+        .trim_end_matches('/');
+    let mut rest = inner.trim_start();
+    let name_end = rest.find(char::is_whitespace)?;
+    rest = &rest[name_end..];
+
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return None;
+        }
+        let attr_end = rest
+            .find(|c: char| c.is_whitespace() || c == '=')
+            .unwrap_or(rest.len());
+        let attr_name = &rest[..attr_end];
+        rest = rest[attr_end..].trim_start();
+        if let Some(after_eq) = rest.strip_prefix('=') {
+            rest = after_eq.trim_start();
+            let quote = rest.chars().next()?;
+            if quote == '"' || quote == '\'' {
+                let after_q = &rest[1..];
+                let val_end = after_q.find(quote)?;
+                let val = &after_q[..val_end];
+                if attr_name == wanted {
+                    return Some(decode_entities(val));
+                }
+                rest = &after_q[val_end + 1..];
+            } else {
+                let val_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let val = &rest[..val_end];
+                if attr_name == wanted {
+                    return Some(decode_entities(val));
+                }
+                rest = &rest[val_end..];
+            }
+        } else {
+            // Valueless boolean attribute; move on.
+        }
+    }
 }
 
 /// Length of the content of an element, up to its matching close tag, with
@@ -369,6 +409,26 @@ mod tests {
             "On August 6, 2026, Jane terminated it. Second paragraph & more."
         );
         assert_eq!(f[1].text, "August 6, 2026");
+    }
+
+    #[test]
+    fn handles_single_quotes_newlines_and_reordered_context_attributes() {
+        let html = "<xbrli:context\n  xmlns:xbrli='http://www.xbrl.org/2003/instance'\n  id = 'c-sq'>\
+            <xbrli:entity><xbrli:segment>\
+            <xbrldi:explicitMember\n dimension='ecd:IndividualAxis'>co:JaneMember</xbrldi:explicitMember>\
+            </xbrli:segment></xbrli:entity>\
+            <xbrli:period><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period>\
+            </xbrli:context>\
+            <ix:nonNumeric\n  contextRef='c-sq'\n  name = 'ecd:TrdArrIndName'>Jane Doe</ix:nonNumeric>";
+        let ctx = contexts(html);
+        let c = ctx.get("c-sq").expect("context parsed");
+        assert_eq!(c.individual.as_deref(), Some("co:JaneMember"));
+        assert_eq!(c.end, Date::from_ymd(2026, 9, 30));
+        assert!(context_spans(html).contains_key("c-sq"));
+        let f = facts(html, |n| n.starts_with("ecd:"));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].text, "Jane Doe");
+        assert_eq!(f[0].context_ref, "c-sq");
     }
 
     #[test]

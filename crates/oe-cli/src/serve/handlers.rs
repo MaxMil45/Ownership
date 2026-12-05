@@ -1,0 +1,1162 @@
+//! API route handlers and database worker state.
+
+use super::auth::{app_link, Config};
+use super::http::{is_date, query_params, Request, Response};
+use super::json::*;
+use super::{CACHE_FOR, LOOKUP_LIMIT, MAX_CACHE_ENTRIES, MAX_NAME};
+use oe_alerts::render::{json_number, json_string};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+/// The `/v1/events` filter from the query string, checked.
+pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
+    let params = query_params(query)?;
+    let mut f = oe_store::EventFilter {
+        limit: 50,
+        ..Default::default()
+    };
+    for (k, v) in &params {
+        let v = v.trim();
+        if v.is_empty() {
+            continue;
+        }
+        match k.as_str() {
+            "since" | "until" => {
+                if !is_date(v) {
+                    return Err(format!("{k} must be a date YYYY-MM-DD"));
+                }
+                if k == "since" {
+                    f.since = Some(v.to_string());
+                } else {
+                    f.until = Some(v.to_string());
+                }
+            }
+            "rule" => {
+                if v.len() > 60
+                    || !v.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"._@".contains(&b)
+                    })
+                {
+                    return Err(
+                        "rule must look like insider.cluster_buy or insider.cluster_buy@1".into(),
+                    );
+                }
+                f.rule = Some(v.to_string());
+            }
+            "ticker" => {
+                if v.len() > 12
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                {
+                    return Err("ticker must be letters, digits, '.' or '-'".into());
+                }
+                f.ticker = Some(v.to_string());
+            }
+            "cik" => f.issuer_cik = Some(v.parse().map_err(|_| "cik must be a number")?),
+            "investor" => {
+                if v.len() > 200 || v.chars().any(char::is_control) {
+                    return Err(
+                        "investor must be a valid registry id such as inv:cik:1067983".into(),
+                    );
+                }
+                f.investor_id = Some(v.to_string());
+            }
+            "min_amount" => {
+                let m: f64 = v.parse().map_err(|_| "min_amount must be a number")?;
+                if !m.is_finite() {
+                    return Err("min_amount must be a number".into());
+                }
+                f.min_amount = Some(m);
+            }
+            "q" => {
+                if v.chars().count() > 100 {
+                    return Err("q must be at most 100 characters".into());
+                }
+                f.text = Some(v.to_string());
+            }
+            "limit" => {
+                f.limit = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=500).contains(n))
+                    .ok_or("limit must be 1 to 500")?
+            }
+            "offset" => {
+                f.offset = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (0..=1_000_000).contains(n))
+                    .ok_or("offset must be 0 to 1000000")?
+            }
+            other => return Err(format!("unknown parameter {other:?}")),
+        }
+    }
+    Ok(f)
+}
+
+pub(crate) struct Shared {
+    pub(crate) cfg: Config,
+    pub(crate) database_url: Option<String>,
+    pub(crate) cache: Mutex<HashMap<String, (Instant, String)>>,
+    pub(crate) login_codes: Mutex<Vec<String>>,
+}
+
+pub(crate) struct Worker {
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) client: Option<oe_store::Client>,
+}
+
+impl Worker {
+    fn db(&mut self) -> Result<&mut oe_store::Client, Response> {
+        if self.client.as_mut().is_some_and(|c| c.is_closed()) {
+            self.client = None;
+        }
+        if self.client.is_none() {
+            let url = self
+                .shared
+                .database_url
+                .as_deref()
+                .ok_or_else(|| Response::error(503, "DATABASE_URL is not set"))?;
+            self.client = Some(
+                oe_store::connect(url)
+                    .map_err(|_| Response::error(503, "the database is not reachable"))?,
+            );
+        }
+        Ok(self.client.as_mut().expect("connected above"))
+    }
+
+    pub(crate) fn cached(
+        &mut self,
+        key: &str,
+        make: impl FnOnce(&mut oe_store::Client) -> Result<String, oe_store::StoreError>,
+    ) -> Response {
+        {
+            let guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, body)) = guard.get(key) {
+                if at.elapsed() < CACHE_FOR {
+                    return Response::json(200, body.clone());
+                }
+            }
+        }
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match make(client) {
+            Ok(body) => {
+                let mut guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
+                if guard.len() >= MAX_CACHE_ENTRIES && !guard.contains_key(key) {
+                    if let Some(oldest_key) = guard
+                        .iter()
+                        .min_by_key(|(_, (at, _))| *at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest_key);
+                    }
+                }
+                guard.insert(key.to_string(), (Instant::now(), body.clone()));
+                Response::json(200, body)
+            }
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn store_error(&mut self, e: oe_store::StoreError) -> Response {
+        // A broken connection is made again on the next request.
+        self.client = None;
+        eprintln!("database error: {e}");
+        Response::error(500, "database error (see the oe serve window)")
+    }
+
+    pub(crate) fn route(&mut self, req: &Request) -> Response {
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/v1/health") => Response::json(
+                200,
+                format!(
+                    "{{\"ok\":true,\"service\":\"ownership-engine\",\"version\":{}}}",
+                    json_string(env!("CARGO_PKG_VERSION"))
+                ),
+            ),
+            ("POST", "/v1/lookup") => self.lookup(req),
+            ("GET", "/v1/app-link") => app_link(&self.shared),
+            ("GET", "/v1/status") => {
+                self.cached("status", |c| oe_store::status(c).map(status_json))
+            }
+            ("GET", "/v1/flow") => self.cached("flow", |c| {
+                oe_store::flow_by_day(c).map(|(days, left)| flow_json(&days, left))
+            }),
+            ("GET", "/v1/events") => self.events(req),
+            ("GET", "/v1/company") => self.company(req),
+            ("GET", "/v1/companies") => self.companies(req),
+            ("GET", "/v1/trades") => self.trades(req),
+            ("GET", "/v1/history") => self.cached("history", |c| {
+                let st = oe_store::price_status(c)?;
+                let groups = oe_store::outcome_summary(c)?;
+                Ok(history_json(&st, &groups))
+            }),
+            ("GET", "/v1/history/insiders") => self.history_insiders(req),
+            ("GET", "/v1/history/extremes") => self.history_extremes(req),
+            ("GET", "/v1/history/outcomes") => self.history_outcomes(req),
+            ("GET", "/v1/prices") => self.prices(req),
+            ("GET", "/v1/holdings/fund") => self.holdings_fund(req),
+            ("GET", "/v1/holdings/company") => self.holdings_company(req),
+            ("GET", "/v1/holdings/periods") => self.holdings_periods(),
+            ("GET", "/v1/holders") => self.holders(req),
+            ("GET", "/v1/investor") => self.investor(req),
+            ("GET", "/v1/investor/card") => self.investor_card(req),
+            ("GET", "/v1/investor/notices") => self.investor_notices(req),
+            ("GET", "/v1/review") => self.review(req),
+            ("GET", "/v1/holdings/profile") => self.holdings_profile(req),
+            ("GET", "/v1/holdings/family") => self.holdings_family(req),
+            ("GET", "/v1/funds/company") => self.funds_company(req),
+            ("GET", "/v1/funds/series") => self.funds_series(req),
+            ("GET", "/v1/funds/search") => self.funds_search(req),
+            ("GET", "/v1/holdings/changes") => self.holdings_changes(req),
+            ("GET", "/v1/officials/trades") => self.official_trades(req),
+            ("GET", "/v1/officials/active") => self.officials_active(req),
+            ("GET", "/v1/studies") => {
+                let client = match self.db() {
+                    Ok(c) => c,
+                    Err(r) => return r,
+                };
+                match crate::studyjson::studies_json(client) {
+                    Ok(body) => Response::json(200, body),
+                    Err(e) => self.store_error(e),
+                }
+            }
+            ("GET", "/v1/studies/cases") => self.study_cases(req),
+            ("GET", "/v1/studies/figures.csv") => self.study_csv(req, false),
+            ("GET", "/v1/studies/cases.csv") => self.study_csv(req, true),
+            ("GET", "/v1/models") => self.models_list(),
+            ("GET", "/v1/models/run") => self.model_run(req),
+            ("GET", "/v1/models/score") => self.model_scores(req),
+            ("GET", "/v1/events/counts") => {
+                let client = match self.db() {
+                    Ok(c) => c,
+                    Err(r) => return r,
+                };
+                match oe_store::event_counts(client) {
+                    Ok(rows) => Response::json(200, counts_json(&rows)),
+                    Err(e) => self.store_error(e),
+                }
+            }
+            (
+                _,
+                "/v1/lookup"
+                | "/v1/app-link"
+                | "/v1/status"
+                | "/v1/flow"
+                | "/v1/health"
+                | "/v1/events"
+                | "/v1/events/counts"
+                | "/v1/company"
+                | "/v1/companies"
+                | "/v1/trades"
+                | "/v1/history"
+                | "/v1/history/insiders"
+                | "/v1/history/extremes"
+                | "/v1/history/outcomes"
+                | "/v1/prices"
+                | "/v1/holdings/fund"
+                | "/v1/holdings/company"
+                | "/v1/holdings/periods"
+                | "/v1/holders"
+                | "/v1/investor"
+                | "/v1/investor/card"
+                | "/v1/investor/notices"
+                | "/v1/review"
+                | "/v1/holdings/profile"
+                | "/v1/holdings/family"
+                | "/v1/funds/company"
+                | "/v1/funds/series"
+                | "/v1/funds/search"
+                | "/v1/holdings/changes"
+                | "/v1/officials/trades"
+                | "/v1/officials/active"
+                | "/v1/studies"
+                | "/v1/studies/cases"
+                | "/v1/studies/figures.csv"
+                | "/v1/studies/cases.csv"
+                | "/v1/models"
+                | "/v1/models/run"
+                | "/v1/models/score",
+            ) => Response::error(405, "method not allowed"),
+            _ => Response::error(404, "no such endpoint"),
+        }
+    }
+
+    fn events(&mut self, req: &Request) -> Response {
+        let mut filter = match event_filter(&req.query) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        if let Some(raw) = filter.investor_id.clone() {
+            match oe_store::resolve_investor(client, &raw) {
+                Ok(Some((canonical, _))) => filter.investor_id = Some(canonical),
+                Ok(None) => {}
+                Err(e) => return self.store_error(e),
+            }
+        }
+        match oe_store::query_events(client, &filter) {
+            Ok(page) => Response::json(
+                200,
+                format!(
+                    "{{\"total\":{},\"limit\":{},\"offset\":{},\"built_at\":{},\"events\":[{}]}}",
+                    page.total,
+                    filter.limit,
+                    filter.offset,
+                    opt_str(page.built_at.as_deref()),
+                    page.events.join(",")
+                ),
+            ),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn company(&mut self, req: &Request) -> Response {
+        let cik = match query_params(&req.query) {
+            Ok(p) => p.get("cik").and_then(|c| c.trim().parse::<i64>().ok()),
+            Err(_) => None,
+        };
+        let Some(cik) = cik.filter(|c| *c > 0) else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company(client, cik) {
+            Ok(Some(c)) => Response::json(200, company_json(&c)),
+            Ok(None) => Response::error(404, "no Form 3/4/5 filing names this company"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn trades(&mut self, req: &Request) -> Response {
+        let params = query_params(&req.query).unwrap_or_default();
+        let num = |k: &str| {
+            params
+                .get(k)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .filter(|c| *c > 0)
+        };
+        let of = match (num("cik"), num("owner")) {
+            (Some(c), None) => oe_store::TradesOf::Issuer(c),
+            (None, Some(o)) => oe_store::TradesOf::Owner(o),
+            _ => {
+                return Response::error(400, "expected ?cik=<company CIK> or ?owner=<insider CIK>")
+            }
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::trade_marks(client, of) {
+            Ok(marks) => Response::json(200, marks_json(&marks)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// The study id of `?id=`, only one `oe study --list` knows.
+    fn study_id(req: &Request) -> Result<String, Response> {
+        let p = query_params(&req.query).unwrap_or_default();
+        p.get("id")
+            .and_then(|id| oe_store::STUDIES.iter().find(|d| d.id() == *id))
+            .map(|d| d.id())
+            .ok_or_else(|| Response::error(400, "expected ?id=<study id> (see /v1/studies)"))
+    }
+
+    fn study_cases(&mut self, req: &Request) -> Response {
+        let id = match Self::study_id(req) {
+            Ok(id) => id,
+            Err(r) => return r,
+        };
+        let p = query_params(&req.query).unwrap_or_default();
+        let word = |k: &str| {
+            p.get(k).filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 40
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        };
+        let num = |k: &str, default: i64, max: i64| {
+            p.get(k)
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(default)
+                .clamp(0, max)
+        };
+        let (limit, offset) = (num("limit", 50, 200).max(1), num("offset", 0, 10_000_000));
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match crate::studyjson::cases_json(
+            client,
+            &id,
+            word("group").map(String::as_str),
+            word("status").map(String::as_str),
+            limit,
+            offset,
+        ) {
+            Ok(body) => Response::json(200, body),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn study_csv(&mut self, req: &Request, cases: bool) -> Response {
+        let id = match Self::study_id(req) {
+            Ok(id) => id,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match crate::studyjson::csv(client, &id, cases) {
+            Ok(Some(text)) => Response {
+                status: 200,
+                content_type: "text/csv; charset=utf-8",
+                body: text.into_bytes(),
+                headers: Vec::new(),
+            }
+            .with(
+                "Content-Disposition",
+                format!(
+                    "attachment; filename=\"{}-{}.csv\"",
+                    id.replace('@', ".v"),
+                    if cases { "cases" } else { "figures" }
+                ),
+            ),
+            Ok(None) => Response::error(404, "this study has not been run (oe study <name>)"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn history_insiders(&mut self, req: &Request) -> Response {
+        let p = query_params(&req.query).unwrap_or_default();
+        let best = p.get("best").map(|v| v != "0").unwrap_or(true);
+        // Require at least 10 measured buys (and >= 6 distinct months inside
+        // `insider_records`) to avoid winner's-curse micro-samples.
+        let min = p
+            .get("min")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(10)
+            .clamp(10, 100);
+        let limit = p
+            .get("limit")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(25)
+            .clamp(1, 200);
+        let key = format!("insiders|{best}|{min}|{limit}");
+        self.cached(&key, |c| {
+            oe_store::insider_records(c, min, limit, best).map(|r| records_json(&r))
+        })
+    }
+
+    fn history_extremes(&mut self, req: &Request) -> Response {
+        let p = query_params(&req.query).unwrap_or_default();
+        let family = p.get("family").cloned().unwrap_or_default();
+        let ok = !family.is_empty()
+            && family.len() <= 60
+            && family
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b"._".contains(&b));
+        if !ok {
+            return Response::error(
+                400,
+                "expected ?family=insider.cluster_buy (or insider.buy, ...)",
+            );
+        }
+        let best = p.get("best").map(|v| v != "0").unwrap_or(true);
+        let limit = p
+            .get("limit")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(10)
+            .clamp(1, 100);
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let of = oe_store::OutcomesOf::Extremes {
+            family,
+            best,
+            limit,
+        };
+        match oe_store::outcomes(client, &of) {
+            Ok(rows) => Response::json(200, outcomes_json(&rows)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn history_outcomes(&mut self, req: &Request) -> Response {
+        let p = query_params(&req.query).unwrap_or_default();
+        let num = |k: &str| {
+            p.get(k)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .filter(|c| *c > 0)
+        };
+        let of = match (num("owner"), num("cik")) {
+            (Some(o), None) => oe_store::OutcomesOf::Owner(o),
+            (None, Some(c)) => oe_store::OutcomesOf::Issuer(c),
+            _ => {
+                return Response::error(400, "expected ?owner=<insider CIK> or ?cik=<company CIK>")
+            }
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::outcomes(client, &of) {
+            Ok(rows) => Response::json(200, outcomes_json(&rows)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn official_trades(&mut self, req: &Request) -> Response {
+        let p = query_params(&req.query).unwrap_or_default();
+        let bioguide = p
+            .get("bioguide")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if bioguide
+            .as_ref()
+            .is_some_and(|b| b.len() > 10 || !b.bytes().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return Response::error(400, "bioguide must look like P000197");
+        }
+        let ticker = p
+            .get("ticker")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if ticker.as_ref().is_some_and(|t| {
+            t.len() > 12
+                || !t
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+        }) {
+            return Response::error(400, "ticker must be letters, digits, '.' or '-'");
+        }
+        let side = match p.get("side").map(String::as_str) {
+            None | Some("") => None,
+            Some(s @ ("buy" | "sale")) => Some(s.to_string()),
+            Some(_) => return Response::error(400, "side must be buy or sale"),
+        };
+        let since = p
+            .get("since")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if since.as_ref().is_some_and(|d| !is_date(d)) {
+            return Response::error(400, "since must be a date YYYY-MM-DD");
+        }
+        let f = oe_store::OfficialTradeFilter {
+            bioguide,
+            ticker,
+            issuer_cik: p.get("cik").and_then(|v| v.parse().ok()),
+            side,
+            since,
+            limit: p
+                .get("limit")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(50)
+                .clamp(1, 500),
+            offset: p
+                .get("offset")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0)
+                .clamp(0, 1_000_000),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::official_trades(client, &f) {
+            Ok((total, rows)) => Response::json(200, official_trades_json(total, &f, &rows)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn officials_active(&mut self, req: &Request) -> Response {
+        let p = query_params(&req.query).unwrap_or_default();
+        let since = p
+            .get("since")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if since.as_ref().is_some_and(|d| !is_date(d)) {
+            return Response::error(400, "since must be a date YYYY-MM-DD");
+        }
+        let limit = p
+            .get("limit")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(25)
+            .clamp(1, 200);
+        let key = format!("active|{}|{limit}", since.as_deref().unwrap_or(""));
+        self.cached(&key, |c| {
+            oe_store::member_activity(c, since.as_deref(), limit).map(|rows| activity_json(&rows))
+        })
+    }
+
+    fn prices(&mut self, req: &Request) -> Response {
+        let cik = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("cik").and_then(|v| v.trim().parse::<i64>().ok()))
+            .filter(|c| *c > 0);
+        let Some(cik) = cik else {
+            return Response::error(400, "expected ?cik=<company CIK>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::prices_for(client, cik) {
+            Ok(Some((symbol, days))) => {
+                let items: Vec<String> = days
+                    .iter()
+                    .map(|(d, c)| format!("[{},{}]", json_string(d), json_number(Some(*c))))
+                    .collect();
+                Response::json(
+                    200,
+                    format!(
+                        "{{\"symbol\":{},\"source\":\"stooq\",\"adjusted\":true,\"days\":[{}]}}",
+                        json_string(&symbol),
+                        items.join(",")
+                    ),
+                )
+            }
+            Ok(None) => Response::json(200, "{\"symbol\":null,\"days\":[]}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (required), `period=YYYY-MM-DD`, `limit=1..500` (default 100).
+    fn holdings_args(req: &Request) -> Result<(i64, Option<String>, i64), Response> {
+        let p = query_params(&req.query).map_err(|m| Response::error(400, m))?;
+        let cik = p
+            .get("cik")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0)
+            .ok_or_else(|| Response::error(400, "expected ?cik=<CIK>"))?;
+        let period = match p.get("period").map(|v| v.trim()) {
+            None | Some("") => None,
+            Some(v) if is_date(v) => Some(v.to_string()),
+            Some(_) => return Err(Response::error(400, "period must be YYYY-MM-DD")),
+        };
+        let limit = match p.get("limit") {
+            None => 100,
+            Some(v) => match v.trim().parse::<i64>() {
+                Ok(n) if (1..=500).contains(&n) => n,
+                _ => return Err(Response::error(400, "limit must be 1 to 500")),
+            },
+        };
+        Ok((cik, period, limit))
+    }
+
+    fn holdings_fund(&mut self, req: &Request) -> Response {
+        let (cik, period, limit) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::manager_holdings(client, cik, period.as_deref(), limit) {
+            Ok(Some(m)) => Response::json(200, manager_holdings_json(&m)),
+            Ok(None) => Response::json(200, "{\"fund\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn holdings_company(&mut self, req: &Request) -> Response {
+        let (cik, period, limit) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_holders(client, cik, period.as_deref(), limit) {
+            Ok(Some(h)) => Response::json(200, company_holders_json(&h)),
+            Ok(None) => Response::json(200, "{\"holders\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the company): its ownership changes, quarter by quarter.
+    fn holdings_changes(&mut self, req: &Request) -> Response {
+        let (cik, _, _) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_changes(client, cik, 500, oe_store::TOP_MOVERS) {
+            Ok(q) if q.is_empty() => Response::json(200, "{\"changes\":null}".into()),
+            Ok(q) => Response::json(200, changes_json(cik, &q)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the manager), optional `period=YYYY-MM-DD`.
+    /// The review queue: `?rule=` (optional), `limit` (1 to 50, default 20), `offset`.
+    /// Read only: decisions are lines the maintainer writes in
+    /// `registry/corrections.tsv`.
+    fn review(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let rule = match p.get("rule").map(|v| v.trim()) {
+            None | Some("") => None,
+            Some(v) if v.len() <= 60 && v.starts_with("registry.") => Some(v.to_string()),
+            Some(_) => return Response::error(400, "rule must be a registry rule id"),
+        };
+        let number = |name: &str, default: i64, max: i64| -> Result<i64, Response> {
+            match p.get(name) {
+                None => Ok(default),
+                Some(v) => match v.trim().parse::<i64>() {
+                    Ok(n) if (0..=max).contains(&n) => Ok(n),
+                    _ => Err(Response::error(400, "limit or offset out of range")),
+                },
+            }
+        };
+        let limit = match number("limit", 20, oe_store::REVIEW_PAGE) {
+            Ok(n) if n >= 1 => n,
+            Ok(_) => return Response::error(400, "limit must be 1 to 50"),
+            Err(r) => return r,
+        };
+        let offset = match number("offset", 0, 10_000_000) {
+            Ok(n) => n,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::review_queue(client, rule.as_deref(), limit, offset) {
+            Ok(page) => Response::json(200, review_json(&page)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id or an identity key: their Form 144 notices and
+    /// trading plans.
+    fn investor_notices(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p
+            .get("id")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && v.len() <= 200)
+        else {
+            return Response::error(400, "expected ?id=<investor id or identity key>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::investor_notices(client, &id) {
+            Ok(n) => Response::json(200, notices_json(&n)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id (`inv:...`, including redirected ids) or an
+    /// identity key (`cik:...`, `bioguide:...`, `holder:...`): full profile card.
+    fn investor_card(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p.get("id").map(|v| v.trim().to_string()).filter(|v| {
+            !v.is_empty()
+                && v.len() <= 200
+                && (v.starts_with("inv:")
+                    || v.starts_with("cik:")
+                    || v.starts_with("bioguide:")
+                    || v.starts_with("holder:"))
+        }) else {
+            return Response::error(
+                400,
+                "expected ?id= starting with inv:, cik:, bioguide:, or holder:",
+            );
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::lookup_by_id(client, &id) {
+            Ok(Some(c)) => Response::json(200, format!("{{\"card\":{}}}", card_json(&c))),
+            Ok(None) => Response::json(200, "{\"card\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id, an old id or an identity key.
+    fn investor(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p
+            .get("id")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && v.len() <= 200)
+        else {
+            return Response::error(400, "expected ?id=<investor id or identity key>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::investor_view(client, &id) {
+            Ok(Some(v)) => Response::json(200, investor_json(&v)),
+            Ok(None) => Response::json(200, "{\"investor\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn holdings_profile(&mut self, req: &Request) -> Response {
+        let (cik, period, _) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::manager_profile(client, cik, period.as_deref()) {
+            Ok(Some(p)) => Response::json(200, manager_profile_json(&p)),
+            Ok(None) => Response::json(200, "{\"profile\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the manager), optional `period=` and `issuer=` (one company):
+    /// the manager's report split by whose accounts each line is.
+    fn holdings_family(&mut self, req: &Request) -> Response {
+        let (cik, period, _) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let issuer = match query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("issuer").cloned())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            None => None,
+            Some(v) => match v.parse::<i64>() {
+                Ok(n) if n > 0 => Some(n),
+                _ => return Response::error(400, "issuer must be a company's CIK"),
+            },
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::family_view(client, cik, period.as_deref(), issuer) {
+            Ok(Some(v)) => Response::json(200, family_json(&v)),
+            Ok(None) => Response::json(200, "{\"family\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the company), `limit=1..500` (default 100): the mutual funds
+    /// and ETFs whose latest N-PORT holds its stock.
+    fn funds_company(&mut self, req: &Request) -> Response {
+        let (cik, _, limit) = match Self::holdings_args(req) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_funds(client, cik, limit) {
+            Ok(Some(v)) => Response::json(200, company_funds_json(&v)),
+            Ok(None) => Response::json(200, "{\"funds\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` (a series id such as S000004310, or the key the API gave),
+    /// `limit=1..500` (default 100): one fund's latest stock holdings.
+    fn funds_series(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(id) = p
+            .get("id")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && v.chars().count() <= 300)
+        else {
+            return Response::error(400, "expected ?id=<series id>");
+        };
+        let limit = match p.get("limit") {
+            None => 100,
+            Some(v) => match v.trim().parse::<i64>() {
+                Ok(n) if (1..=500).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 500"),
+            },
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::fund_series(client, &id, limit) {
+            Ok(Some(v)) => Response::json(200, fund_series_json(&v)),
+            Ok(None) => Response::json(200, "{\"fund\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?q=` (3 to 100 characters): funds whose name contains it.
+    fn funds_search(&mut self, req: &Request) -> Response {
+        let q = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("q").cloned())
+            .unwrap_or_default();
+        if q.trim().chars().count() < 3 || q.chars().count() > 100 {
+            return Response::error(400, "expected ?q= with 3 to 100 characters");
+        }
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::find_funds(client, &q, 20) {
+            Ok(rows) => {
+                let items: Vec<String> = rows
+                    .iter()
+                    .map(|(k, n, r, d)| {
+                        format!(
+                            "{{\"id\":{},\"name\":{},\"registrant\":{},\"report_date\":{}}}",
+                            json_string(k),
+                            json_string(n),
+                            json_string(r),
+                            json_string(d)
+                        )
+                    })
+                    .collect();
+                Response::json(200, format!("{{\"funds\":[{}]}}", items.join(",")))
+            }
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` (the company), `limit=1..100` (default 30).
+    fn holders(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(cik) = p
+            .get("cik")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0)
+        else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        let limit = match p.get("limit") {
+            None => 30,
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if (1..=100).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 100"),
+            },
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::holder_view(client, cik, limit) {
+            Ok(Some(v)) => Response::json(200, holder_view_json(&v)),
+            Ok(None) => Response::json(200, "{\"holders\":null}".into()),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn holdings_periods(&mut self) -> Response {
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let periods = match oe_store::f13_periods(client) {
+            Ok(p) => p,
+            Err(e) => return self.store_error(e),
+        };
+        let latest = match oe_store::latest_complete_period(client) {
+            Ok(p) => p,
+            Err(e) => return self.store_error(e),
+        };
+        let items: Vec<String> = periods
+            .iter()
+            .map(|(p, m, n, v)| {
+                format!(
+                    "{{\"period\":{},\"managers\":{m},\"positions\":{n},\"value_usd\":{}}}",
+                    json_string(p),
+                    json_number(Some(*v))
+                )
+            })
+            .collect();
+        Response::json(
+            200,
+            format!(
+                "{{\"latest_complete\":{},\"periods\":[{}]}}",
+                opt_str(latest.as_deref()),
+                items.join(",")
+            ),
+        )
+    }
+
+    fn companies(&mut self, req: &Request) -> Response {
+        let q = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("q").cloned())
+            .unwrap_or_default();
+        if q.trim().is_empty() || q.chars().count() > 100 {
+            return Response::error(400, "expected ?q= with 1 to 100 characters");
+        }
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let rows = match oe_store::find_companies(client, &q, 10) {
+            Ok(r) => r,
+            Err(e) => return self.store_error(e),
+        };
+        // Then companies found by a name they once had.
+        let seen: std::collections::HashSet<i64> = rows.iter().map(|r| r.0).collect();
+        let former = match oe_store::find_companies_by_former_name(client, &q, 10) {
+            Ok(r) => r,
+            Err(e) => return self.store_error(e),
+        };
+        // Up to three places in the ten are kept for companies found by an
+        // old name: a common word would otherwise fill the list (Square).
+        let reserved = former
+            .iter()
+            .filter(|f| !seen.contains(&f.0))
+            .count()
+            .min(3);
+        let mut items: Vec<String> = rows
+            .iter()
+            .take(10 - reserved)
+            .map(|(cik, name, ticker)| {
+                format!(
+                    "{{\"cik\":{cik},\"name\":{},\"ticker\":{},\"former_name\":null}}",
+                    json_string(name),
+                    opt_str(ticker.as_deref())
+                )
+            })
+            .collect();
+        for (cik, name, ticker, old) in former.iter().filter(|f| !seen.contains(&f.0)) {
+            if items.len() >= 10 {
+                break;
+            }
+            items.push(format!(
+                "{{\"cik\":{cik},\"name\":{},\"ticker\":{},\"former_name\":{}}}",
+                json_string(name),
+                opt_str(ticker.as_deref()),
+                json_string(old)
+            ));
+        }
+        Response::json(200, format!("{{\"companies\":[{}]}}", items.join(",")))
+    }
+
+    fn lookup(&mut self, req: &Request) -> Response {
+        let json_type = req
+            .header("content-type")
+            .is_some_and(|t| t.split(';').next().unwrap_or("").trim() == "application/json");
+        if !json_type {
+            return Response::error(415, "send Content-Type: application/json");
+        }
+        let Ok(text) = std::str::from_utf8(&req.body) else {
+            return Response::error(400, "body not UTF-8");
+        };
+        let Ok(body) = oe_edgar::json::parse(text) else {
+            return Response::error(400, "body is not JSON");
+        };
+        let Some(name) = body.get("name").and_then(|n| n.as_str()) else {
+            return Response::error(400, "expected {\"name\": \"...\"}");
+        };
+        if name.trim().is_empty() || name.chars().count() > MAX_NAME {
+            return Response::error(400, "the name must be 1 to 200 characters");
+        }
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::lookup(client, name, LOOKUP_LIMIT) {
+            Ok(l) => Response::json(200, lookup_json(&l)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn models_list(&mut self) -> Response {
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::latest_model_runs(client) {
+            Ok(runs) => Response::json(200, models_list_json(&runs)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn model_run(&mut self, req: &Request) -> Response {
+        let id = match query_params(&req.query) {
+            Ok(p) => p.get("id").and_then(|v| v.trim().parse::<i64>().ok()),
+            Err(_) => None,
+        };
+        let Some(id) = id.filter(|&v| v > 0) else {
+            return Response::error(400, "expected ?id=<model run id>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::model_run_detail(client, id) {
+            Ok(Some(run)) => Response::json(200, model_run_json(&run)),
+            Ok(None) => Response::error(404, "model run not found"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn model_scores(&mut self, req: &Request) -> Response {
+        let params = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let Some(cik) = params
+            .get("cik")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|&c| c > 0)
+        else {
+            return Response::error(400, "expected ?cik=<company CIK>");
+        };
+        let limit = params
+            .get("limit")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(10)
+            .clamp(1, 50);
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::local_scores_for_issuer(client, cik, limit) {
+            Ok(scores) => Response::json(200, model_scores_json(&scores)),
+            Err(e) => self.store_error(e),
+        }
+    }
+}

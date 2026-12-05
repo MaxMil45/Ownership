@@ -136,10 +136,10 @@ pub const MAX_PLAUSIBLE_ROW_VALUE: f64 = 2_000_000_000.0;
 pub const MAX_PLAUSIBLE_ISSUER_DAY: f64 = 10_000_000_000.0;
 
 /// Whether a row's price and value are believable (see [`MAX_PLAUSIBLE_PRICE`]).
-/// Missing numbers are not implausible.
+/// Missing numbers are not implausible; non-finite or negative numbers are rejected.
 pub fn plausible_amounts(price_per_share: Option<f64>, value: Option<f64>) -> bool {
-    price_per_share.is_none_or(|p| p <= MAX_PLAUSIBLE_PRICE)
-        && value.is_none_or(|v| v <= MAX_PLAUSIBLE_ROW_VALUE)
+    price_per_share.is_none_or(|p| p.is_finite() && (0.0..=MAX_PLAUSIBLE_PRICE).contains(&p))
+        && value.is_none_or(|v| v.is_finite() && (0.0..=MAX_PLAUSIBLE_ROW_VALUE).contains(&v))
 }
 
 impl Transaction {
@@ -211,5 +211,9 @@ mod plausibility_tests {
         assert!(!plausible_amounts(Some(1_000.0), Some(1e10)));
         assert!(plausible_amounts(Some(45.0), Some(1.5e9)));
         assert!(plausible_amounts(None, None));
+        assert!(!plausible_amounts(Some(-1.0), Some(100.0)));
+        assert!(!plausible_amounts(Some(10.0), Some(-5.0)));
+        assert!(!plausible_amounts(Some(f64::NAN), Some(100.0)));
+        assert!(!plausible_amounts(Some(10.0), Some(f64::INFINITY)));
     }
 }
