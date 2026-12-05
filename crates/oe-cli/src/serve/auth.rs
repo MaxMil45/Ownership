@@ -173,6 +173,7 @@ pub(crate) fn load_or_make_token(path: &Path, renew: bool) -> Result<String, Str
     }
     #[cfg(unix)]
     {
+        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut f = std::fs::OpenOptions::new()
             .write(true)

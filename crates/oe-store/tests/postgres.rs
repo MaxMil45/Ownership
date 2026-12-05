@@ -1557,7 +1557,7 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
     let wanted = oe_store::wanted_symbols(&mut s.client).unwrap();
     // Two companies whose insiders reported prices: one gets a series that
     // agrees with them, the other one ten times too high.
-    let priced: Vec<(i64, String)> = wanted
+    let mut priced: Vec<(i64, String)> = wanted
         .iter()
         .filter(|(cik, _)| {
             s.client
@@ -1572,6 +1572,7 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
         })
         .cloned()
         .collect();
+    priced.sort_by_key(|(cik, _)| *cik);
     assert!(
         priced.len() >= 2,
         "the fixtures have two companies with priced trades"
@@ -1620,12 +1621,13 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
             .collect()
     };
     let good_series = series(&good_prices, 1.0);
-    // An unrelated / reused ticker whose ratio to reported prices jumps inconsistently
-    // (a constant 10x scale would be a valid 1:10 reverse split recovered as `ok_adjusted`).
-    let bad_series: Vec<_> = days
-        .iter()
+    // An unrelated / reused ticker whose price is far from reported prices and
+    // varies unpredictably day-to-day (never a constant split ratio).
+    let bad_prices = reported(&mut s.client, bad.0);
+    let bad_series: Vec<_> = series(&bad_prices, 1.0)
+        .into_iter()
         .enumerate()
-        .map(|(i, d)| (*d, if i % 2 == 0 { 1.37 } else { 19.73 }))
+        .map(|(i, (d, p))| (d, p * (2.37 + ((i * 13) % 17) as f64 * 0.43)))
         .collect();
     let flat: Vec<_> = days.iter().map(|d| (*d, 400.0)).collect();
     let r = oe_store::import_prices(&mut s.client, "invented", |sink| {

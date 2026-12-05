@@ -150,8 +150,10 @@ fn median_f64(vals: &mut [f64]) -> f64 {
     }
 }
 
-/// Whether `r` (or `1 / r`) is within 12% of a common split ratio (integer
-/// `2..=1000`, or simple rational `3/2`, `4/3`, `5/4`, `5/3`, `5/2`, `7/2`).
+/// Whether `r` (or `1 / r`) matches a realistic stock-split ratio (integers
+/// `2..=20`, multiples of 5 up to 50, multiples of 10 up to 1000, or simple
+/// rationals `5/4`, `4/3`, `3/2`, `5/3`, `5/2`, `7/2`), using tighter relative
+/// tolerance at higher integers so arbitrary non-split numbers are rejected.
 fn is_split_like_factor(r: f64) -> bool {
     if !(r.is_finite() && r > 0.0) {
         return false;
@@ -161,11 +163,24 @@ fn is_split_like_factor(r: f64) -> bool {
         return false;
     }
     let nearest_int = x.round();
-    if (2.0..=1000.0).contains(&nearest_int) && (x / nearest_int - 1.0).abs() <= 0.12 {
-        return true;
+    if (2.0..=20.0).contains(&nearest_int) {
+        let tol = (0.35 / nearest_int).min(0.10);
+        if (x / nearest_int - 1.0).abs() <= tol {
+            return true;
+        }
+    } else if (20.0..=50.0).contains(&nearest_int) {
+        let nearest_5 = (x / 5.0).round() * 5.0;
+        if nearest_5 >= 20.0 && (x / nearest_5 - 1.0).abs() <= 0.04 {
+            return true;
+        }
+    } else if (50.0..=1000.0).contains(&nearest_int) {
+        let nearest_10 = (x / 10.0).round() * 10.0;
+        if nearest_10 >= 50.0 && (x / nearest_10 - 1.0).abs() <= 0.03 {
+            return true;
+        }
     }
     for q in [1.25_f64, 4.0 / 3.0, 1.5, 5.0 / 3.0, 2.5, 3.5] {
-        if (x / q - 1.0).abs() <= 0.10 {
+        if (x / q - 1.0).abs() <= 0.08 {
             return true;
         }
     }
