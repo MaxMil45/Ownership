@@ -8,6 +8,10 @@ Thanks for helping. The most valuable contributions are often not code.
 2. **A Field Guide correction.** If `docs/field-guide/` gets a rule wrong, fix it and cite the SEC source.
 3. **Registry corrections**: a wrong or missing link between filer identities, as one line in `registry/corrections.tsv` with the filing that proves it. See [`docs/corrections-guide.md`](docs/corrections-guide.md) for the format, the accepted proofs and what counts as evidence. `cargo test --workspace` checks the file.
 
+## One topic per pull request
+
+Work on a branch, not on `main`. A pull request is one finished topic: the code, its tests, any spec, and the documentation, roadmap and changelog lines that go with it. Keep unrelated changes for another pull request.
+
 ## Before opening a pull request
 
 ```powershell
