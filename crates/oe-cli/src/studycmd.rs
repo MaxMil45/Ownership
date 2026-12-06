@@ -187,6 +187,11 @@ fn concentration(out: &mut String, run: &StudyRun) {
 }
 
 /// The report, `report.md`.
+/// `method@3` -> `3`: the number in the method file's name (`studies/method.v3.md`).
+fn method_version(method: &str) -> &str {
+    method.rsplit('@').next().unwrap_or("1")
+}
+
 pub fn report(run: &StudyRun) -> String {
     let mut out = String::new();
     let figs: Vec<&Figure> = run.figures.iter().collect();
@@ -196,7 +201,7 @@ pub fn report(run: &StudyRun) -> String {
         out,
         "History, not advice: what happened after these filings in the past, among companies in the price file. Method `{}` (`studies/method.v{}.md`), spec `studies/specs/{}.md` (SHA-256 `{}`).\n",
         run.method,
-        if two_way { 2 } else { 1 },
+        method_version(&run.method),
         run.study_id.replace('@', ".v"),
         run.spec_sha256
     );
@@ -421,9 +426,10 @@ fn write_all(dir: &Path, run: &StudyRun) -> Result<(), String> {
     Ok(())
 }
 
-/// `oe study --list` | `oe study <name>|all [--out dir]`
+/// `oe study --list` | `oe study <name>|all [--out dir]` | `oe study verify [<name>|all]`
 pub fn study(argv: &[String]) -> Result<(), String> {
     let mut name: Option<String> = None;
+    let mut verify = false;
     let mut out_root = PathBuf::from("data/studies");
     let mut it = argv.iter();
     while let Some(a) = it.next() {
@@ -442,11 +448,16 @@ pub fn study(argv: &[String]) -> Result<(), String> {
             }
             "--out" => out_root = PathBuf::from(it.next().ok_or("--out needs a folder")?),
             s if s.starts_with('-') => return Err(format!("unexpected argument {s:?}")),
+            "verify" if name.is_none() && !verify => verify = true,
             s if name.is_none() => name = Some(s.to_string()),
             s => return Err(format!("unexpected argument {s:?}")),
         }
     }
-    let name = name.ok_or("which study? (oe study --list)")?;
+    let name = match (name, verify) {
+        (Some(n), _) => n,
+        (None, true) => "all".to_string(),
+        (None, false) => return Err("which study? (oe study --list)".to_string()),
+    };
     let defs: Vec<&oe_store::StudyDef> = if name == "all" {
         STUDIES.iter().collect()
     } else {
@@ -456,6 +467,9 @@ pub fn study(argv: &[String]) -> Result<(), String> {
         .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
     let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
     let yard = oe_store::load_yardstick(&mut client).map_err(|e| e.to_string())?;
+    if verify {
+        return verify_all(&mut client, &defs, &yard);
+    }
     for def in defs {
         let run = oe_store::run_study_with_yardstick(&mut client, def, 2000, &yard)
             .map_err(|e| e.to_string())?;
@@ -483,9 +497,139 @@ pub fn study(argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe study verify`: recompute each study on the current ledger and prices and compare with its
+/// stored run (roadmap Gate 4). Prints one line per study; fails if any does not reproduce.
+fn verify_all(
+    client: &mut oe_store::Client,
+    defs: &[&oe_store::StudyDef],
+    yard: &oe_store::Yardstick,
+) -> Result<(), String> {
+    use oe_store::Verification as V;
+    let mut failed = 0usize;
+    for def in defs {
+        let v = oe_store::verify_study(client, def, yard).map_err(|e| e.to_string())?;
+        match &v {
+            V::Same { figures, cases } => println!(
+                "{:<45} same: {figures} figures and {cases} cases identical",
+                def.id()
+            ),
+            V::NoStoredRun => println!("{:<45} FAIL: never run (oe study {})", def.id(), def.id()),
+            V::SpecChanged { .. } => println!(
+                "{:<45} FAIL: the spec changed since the stored run; a changed spec is a new version",
+                def.id()
+            ),
+            V::Stale {
+                stored_ledger,
+                stored_price_end,
+                ledger,
+                price_end,
+            } => println!(
+                "{:<45} not compared: ledger {} -> {}, prices {} -> {}; run `oe study {}` first",
+                def.id(),
+                stored_ledger.as_deref().unwrap_or("-"),
+                ledger.as_deref().unwrap_or("-"),
+                stored_price_end,
+                price_end,
+                def.id()
+            ),
+            V::Differs(lines) => {
+                println!("{:<45} FAIL: {} difference(s)", def.id(), lines.len());
+                for l in lines.iter().take(5) {
+                    println!("    {l}");
+                }
+            }
+        }
+        if v.is_failure() {
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        return Err(format!(
+            "{failed} stud{} did not reproduce",
+            if failed == 1 { "y" } else { "ies" }
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_names_the_method_file_of_its_own_version() {
+        assert_eq!(method_version("method@1"), "1");
+        assert_eq!(method_version("method@2"), "2");
+        assert_eq!(method_version("method@3"), "3");
+    }
+
+    #[test]
+    fn every_figure_shows_its_count_and_a_range_or_the_reason_for_none() {
+        use oe_store::{Counts, Figure, FigureKind, Range};
+        let fig = |grp: &str, range: Option<Range>| Figure {
+            kind: FigureKind::Group,
+            grp: grp.into(),
+            horizon: 252,
+            counts: Counts {
+                population: 120,
+                measured: 7,
+                ..Counts::default()
+            },
+            median_m: Some(0.05),
+            m_range: range,
+            share_beat: Some(0.5),
+            share_range: range,
+            median_x: Some(0.01),
+            median_r: Some(0.02),
+            median_sector_m: None,
+            sector_n: 0,
+            ended_median_r63: None,
+            ended_r63_n: 0,
+            clusters: 3,
+            top_cluster_share: Some(0.4),
+        };
+        let run = oe_store::StudyRun {
+            run_id: 1,
+            study_id: "x.y@1".into(),
+            method: "method@3".into(),
+            spec_sha256: "0".repeat(64),
+            ledger_date: Some("2026-01-01".into()),
+            price_end: "2026-01-01".into(),
+            draws: 10,
+            seed: 1,
+            comparisons: 2,
+            cluster: Some("company".into()),
+            seconds: 0.0,
+            figures: vec![
+                fig("few", None),
+                fig(
+                    "ranged",
+                    Some(Range {
+                        lo: -0.1,
+                        hi: 0.1,
+                        adj_lo: -0.2,
+                        adj_hi: 0.2,
+                    }),
+                ),
+            ],
+            cases: vec![],
+            run_at: String::new(),
+            survivors_only: true,
+        };
+        let md = report(&run);
+        assert!(md.contains("`studies/method.v3.md`"), "{md}");
+        for grp in ["few", "ranged"] {
+            let line = md
+                .lines()
+                .find(|l| l.starts_with(&format!("| `{grp}`")))
+                .unwrap();
+            assert!(line.contains("120") && line.contains(" 7 "), "{line}");
+        }
+        let few = md.lines().find(|l| l.starts_with("| `few`")).unwrap();
+        assert!(few.contains("too few to read"), "{few}");
+        let ranged = md.lines().find(|l| l.starts_with("| `ranged`")).unwrap();
+        assert!(ranged.contains("adj. ["), "{ranged}");
+    }
 
     #[test]
     fn percentages_read_plainly() {

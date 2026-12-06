@@ -1688,14 +1688,23 @@ pub fn run_study_with(
 }
 
 /// [`run_study_with`] reusing a preloaded [`Yardstick`].
-pub fn run_study_with_yardstick(
+/// Everything a run computes before anything is stored.
+struct Computed {
+    price_end: String,
+    ledger_date: Option<String>,
+    loaded: Vec<LoadedCase>,
+    figures: Vec<Figure>,
+    k: usize,
+    seed: u64,
+}
+
+fn compute_study(
     client: &mut Client,
     def: &StudyDef,
     draws: usize,
     yard: &Yardstick,
-) -> Result<StudyRun, StoreError> {
+) -> Result<Computed, StoreError> {
     check_schema(client)?;
-    let started = std::time::Instant::now();
     let price_end: Option<String> = client
         .query_one(
             "SELECT max(day)::text FROM price_daily WHERE symbol = $1",
@@ -1727,6 +1736,31 @@ pub fn run_study_with_yardstick(
         k,
         def.two_way(),
     );
+    Ok(Computed {
+        price_end,
+        ledger_date,
+        loaded,
+        figures,
+        k,
+        seed,
+    })
+}
+
+pub fn run_study_with_yardstick(
+    client: &mut Client,
+    def: &StudyDef,
+    draws: usize,
+    yard: &Yardstick,
+) -> Result<StudyRun, StoreError> {
+    let started = std::time::Instant::now();
+    let Computed {
+        price_end,
+        ledger_date,
+        loaded,
+        figures,
+        k,
+        seed,
+    } = compute_study(client, def, draws, yard)?;
     let cases: Vec<CaseRecord> = loaded.into_iter().map(|c| c.record).collect();
     let seconds = started.elapsed().as_secs_f64();
 
@@ -1857,6 +1891,113 @@ pub fn run_study_with_yardstick(
         cases,
         run_at: String::new(),
         survivors_only,
+    })
+}
+
+/// What re-running a study on the current ledger and prices says about its stored run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verification {
+    /// The study has never been run.
+    NoStoredRun,
+    /// The spec text changed since the stored run (a changed spec is a new version).
+    SpecChanged { stored: String, current: String },
+    /// The ledger or the price file moved since the stored run, so the two cannot be compared.
+    Stale {
+        stored_ledger: Option<String>,
+        stored_price_end: String,
+        ledger: Option<String>,
+        price_end: String,
+    },
+    /// Same ledger, prices and spec: every figure and the case count are identical.
+    Same { figures: usize, cases: usize },
+    /// Same inputs, different result. One line per difference.
+    Differs(Vec<String>),
+}
+
+impl Verification {
+    /// The two states that mean "this study does not reproduce".
+    pub fn is_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::NoStoredRun | Self::SpecChanged { .. } | Self::Differs(_)
+        )
+    }
+}
+
+fn figure_key(f: &Figure) -> (u32, u8, String) {
+    (
+        f.horizon,
+        if f.kind == FigureKind::Group { 0 } else { 1 },
+        f.grp.clone(),
+    )
+}
+
+/// Recomputes a study (same draws and seed as its stored run) and compares every figure and the
+/// number of cases with the stored run. Nothing is stored. This is the Gate 4 check: the same
+/// ledger, price file and spec must give the same result.
+pub fn verify_study(
+    client: &mut Client,
+    def: &StudyDef,
+    yard: &Yardstick,
+) -> Result<Verification, StoreError> {
+    let Some(stored) = crate::study_read::latest_run(client, &def.id())? else {
+        return Ok(Verification::NoStoredRun);
+    };
+    let current = def.spec_sha256();
+    if stored.spec_sha256 != current {
+        return Ok(Verification::SpecChanged {
+            stored: stored.spec_sha256,
+            current,
+        });
+    }
+    let now = compute_study(client, def, stored.draws, yard)?;
+    if stored.ledger_date != now.ledger_date || stored.price_end != now.price_end {
+        return Ok(Verification::Stale {
+            stored_ledger: stored.ledger_date,
+            stored_price_end: stored.price_end,
+            ledger: now.ledger_date,
+            price_end: now.price_end,
+        });
+    }
+    let stored_cases: i64 = client
+        .query_one(
+            "SELECT count(*) FROM study_case WHERE run_id = $1",
+            &[&stored.run_id],
+        )?
+        .get(0);
+    let mut diffs = Vec::new();
+    if stored_cases as usize != now.loaded.len() {
+        diffs.push(format!(
+            "cases: stored {stored_cases}, now {}",
+            now.loaded.len()
+        ));
+    }
+    let by_key: std::collections::BTreeMap<_, _> =
+        stored.figures.iter().map(|f| (figure_key(f), f)).collect();
+    for f in &now.figures {
+        match by_key.get(&figure_key(f)) {
+            None => diffs.push(format!("{} at {} days: not stored", f.grp, f.horizon)),
+            Some(old) if *old != f => diffs.push(format!(
+                "{} at {} days: stored {:?}, now {:?}",
+                f.grp, f.horizon, old, f
+            )),
+            Some(_) => {}
+        }
+    }
+    if by_key.len() != now.figures.len() {
+        diffs.push(format!(
+            "figures: stored {}, now {}",
+            by_key.len(),
+            now.figures.len()
+        ));
+    }
+    Ok(if diffs.is_empty() {
+        Verification::Same {
+            figures: now.figures.len(),
+            cases: now.loaded.len(),
+        }
+    } else {
+        Verification::Differs(diffs)
     })
 }
 

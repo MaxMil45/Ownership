@@ -318,6 +318,7 @@ Read the History table against its first row, "any company, any month": every co
 ```powershell
 & $oe study --list
 & $oe study all            # or one: & $oe study insider.buy_by_role
+& $oe study verify         # recompute and compare with the stored runs (Gate 4; docs/gate4-review.md)
 ```
 
 Each run writes `datastudies<name>eport.md` (every group with its counts, the cases that had no price or ended, 95% and adjusted ranges, a concentration check), `figures.csv` and `cases.csv` (receipts and statuses, no prices), and is kept in the database (`study_run`, `study_figure`). Read only the adjusted ranges as findings. A run takes 5 to 35 s per study and gives the same figures on the same ledger and price file.

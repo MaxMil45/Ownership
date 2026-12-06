@@ -3895,6 +3895,69 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
             .unwrap();
         assert_eq!(g, f);
     }
+    // Gate 4: the same ledger, prices and spec reproduce the stored run exactly; a stored figure
+    // that was altered, a moved price file and a study never run are each told apart.
+    use oe_store::Verification as V;
+    let yard = oe_store::load_yardstick(&mut s.client).unwrap();
+    assert_eq!(
+        oe_store::verify_study(&mut s.client, def, &yard).unwrap(),
+        V::Same {
+            figures: run.figures.len(),
+            cases: run.cases.len()
+        }
+    );
+    s.client
+        .execute(
+            "UPDATE study_figure SET measured = measured + 1
+             WHERE run_id = $1 AND horizon = 252 AND kind = 'group'
+               AND grp = (SELECT min(grp) FROM study_figure WHERE run_id = $1)",
+            &[&run.run_id],
+        )
+        .unwrap();
+    match oe_store::verify_study(&mut s.client, def, &yard).unwrap() {
+        V::Differs(lines) => assert_eq!(lines.len(), 1, "{lines:?}"),
+        other => panic!("an altered figure must be caught, got {other:?}"),
+    }
+    s.client
+        .execute(
+            "UPDATE study_run SET price_end = price_end - 1 WHERE run_id = $1",
+            &[&run.run_id],
+        )
+        .unwrap();
+    assert!(matches!(
+        oe_store::verify_study(&mut s.client, def, &yard).unwrap(),
+        V::Stale { .. }
+    ));
+    let never = oe_store::find_study("official.trade_by_committee@2").unwrap();
+    s.client
+        .execute(
+            "DELETE FROM study_case WHERE run_id IN (SELECT run_id FROM study_run WHERE study_id = $1)",
+            &[&never.id()],
+        )
+        .unwrap();
+    s.client
+        .execute(
+            "DELETE FROM study_figure WHERE run_id IN (SELECT run_id FROM study_run WHERE study_id = $1)",
+            &[&never.id()],
+        )
+        .unwrap();
+    s.client
+        .execute("DELETE FROM study_run WHERE study_id = $1", &[&never.id()])
+        .unwrap();
+    assert_eq!(
+        oe_store::verify_study(&mut s.client, never, &yard).unwrap(),
+        V::NoStoredRun
+    );
+    assert!(
+        V::NoStoredRun.is_failure()
+            && !V::Stale {
+                stored_ledger: None,
+                stored_price_end: String::new(),
+                ledger: None,
+                price_end: String::new()
+            }
+            .is_failure()
+    );
     let page = oe_store::study_cases(&mut s.client, &def.id(), None, None, 10, 0).unwrap();
     assert_eq!(page.total as usize, run.cases.len());
     assert!(page.rows.len() <= 10 && page.rows.len() == run.cases.len().min(10));
@@ -4142,5 +4205,195 @@ fn f13_scan_bulk_matches_scan_targeted() {
     .unwrap();
     let bulk_for_1: Vec<_> = bulk.into_iter().filter(|r| r.filer_cik == 1).collect();
     assert_eq!(bulk_for_1.len(), targeted.len());
+    s.finish();
+}
+
+/// `insider.sale_follows_notice@1` (ADR 0016 addendum 1): the real SQL labels a notice by the
+/// seller's own first-reported sale on or after the notice day, builds the seller's history only
+/// from notices whose window had closed, and nothing reported later changes an earlier case.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn sale_follows_notice_reads_only_what_was_public() {
+    let mut s = Scratch::new("salenotice");
+    migrate(&mut s.client).unwrap();
+
+    fn filing(c: &mut Client, acc: &str, form: &str, filer: i64, at: &str) {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+             VALUES ($1, $2, $3, $4::text::timestamptz, 'https://www.sec.gov/test', $1)",
+            &[&acc, &form, &filer, &at],
+        )
+        .unwrap();
+    }
+    fn notice(c: &mut Client, acc: &str, seller: i64, at: &str, rel: &str, plan: bool) {
+        filing(c, acc, "144", seller, at);
+        c.execute(
+            "INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships,
+                                         plan_adoption_dates)
+             VALUES ($1, 100, 'Test Co', 'Seller', ARRAY[$2]::text[],
+                     CASE WHEN $3 THEN ARRAY[DATE '2024-01-01'] ELSE ARRAY[]::date[] END)",
+            &[&acc, &rel, &plan],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO form144_security (accession, position, class_title, units, aggregate_market_value,
+                                           units_outstanding, approx_sale_date)
+             VALUES ($1, 0, 'Common', 10000, 1000000, 10000000, ($2::text::timestamptz AT TIME ZONE 'America/New_York')::date)",
+            &[&acc, &at],
+        )
+        .unwrap();
+    }
+    fn sale(c: &mut Client, acc: &str, owner: i64, tx_date: &str, at: &str, code: &str) {
+        filing(c, acc, "4", owner, at);
+        c.execute(
+            "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+                                              transaction_date, known_at, code, shares, price_per_share,
+                                              acquired_disposed)
+             VALUES ($1, 0, 100, $2, false, $3::text::date, $4::text::timestamptz, $5, 100, 10, 'D')",
+            &[&acc, &owner, &tx_date, &at, &code],
+        )
+        .unwrap();
+    }
+
+    // Seller 7: an old sale (before any notice), then notices A (sold in 3 days), B (sold after 50
+    // days) and D (5 months later). Seller 8: a notice and no Form 4 at all.
+    sale(
+        &mut s.client,
+        "s-old",
+        7,
+        "2024-02-01",
+        "2024-02-02T15:00:00-05:00",
+        "S",
+    );
+    notice(
+        &mut s.client,
+        "n-a",
+        7,
+        "2024-03-01T15:00:00-05:00",
+        "Officer",
+        true,
+    );
+    sale(
+        &mut s.client,
+        "s-a",
+        7,
+        "2024-03-02",
+        "2024-03-04T15:00:00-05:00",
+        "S",
+    );
+    notice(
+        &mut s.client,
+        "n-b",
+        7,
+        "2024-05-01T15:00:00-04:00",
+        "Director",
+        false,
+    );
+    sale(
+        &mut s.client,
+        "s-b",
+        7,
+        "2024-06-18",
+        "2024-06-20T15:00:00-04:00",
+        "S",
+    );
+    notice(
+        &mut s.client,
+        "n-d",
+        7,
+        "2024-08-15T15:00:00-04:00",
+        "Officer",
+        false,
+    );
+    notice(
+        &mut s.client,
+        "n-c",
+        8,
+        "2024-09-01T15:00:00-04:00",
+        "Officer",
+        false,
+    );
+    // A gift is not an open-market sale.
+    sale(
+        &mut s.client,
+        "g-8",
+        8,
+        "2024-09-03",
+        "2024-09-04T15:00:00-04:00",
+        "G",
+    );
+    // The ledger runs to the end of the year (another company's filing).
+    filing(&mut s.client, "end", "4", 99, "2024-12-31T15:00:00-05:00");
+
+    let get = |ds: &oe_store::NoticeDataset, acc: &str| {
+        ds.samples
+            .iter()
+            .find(|x| x.case_ref == acc)
+            .map(|x| (x.y, x.base_features.clone(), x.full_features.clone()))
+    };
+    let all = oe_store::extract_notice_dataset(&mut s.client, None, false).unwrap();
+    let (ya, base_a, full_a) = get(&all, "n-a").unwrap();
+    let (yb, base_b, _) = get(&all, "n-b").unwrap();
+    let (yd, base_d, full_d) = get(&all, "n-d").unwrap();
+    let (yc, _, _) = get(&all, "n-c").unwrap();
+    assert!(ya, "a sale reported 3 days after the notice");
+    assert!(!yb, "a sale reported 50 days later is outside 30 days");
+    assert!(!yd && !yc, "no sale; a gift is not a sale");
+    // Seller history: A has none (the old sale is a Form 4 row, not a notice) and sees 1 row.
+    assert_eq!(base_a[0], 0.0);
+    assert_eq!(base_a[1], 0.0);
+    assert!((base_a[2] - 1.0_f64.ln_1p()).abs() < 1e-12);
+    // B is 61 days after A: A's window has closed and it was a hit: q = 3/5.
+    assert!((base_b[0] - (0.6_f64 / 0.4).ln()).abs() < 1e-12);
+    // D: A (hit) and B (miss) are closed: q = 3/6, logit 0; rows in the year: s-old, s-a, s-b.
+    assert!((base_d[0]).abs() < 1e-12);
+    assert!((base_d[1] - 3.0_f64.ln()).abs() < 1e-12);
+    assert!((base_d[2] - 3.0_f64.ln_1p()).abs() < 1e-12);
+    // Notice features: A names an officer and a plan; D does not.
+    assert_eq!((full_a[7], full_a[8], full_a[10]), (1.0, 0.0, 1.0));
+    assert_eq!((full_d[7], full_d[10]), (1.0, 0.0));
+    assert!(
+        (full_a[6] - 2.0_f64.ln()).abs() < 1e-12,
+        "0.1% of the company"
+    );
+    assert_eq!(
+        all.secondary_90d_cases, 4,
+        "all four notices are 90 days old"
+    );
+    assert_eq!(
+        all.secondary_90d_positives, 2,
+        "A within 3 days, B within 50"
+    );
+
+    // The same ledger cut at 2024-06-30 gives the same features for the cases before it.
+    let cut = oe_store::extract_notice_dataset(&mut s.client, Some("2024-06-30"), true).unwrap();
+    for acc in ["n-a", "n-b"] {
+        let (_, b1, f1) = get(&all, acc).unwrap();
+        let (_, b2, f2) = get(&cut, acc).unwrap();
+        assert_eq!((b1, f1), (b2, f2), "{acc}");
+    }
+    assert!(get(&cut, "n-d").is_none(), "D was not public on 2024-06-30");
+
+    // A sale reported after D by the same seller changes D's label, never any feature of A, B or D.
+    sale(
+        &mut s.client,
+        "s-late",
+        7,
+        "2024-09-05",
+        "2024-09-10T15:00:00-04:00",
+        "S",
+    );
+    let later = oe_store::extract_notice_dataset(&mut s.client, None, false).unwrap();
+    for acc in ["n-a", "n-b", "n-d"] {
+        let (_, b1, f1) = get(&all, acc).unwrap();
+        let (_, b2, f2) = get(&later, acc).unwrap();
+        assert_eq!((b1, f1), (b2, f2), "{acc}");
+    }
+    assert!(
+        get(&later, "n-d").unwrap().0,
+        "D's own sale is now in its window"
+    );
+    assert_eq!(get(&later, "n-a").unwrap().0, ya);
+    assert_eq!(get(&later, "n-b").unwrap().0, yb);
     s.finish();
 }
