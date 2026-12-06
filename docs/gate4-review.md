@@ -52,3 +52,39 @@ Questions to answer:
 See ADR 0015 addendum 3. In short: no study found a difference its adjusted range could separate from chance, so no event rule changes; the first/routine flag, the cooling-off flag, the cluster size and the Item 4 groups stay as descriptive context.
 
 When you have decided, tick Gate 4 in `ROADMAP.md` yourself.
+
+## 5. Review record (2026-12-06)
+
+The maintainer asked Claude to do this review and the sign-off. This record is Claude's, written for the maintainer, who can overturn any answer below. If you overturn one, untick Gate 4 in `ROADMAP.md`.
+
+**Reproduces.** All eight latest studies were run on the real ledger (2026-12-04) and the user's Stooq file, then `oe study verify` was run on each. All eight came back `same`:
+
+| Study | Figures | Cases |
+| --- | ---: | ---: |
+| `insider.buy_by_role@4` | 38 | 248,086 |
+| `insider.buy_by_size@4` | 29 | 248,086 |
+| `insider.cluster_buy_by_buyers@4` | 24 | 24,920 |
+| `insider.planned_sale_first_vs_routine@4` | 19 | 25,872 |
+| `insider.plan_ended_cooling_off@4` | 19 | 1,845 |
+| `activist.new_13d_by_intent@3` | 29 | 2,044 |
+| `official.trade_by_committee@3` | 38 | 8,871 |
+| `fund.new_position_by_manager@3` | 19 | 30,386 |
+
+The ledger itself was not rebuilt from scratch for this check; a rebuild from an empty schema is covered by the database test `studies_use_only_roles_and_share_counts_known_when_the_case_became_public`.
+
+**Answers to section 3:**
+
+* **Survivors only: acceptable, with the label.** Under `method@4`, a base finding must also hold when delisted cases get an assumed return of −100%, −30% and 0%. That bounds the companies delisted within a year of the case. It does not cover companies delisted later. Those are missing from Stooq too, so the measured cases are companies still listed when the price file ends. The "survivors only" label states exactly that and must stay on every return figure.
+* **Share not measured: large for insider buys, shown per group.** Of the insider-buy cases, 36–49% have no price series (10% owners 49%, directors 36%; cluster buys 41%), mostly "not in file". Form 144 sellers (6%) and plan terminations (7–11%) are far better covered. The reports show this per group, which is what readers need to discount the insider-buy figures.
+* **Wide ranges are not "no effect": wording checked.** Every report reads "No group or contrast differs from its yardstick by more than chance allows", never "no effect".
+* **Concentration at 20%: keep.** At 20% the rule catches the cases it was written for. Five groups in the eight latest studies are over the limit: the `other` insider role (60.7% one company; under `@1` that was the Rankin/NACCO family), the 13D `no_text` group (100%), and three House-trade groups (32% to 91%, because members trade repeatedly). None of them would be a finding without the rule: three have adjusted ranges that include zero, and two have too few cases to read.
+* **Bonferroni per study: keep.** Each study is its own pre-registered question with its own groups. A family over all eight would make every range wider still, and today nothing is near a finding anyway.
+* **Which version the app shows: the latest (`@4` / `@3` with the sensitivity).** Older runs stay stored and selectable.
+
+**Findings: none.** One figure needs saying. In `insider.buy_by_role@4`, the base figure for the `director` group has an adjusted range that just leaves out zero, by about a tenth of a point. The same data under `@3` gave a range that just includes it. Only the bootstrap seed changed, which is set by the study id. (The figures themselves stay in the local report, like every study result.) Under each delisting scenario the range includes zero again, so by `method@4` it is not a finding, and the report says it is sensitive to delistings. Scenario-only differences (10% owners and $1M+ buys, and two 13D intent groups, leave out zero only when delisted cases are added) cannot be findings by the method.
+
+**For a later method version (not a change now):** a bound within a few tenths of a point of zero moves with the seed. A `method@5` could raise the draws (2,000 now) or report the bootstrap's own error, so that such a figure reads as "at the edge" whatever the seed.
+
+**Rule review (section 4): accepted.** No event rule changes.
+
+**Gate 4: passed** on these answers (2026-12-06).
