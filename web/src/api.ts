@@ -888,6 +888,8 @@ export const getReview = (rule: string, limit: number, offset: number, signal?: 
 export type StudyRange = [number, number, number, number];
 
 export interface StudyFigure {
+  /** Method 4 only: the delisting scenario (`-100%`, `-30%`, `0%`) of a sensitivity figure; absent for base figures. */
+  scenario?: string | null;
   kind: "group" | "contrast";
   grp: string;
   horizon: 252 | 63;
@@ -933,6 +935,8 @@ export interface StudyRunView {
   seconds: number;
   survivors_only?: boolean;
   figures: StudyFigure[];
+  /** Method 4: the 12-month figures again with delisted cases given an assumed return, one set per scenario. */
+  sensitivity?: StudyFigure[];
 }
 
 export interface SpecSection {

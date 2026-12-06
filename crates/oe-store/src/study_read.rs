@@ -26,9 +26,9 @@ pub fn latest_run(client: &mut Client, study_id: &str) -> Result<Option<StudyRun
                     series_unchecked, no_ticker, no_entry, too_recent, ended, delisted, measured,
                     no_cell, median_m, m_lo, m_hi, m_adj_lo, m_adj_hi, share_beat, share_lo, share_hi,
                     share_adj_lo, share_adj_hi, median_x, median_r, median_sector_m, sector_n,
-                    ended_median_r63, ended_r63_n, clusters, top_cluster_share
+                    ended_median_r63, ended_r63_n, clusters, top_cluster_share, scenario
              FROM study_figure WHERE run_id = $1
-             ORDER BY horizon DESC, kind, grp",
+             ORDER BY scenario NULLS FIRST, horizon DESC, kind, grp",
             &[&run_id],
         )?
         .iter()
@@ -44,6 +44,7 @@ pub fn latest_run(client: &mut Client, study_id: &str) -> Result<Option<StudyRun
             let n = |i: usize| f.get::<_, i64>(i) as u64;
             let kind: String = f.get(0);
             Figure {
+                scenario: f.get(33),
                 kind: if kind == "contrast" {
                     FigureKind::Contrast
                 } else {

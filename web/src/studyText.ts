@@ -14,6 +14,21 @@ export function reading(f: StudyFigure): Reading {
   return "within_chance";
 }
 
+/** Cases a scenario added to a group: its measured count minus the base figure's. */
+export function addedCases(base: StudyFigure[], f: StudyFigure): number | null {
+  if (f.kind !== "group") return null;
+  const b = base.find((x) => x.kind === f.kind && x.grp === f.grp && x.horizon === f.horizon);
+  return b ? Math.max(0, f.measured - b.measured) : null;
+}
+
+const leavesOutZero = (f: StudyFigure) => f.m !== null && (f.m[2] > 0 || f.m[3] < 0);
+
+/** Method 4: the scenario's adjusted range and the base figure's disagree about leaving out zero. */
+export function sensitiveToDelistings(base: StudyFigure[], f: StudyFigure): boolean {
+  const b = base.find((x) => x.kind === f.kind && x.grp === f.grp && x.horizon === f.horizon);
+  return b !== undefined && leavesOutZero(b) !== leavesOutZero(f);
+}
+
 export const READING_TEXT: Record<Reading, string> = {
   finding: "Differs by more than chance allows",
   concentrated: "Differs, but one cluster leads it: not a finding",

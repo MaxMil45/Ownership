@@ -34,6 +34,13 @@ pub const METHOD_V2_SPEC: &str = include_str!("../../../studies/method.v2.md");
 pub const METHOD_V3: &str = "method@3";
 /// Its text (`studies/method.v3.md`).
 pub const METHOD_V3_SPEC: &str = include_str!("../../../studies/method.v3.md");
+/// `method@4`: `method@3` plus a survivorship sensitivity at 252 days (delisted cases with no
+/// price get an assumed return of -100%, -30% and 0%; a scenario never creates a finding).
+pub const METHOD_V4: &str = "method@4";
+/// Its text (`studies/method.v4.md`).
+pub const METHOD_V4_SPEC: &str = include_str!("../../../studies/method.v4.md");
+/// method@4: the assumed whole-horizon return of a delisted case with no price, per scenario.
+pub const SCENARIOS: &[(&str, f64)] = &[("-100%", -1.0), ("-30%", -0.30), ("0%", 0.0)];
 /// method@2: ranges need this many distinct clusters among the measured cases.
 pub const MIN_CLUSTERS: usize = 10;
 /// method@2: no finding when one cluster holds more of a group's measured cases.
@@ -95,7 +102,9 @@ impl StudyDef {
 
     /// The method's text.
     pub fn method_spec(&self) -> &'static str {
-        if self.method == METHOD_V3 {
+        if self.method == METHOD_V4 {
+            METHOD_V4_SPEC
+        } else if self.method == METHOD_V3 {
             METHOD_V3_SPEC
         } else if self.method == METHOD_V2 {
             METHOD_V2_SPEC
@@ -638,6 +647,114 @@ pub static STUDIES: &[StudyDef] = &[
         cluster: Some("manager"),
         population: NEW_POSITION_BY_MANAGER,
     },
+    // method@4 studies (method@3 plus the survivorship sensitivity at 252 days).
+    StudyDef {
+        name: "insider.buy_by_role",
+        version: 4,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/insider.buy_by_role.v4.md"),
+        groups: &[
+            "ceo",
+            "cfo",
+            "other_officer",
+            "director",
+            "ten_percent_owner",
+            "other",
+        ],
+        contrasts: &[("ceo", "director"), ("cfo", "director")],
+        cluster: Some("company"),
+        population: BUY_BY_ROLE_V3,
+    },
+    StudyDef {
+        name: "insider.buy_by_size",
+        version: 4,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/insider.buy_by_size.v4.md"),
+        groups: &["under_25k", "25k_100k", "100k_1m", "1m_plus", "unknown"],
+        contrasts: &[("1m_plus", "under_25k")],
+        cluster: Some("company"),
+        population: BUY_BY_SIZE_V3,
+    },
+    StudyDef {
+        name: "insider.cluster_buy_by_buyers",
+        version: 4,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/insider.cluster_buy_by_buyers.v4.md"),
+        groups: &["ge_3", "ge_4", "ge_5", "ge_10"],
+        contrasts: &[("ge_5", "ge_3")],
+        cluster: Some("company"),
+        population: CLUSTER_BY_BUYERS_V3,
+    },
+    StudyDef {
+        name: "insider.planned_sale_first_vs_routine",
+        version: 4,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/insider.planned_sale_first_vs_routine.v4.md"),
+        groups: &["first_in_year", "some_history", "routine"],
+        contrasts: &[("first_in_year", "routine")],
+        cluster: Some("company"),
+        population: PLANNED_FIRST_VS_ROUTINE,
+    },
+    StudyDef {
+        name: "insider.plan_ended_cooling_off",
+        version: 4,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/insider.plan_ended_cooling_off.v4.md"),
+        groups: &[
+            "within_cooling_off",
+            "after_cooling_off",
+            "adoption_unknown",
+        ],
+        contrasts: &[("within_cooling_off", "after_cooling_off")],
+        cluster: Some("company"),
+        population: PLAN_ENDED_COOLING_OFF,
+    },
+    StudyDef {
+        name: "activist.new_13d_by_intent",
+        version: 3,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/activist.new_13d_by_intent.v3.md"),
+        groups: &[
+            "engagement",
+            "deal_or_placement",
+            "insider_or_controller",
+            "investment_only",
+            "no_text",
+        ],
+        contrasts: &[("engagement", "investment_only")],
+        cluster: Some("company"),
+        population: NEW_13D_BY_INTENT,
+    },
+    StudyDef {
+        name: "official.trade_by_committee",
+        version: 3,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/official.trade_by_committee.v3.md"),
+        groups: &[
+            "buy_oversees",
+            "buy_other",
+            "buy_unknown",
+            "sale_oversees",
+            "sale_other",
+            "sale_unknown",
+        ],
+        contrasts: &[
+            ("buy_oversees", "buy_other"),
+            ("sale_oversees", "sale_other"),
+        ],
+        cluster: Some("member"),
+        population: TRADE_BY_COMMITTEE,
+    },
+    StudyDef {
+        name: "fund.new_position_by_manager",
+        version: 3,
+        method: METHOD_V4,
+        spec: include_str!("../../../studies/specs/fund.new_position_by_manager.v3.md"),
+        groups: &["focused", "mid", "broad"],
+        contrasts: &[("focused", "broad")],
+        cluster: Some("manager"),
+        population: NEW_POSITION_BY_MANAGER,
+    },
 ];
 
 /// A study by name (`insider.buy_by_role`) or id (`insider.buy_by_role@1`).
@@ -705,6 +822,10 @@ pub struct CaseInput {
     pub no_series_reason: Option<String>,
     /// method@3: issuer filed Form 25/15 or 8-K 3.01/1.03 within 365 days after `known_on`.
     pub delisted_252: bool,
+    /// method@4: month of the first SPY close after `known_on` (`YYYY-MM`).
+    pub spy_month: Option<String>,
+    /// method@4: SPY's return from that close to 252 SPY trading days later; `None` while too recent.
+    pub spy_r252: Option<f64>,
 }
 
 impl CaseInput {
@@ -886,6 +1007,8 @@ pub enum FigureKind {
 /// One line of a study's result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Figure {
+    /// method@4: `None` for the base figure, else the sensitivity scenario (`-100%`, `-30%`, `0%`).
+    pub scenario: Option<String>,
     pub kind: FigureKind,
     /// Group name, or `a - b`.
     pub grp: String,
@@ -1095,6 +1218,32 @@ pub fn compute_figures(
     k: usize,
     two_way: bool,
 ) -> Vec<Figure> {
+    compute_figures_at(
+        &[252, 63],
+        groups,
+        contrasts,
+        cases,
+        yard,
+        draws,
+        seed,
+        k,
+        two_way,
+    )
+}
+
+/// [`compute_figures`] for the given horizons only.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_figures_at(
+    horizons: &[u32],
+    groups: &[&str],
+    contrasts: &[(&str, &str)],
+    cases: &[CaseInput],
+    yard: &Yardstick,
+    draws: usize,
+    seed: u64,
+    k: usize,
+    two_way: bool,
+) -> Vec<Figure> {
     let mut names: Vec<String> = groups.iter().map(|g| g.to_string()).collect();
     for c in cases {
         if !names.contains(&c.group) {
@@ -1107,7 +1256,7 @@ pub fn compute_figures(
         .map(|(i, g)| (g.as_str(), i))
         .collect();
     let mut out = Vec::new();
-    for horizon in [252u32, 63] {
+    for &horizon in horizons {
         let g_n = names.len();
         let mut counts = vec![Counts::default(); g_n];
         let mut ms: Vec<Vec<f64>> = vec![Vec::new(); g_n];
@@ -1341,6 +1490,7 @@ fn push_figures(
         let m = median(&mut ms[g]);
         medians.push(m);
         out.push(Figure {
+            scenario: None,
             kind: FigureKind::Group,
             grp: names[g].clone(),
             horizon,
@@ -1383,6 +1533,7 @@ fn push_figures(
             _ => None,
         };
         out.push(Figure {
+            scenario: None,
             kind: FigureKind::Contrast,
             grp: format!("{a} - {b}"),
             horizon,
@@ -1405,6 +1556,68 @@ fn push_figures(
             top_cluster_share: top,
         });
     }
+}
+
+/// method@4: the cases of one scenario. A case that is not measured at 252 days, whose issuer was
+/// delisted within 365 days and whose SPY horizon is complete gets the assumed whole-horizon
+/// return `r`, on SPY's entry month and with no size band (matched on the month alone). Returns
+/// the inputs and how many cases were given a return.
+pub fn scenario_inputs(cases: &[CaseInput], r: f64) -> (Vec<CaseInput>, usize) {
+    let mut added = 0;
+    let out = cases
+        .iter()
+        .map(|c| {
+            let mut c = c.clone();
+            if c.delisted_252 && c.status(252) != CaseStatus::Measured {
+                if let (Some(month), Some(spy)) = (c.spy_month.clone(), c.spy_r252) {
+                    c.has_series = true;
+                    c.entry = true;
+                    c.old252 = true;
+                    c.month = Some(month);
+                    c.band = Some("unknown".into());
+                    c.r252 = Some(r);
+                    c.x252 = Some(r - spy);
+                    c.no_series_reason = None;
+                    added += 1;
+                }
+            }
+            c
+        })
+        .collect();
+    (out, added)
+}
+
+/// method@4: the 252-day figures of every scenario, groups and contrasts, same seed and `k`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_sensitivity(
+    groups: &[&str],
+    contrasts: &[(&str, &str)],
+    cases: &[CaseInput],
+    yard: &Yardstick,
+    draws: usize,
+    seed: u64,
+    k: usize,
+    two_way: bool,
+) -> Vec<Figure> {
+    let mut out = Vec::new();
+    for (label, r) in SCENARIOS {
+        let (inputs, _) = scenario_inputs(cases, *r);
+        for mut f in compute_figures_at(
+            &[252],
+            groups,
+            contrasts,
+            &inputs,
+            yard,
+            draws,
+            seed,
+            k,
+            two_way,
+        ) {
+            f.scenario = Some((*label).to_string());
+            out.push(f);
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1587,7 +1800,9 @@ SELECT p.kind, p.ref, p.grp, p.issuer_cik, p.known_on::text, p.receipt,
            WHERE dl.issuer_cik = p.issuer_cik
              AND dl.known_on > p.known_on
              AND dl.known_on <= p.known_on + 365
-       ) AS delisted_252
+       ) AS delisted_252,
+       to_char(se.day, 'YYYY-MM') AS spy_month,
+       CASE WHEN se252.day IS NOT NULL AND se.close > 0 THEN se252.close / se.close - 1 END AS spy_r252
 FROM pop p
 LEFT JOIN issuer_price_series ips ON ips.issuer_cik = p.issuer_cik
 LEFT JOIN outcome o ON o.kind = p.kind AND o.ref = p.ref AND o.known_on = p.known_on
@@ -1600,6 +1815,11 @@ LEFT JOIN LATERAL (
     SELECT n, close FROM spy_cal
     WHERE day >= coalesce(o.entry_day, en_fb.day) ORDER BY day LIMIT 1
 ) me ON coalesce(o.entry_day, en_fb.day) IS NOT NULL
+LEFT JOIN LATERAL (
+    SELECT n, day, close FROM spy_cal
+    WHERE day > p.known_on AND day <= p.known_on + 10 ORDER BY day LIMIT 1
+) se ON true
+LEFT JOIN spy_cal se252 ON se252.n = se.n + 252
 LEFT JOIN spy_cal m63  ON m63.n  = me.n + 63
 LEFT JOIN spy_cal m252 ON m252.n = me.n + 252
 LEFT JOIN LATERAL (
@@ -1646,6 +1866,8 @@ ORDER BY p.kind, p.ref",
                 cluster: r.get(17),
                 no_series_reason: r.get(18),
                 delisted_252: r.get(19),
+                spy_month: r.get(20),
+                spy_r252: r.get(21),
             };
             let record = CaseRecord {
                 grp: input.group.clone(),
@@ -1687,7 +1909,6 @@ pub fn run_study_with(
     run_study_with_yardstick(client, def, draws, &yard)
 }
 
-/// [`run_study_with`] reusing a preloaded [`Yardstick`].
 /// Everything a run computes before anything is stored.
 struct Computed {
     price_end: String,
@@ -1726,7 +1947,7 @@ fn compute_study(
     let inputs: Vec<CaseInput> = loaded.iter().map(|c| c.input.clone()).collect();
     let k = def.comparisons();
     let seed = def.seed();
-    let figures = compute_figures(
+    let mut figures = compute_figures(
         def.groups,
         def.contrasts,
         &inputs,
@@ -1736,6 +1957,18 @@ fn compute_study(
         k,
         def.two_way(),
     );
+    if def.method == METHOD_V4 {
+        figures.extend(compute_sensitivity(
+            def.groups,
+            def.contrasts,
+            &inputs,
+            yard,
+            draws,
+            seed,
+            k,
+            def.two_way(),
+        ));
+    }
     Ok(Computed {
         price_end,
         ledger_date,
@@ -1801,9 +2034,10 @@ pub fn run_study_with_yardstick(
                  not_in_file, series_mismatch, series_unchecked, no_ticker, no_entry,
                  too_recent, ended, delisted, measured, no_cell, median_m, m_lo, m_hi, m_adj_lo, m_adj_hi,
                  share_beat, share_lo, share_hi, share_adj_lo, share_adj_hi, median_x, median_r,
-                 median_sector_m, sector_n, ended_median_r63, ended_r63_n, clusters, top_cluster_share)
+                 median_sector_m, sector_n, ended_median_r63, ended_r63_n, clusters, top_cluster_share,
+                 scenario)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
-                     $23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)",
+                     $23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)",
             &[
                 &run_id,
                 &kind,
@@ -1839,6 +2073,7 @@ pub fn run_study_with_yardstick(
                 &(f.ended_r63_n as i64),
                 &(f.clusters as i64),
                 &f.top_cluster_share,
+                &f.scenario,
             ],
         )?;
     }
@@ -1924,8 +2159,9 @@ impl Verification {
     }
 }
 
-fn figure_key(f: &Figure) -> (u32, u8, String) {
+fn figure_key(f: &Figure) -> (Option<String>, u32, u8, String) {
     (
+        f.scenario.clone(),
         f.horizon,
         if f.kind == FigureKind::Group { 0 } else { 1 },
         f.grp.clone(),
@@ -2022,6 +2258,8 @@ mod tests {
             x63: Some(x / 4.0),
             no_series_reason: None,
             delisted_252: false,
+            spy_month: None,
+            spy_r252: None,
         }
     }
 
@@ -2039,23 +2277,109 @@ mod tests {
         Yardstick::from_rows(&rows)
     }
 
+    fn delisted(group: &str, month: &str) -> CaseInput {
+        CaseInput {
+            group: group.into(),
+            has_series: false,
+            entry: false,
+            old252: false,
+            old63: false,
+            no_series_reason: Some("not_in_file".into()),
+            delisted_252: true,
+            spy_month: Some(month.into()),
+            spy_r252: Some(0.10),
+            ..CaseInput::default()
+        }
+    }
+
+    #[test]
+    fn a_scenario_gives_only_delisted_unmeasured_cases_a_return() {
+        let mut cases = vec![case("a", "2022-01", 0.05), delisted("a", "2022-02")];
+        // delisted but measured: left alone
+        let mut measured_delisted = case("a", "2022-03", 0.07);
+        measured_delisted.delisted_252 = true;
+        cases.push(measured_delisted);
+        // not delisted and not in the file: left alone
+        let mut plain = delisted("a", "2022-04");
+        plain.delisted_252 = false;
+        cases.push(plain);
+        // delisted but the SPY horizon is not complete: left alone
+        let mut recent = delisted("a", "2022-05");
+        recent.spy_r252 = None;
+        cases.push(recent);
+        let (out, added) = scenario_inputs(&cases, -0.30);
+        assert_eq!(added, 1);
+        assert_eq!(out[0].x252, Some(0.05), "a measured case is unchanged");
+        let d = &out[1];
+        assert_eq!(d.status(252), CaseStatus::Measured);
+        assert_eq!(d.month.as_deref(), Some("2022-02"));
+        assert_eq!(d.band.as_deref(), Some("unknown"));
+        assert_eq!(d.r252, Some(-0.30));
+        assert!(
+            (d.x252.unwrap() - (-0.30 - 0.10)).abs() < 1e-12,
+            "assumed minus SPY"
+        );
+        assert_eq!(out[2].x252, Some(0.07));
+        assert_eq!(out[3].status(252), CaseStatus::NoSeries);
+        assert_eq!(out[4].status(252), CaseStatus::NoSeries);
+    }
+
+    #[test]
+    fn sensitivity_figures_follow_the_scenario_and_leave_the_base_alone() {
+        let months = [
+            "2022-01", "2022-02", "2022-03", "2022-04", "2022-05", "2022-06", "2022-07", "2022-08",
+            "2022-09", "2022-10", "2022-11", "2022-12",
+        ];
+        let yard = flat_yardstick(&months);
+        let mut cases = Vec::new();
+        for i in 0..80 {
+            cases.push(case("g", months[i % 12], 0.02));
+        }
+        for i in 0..20 {
+            cases.push(delisted("g", months[i % 12]));
+        }
+        let base = compute_figures(&["g"], &[], &cases, &yard, 200, 7, 1, false);
+        let base_g = base.iter().find(|f| f.horizon == 252).unwrap();
+        assert_eq!(base_g.counts.measured, 80);
+        assert_eq!(base_g.counts.delisted, 20);
+        assert!(base.iter().all(|f| f.scenario.is_none()));
+        let sens = compute_sensitivity(&["g"], &[], &cases, &yard, 200, 7, 1, false);
+        let labels: Vec<_> = sens.iter().filter_map(|f| f.scenario.as_deref()).collect();
+        assert_eq!(labels, ["-100%", "-30%", "0%"]);
+        assert!(sens.iter().all(|f| f.horizon == 252));
+        let med = |l: &str| {
+            sens.iter()
+                .find(|f| f.scenario.as_deref() == Some(l))
+                .unwrap()
+        };
+        assert!(
+            sens.iter().all(|f| f.counts.measured == 100),
+            "all 20 added"
+        );
+        // 80 cases at +2% and 20 at (r - 10%) over a flat yardstick: the median is +2% in every
+        // scenario, but the 20 added cases pull the lower tail, not the median.
+        assert!((med("-100%").median_m.unwrap() - 0.02).abs() < 1e-12);
+        let low = med("-100%").m_range.unwrap();
+        let high = med("0%").m_range.unwrap();
+        assert!(
+            low.lo <= high.lo + 1e-12,
+            "a worse scenario cannot raise the lower end"
+        );
+    }
+
     #[test]
     fn every_spec_names_its_study_and_method() {
         assert!(METHOD_SPEC.contains(&format!("`{METHOD}`")));
         assert!(METHOD_V2_SPEC.contains(&format!("`{METHOD_V2}`")));
         assert!(METHOD_V3_SPEC.contains(&format!("`{METHOD_V3}`")));
+        assert!(METHOD_V4_SPEC.contains(&format!("`{METHOD_V4}`")));
         for d in STUDIES {
             assert!(
-                d.method == METHOD || d.method == METHOD_V2 || d.method == METHOD_V3,
+                [METHOD, METHOD_V2, METHOD_V3, METHOD_V4].contains(&d.method),
                 "{}",
                 d.name
             );
-            assert_eq!(
-                d.two_way(),
-                d.method == METHOD_V2 || d.method == METHOD_V3,
-                "{}",
-                d.name
-            );
+            assert_eq!(d.two_way(), d.method != METHOD, "{}", d.name);
             if let Some(c) = d.cluster {
                 assert!(
                     d.spec.contains("**Cluster:**") && d.spec.contains(c),

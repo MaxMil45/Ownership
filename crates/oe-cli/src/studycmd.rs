@@ -103,7 +103,7 @@ pub fn concentration_rows(run: &StudyRun) -> Vec<(String, usize, usize, f64, Opt
     let mut order: Vec<String> = run
         .figures
         .iter()
-        .filter(|f| f.kind == FigureKind::Group && f.horizon == 252)
+        .filter(|f| f.scenario.is_none() && f.kind == FigureKind::Group && f.horizon == 252)
         .map(|f| f.grp.clone())
         .collect();
     let mut per: BTreeMap<String, BTreeMap<Option<i64>, usize>> = BTreeMap::new();
@@ -146,7 +146,7 @@ fn clusters_table(out: &mut String, run: &StudyRun, unit: &str) {
     for f in run
         .figures
         .iter()
-        .filter(|f| f.kind == FigureKind::Group && f.horizon == 252)
+        .filter(|f| f.scenario.is_none() && f.kind == FigureKind::Group && f.horizon == 252)
     {
         let top = f.top_cluster_share;
         let flag = if top.is_some_and(|t| t > oe_store::MAX_CLUSTER_SHARE) {
@@ -186,15 +186,121 @@ fn concentration(out: &mut String, run: &StudyRun) {
     }
 }
 
-/// The report, `report.md`.
 /// `method@3` -> `3`: the number in the method file's name (`studies/method.v3.md`).
 fn method_version(method: &str) -> &str {
     method.rsplit('@').next().unwrap_or("1")
 }
 
+/// method@4: the survivorship sensitivity. Writes one table per scenario and returns the lines
+/// for the Reading section: which base findings stand under all three scenarios, and which
+/// figures are sensitive to delistings.
+fn sensitivity_section(out: &mut String, run: &StudyRun, two_way: bool) -> Vec<String> {
+    let scenarios: Vec<&str> = {
+        let mut v: Vec<&str> = Vec::new();
+        for f in run.figures.iter().filter_map(|f| f.scenario.as_deref()) {
+            if !v.contains(&f) {
+                v.push(f);
+            }
+        }
+        v
+    };
+    if scenarios.is_empty() {
+        return Vec::new();
+    }
+    let base = |kind: FigureKind, grp: &str| {
+        run.figures
+            .iter()
+            .find(|f| f.scenario.is_none() && f.horizon == 252 && f.kind == kind && f.grp == grp)
+    };
+    let _ = writeln!(
+        out,
+        "\n## Survivorship sensitivity (method@4, 12 months)\n\nCases that are not measured, whose company was delisted within 365 days (Form 25, Form 15, 8-K Item 3.01 or 1.03), get an assumed return for the whole 252 days, matched on SPY's entry month alone. A scenario never creates a finding; it shows how far the delisted cases could move a figure.\n"
+    );
+    let mut notes = Vec::new();
+    let mut stands: Vec<(String, bool)> = Vec::new();
+    for sc in &scenarios {
+        let _ = writeln!(out, "### Assumed return `{sc}`\n");
+        let _ = writeln!(
+            out,
+            "| Group or contrast | Added cases | Measured | Median matched excess, 95% and adjusted range | Base reading |"
+        );
+        let _ = writeln!(out, "|---|---:|---:|---|---|");
+        for f in run
+            .figures
+            .iter()
+            .filter(|f| f.scenario.as_deref() == Some(*sc) && f.horizon == 252)
+        {
+            let b = base(f.kind, &f.grp);
+            let added = if f.kind == FigureKind::Group {
+                b.map_or("–".to_string(), |b| {
+                    f.counts
+                        .measured
+                        .saturating_sub(b.counts.measured)
+                        .to_string()
+                })
+            } else {
+                "–".to_string()
+            };
+            let (f_find, b_find) = (
+                f.is_finding(two_way),
+                b.is_some_and(|b| b.is_finding(two_way)),
+            );
+            let f_out = f.m_range.is_some_and(|r| r.adjusted_excludes_zero());
+            let b_out = b.is_some_and(|b| b.m_range.is_some_and(|r| r.adjusted_excludes_zero()));
+            let tag = if f_out != b_out {
+                notes.push(format!(
+                    "* `{}` is sensitive to delistings: under {} the adjusted range {} zero, in the base figure it {}.",
+                    f.grp,
+                    sc,
+                    if f_out { "leaves out" } else { "includes" },
+                    if b_out { "leaves it out" } else { "includes it" }
+                ));
+                "sensitive to delistings"
+            } else {
+                "same reading"
+            };
+            if b_find {
+                match stands.iter_mut().find(|(g, _)| *g == f.grp) {
+                    Some(e) => e.1 &= f_find,
+                    None => stands.push((f.grp.clone(), f_find)),
+                }
+            }
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {} | {} {} | {} |",
+                f.grp,
+                added,
+                f.counts.measured,
+                pct(f.median_m),
+                range(f.m_range, pct),
+                tag
+            );
+        }
+        let _ = writeln!(out);
+    }
+    for (g, ok) in stands {
+        notes.push(if ok {
+            format!("* `{g}`: the base finding also holds under every scenario.")
+        } else {
+            format!("* `{g}`: the base finding does not hold under every scenario; read it as sensitive to delistings.")
+        });
+    }
+    if notes.is_empty() {
+        notes.push(
+            "* Survivorship: no figure changes its reading under any of the three delisting scenarios.".to_string(),
+        );
+    }
+    notes
+}
+
+/// The report, `report.md`.
 pub fn report(run: &StudyRun) -> String {
     let mut out = String::new();
-    let figs: Vec<&Figure> = run.figures.iter().collect();
+    let figs: Vec<&Figure> = run
+        .figures
+        .iter()
+        .filter(|f| f.scenario.is_none())
+        .collect();
     let _ = writeln!(out, "# Study `{}`: results\n", run.study_id);
     let two_way = run.cluster.is_some();
     let _ = writeln!(
@@ -280,6 +386,7 @@ pub fn report(run: &StudyRun) -> String {
             "\n{no_cell} measured case(s) had no yardstick cell for their month and are left out of the matched figures."
         );
     }
+    let sensitive = sensitivity_section(&mut out, run, two_way);
     let _ = writeln!(out, "\n## Reading\n");
     let mut any = false;
     for f in figs.iter().filter(|f| f.horizon == 252) {
@@ -311,6 +418,9 @@ pub fn report(run: &StudyRun) -> String {
             "* No group or contrast differs from its yardstick by more than chance allows (adjusted ranges)."
         );
     }
+    for line in sensitive {
+        let _ = writeln!(out, "{line}");
+    }
     if run.survivors_only {
         let _ = writeln!(
             out,
@@ -327,7 +437,7 @@ pub fn report(run: &StudyRun) -> String {
 /// `figures.csv`: one line per figure.
 pub fn figures_csv(run: &StudyRun) -> String {
     let mut out = String::from(
-        "study,kind,group,horizon,population,no_series,not_in_file,series_mismatch,series_unchecked,no_ticker,no_entry,too_recent,ended,delisted,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n,clusters,top_cluster_share,survivors_only\n",
+        "study,kind,group,horizon,population,no_series,not_in_file,series_mismatch,series_unchecked,no_ticker,no_entry,too_recent,ended,delisted,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n,clusters,top_cluster_share,survivors_only,scenario\n",
     );
     for f in &run.figures {
         let c = f.counts;
@@ -346,7 +456,7 @@ pub fn figures_csv(run: &StudyRun) -> String {
         let [sl, sh, sal, sah] = r(f.share_range);
         let _ = writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             run.study_id,
             if f.kind == FigureKind::Group {
                 "group"
@@ -383,7 +493,8 @@ pub fn figures_csv(run: &StudyRun) -> String {
             f.sector_n,
             f.clusters,
             opt_num(f.top_cluster_share),
-            run.survivors_only
+            run.survivors_only,
+            f.scenario.as_deref().map_or(String::new(), csv)
         );
     }
     out
@@ -483,7 +594,11 @@ pub fn study(argv: &[String]) -> Result<(), String> {
             run.cases.len(),
             run.price_end
         );
-        for f in run.figures.iter().filter(|f| f.horizon == 252) {
+        for f in run
+            .figures
+            .iter()
+            .filter(|f| f.scenario.is_none() && f.horizon == 252)
+        {
             println!(
                 "  {:<32} measured {:>7}  median {:>7}  {}",
                 f.grp,
@@ -567,6 +682,7 @@ mod tests {
     fn every_figure_shows_its_count_and_a_range_or_the_reason_for_none() {
         use oe_store::{Counts, Figure, FigureKind, Range};
         let fig = |grp: &str, range: Option<Range>| Figure {
+            scenario: None,
             kind: FigureKind::Group,
             grp: grp.into(),
             horizon: 252,

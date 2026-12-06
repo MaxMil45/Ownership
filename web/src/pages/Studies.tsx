@@ -11,6 +11,8 @@ import {
 import { count } from "../format";
 import { hashFor, type Route } from "../router";
 import {
+  addedCases,
+  sensitiveToDelistings,
   blocks,
   groupLabel,
   READING_TEXT,
@@ -161,6 +163,56 @@ function FigureTable({ figures, horizon, twoWay }: { figures: StudyFigure[]; hor
         })}
       </tbody>
     </table>
+  );
+}
+
+/** Method 4: what the figures would be if the delisted cases that have no price had lost 100%, 30% or nothing. */
+function Sensitivity({ base, sensitivity, twoWay }: { base: StudyFigure[]; sensitivity: StudyFigure[]; twoWay: boolean }) {
+  const scenarios = Array.from(new Set(sensitivity.map((f) => f.scenario ?? "")));
+  return (
+    <>
+      {scenarios.map((sc) => (
+        <div key={sc}>
+          <h3>Delisted cases lose {sc === "0%" ? "nothing (0%)" : sc.replace("-", "")}</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th className="num">Cases added</th>
+                <th className="num">Measured</th>
+                <th className="num">Median vs ordinary companies of its size</th>
+                <th>Adjusted range</th>
+                <th>Reading</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sensitivity
+                .filter((f) => f.scenario === sc && f.horizon === 252)
+                .map((f) => {
+                  const r = reading(f);
+                  const added = addedCases(base, f);
+                  return (
+                    <tr key={`${sc}-${f.kind}-${f.grp}`}>
+                      <td>{f.kind === "contrast" ? <em>{groupLabel(f.grp)}</em> : groupLabel(f.grp)}</td>
+                      <td className="num">{added === null ? "–" : count(added)}</td>
+                      <td className="num">{count(f.measured)}</td>
+                      <td className="num">{signed(f.median_m)}</td>
+                      <td>{adjText(f.m, signed)}</td>
+                      <td>
+                        <span className={`tag${r === "finding" || r === "concentrated" ? " warn" : ""}`}>
+                          {READING_TEXT[r]}
+                        </span>
+                        {sensitiveToDelistings(base, f) && <span className="tag warn"> Sensitive to delistings</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      {twoWay && <p className="sub">Same bootstrap, clusters and 20% rule as the main table.</p>}
+    </>
   );
 }
 
@@ -454,6 +506,17 @@ function Detail({ study, data }: { study: StudyView; data: StudiesResponse }) {
             </p>
             <Survivorship figures={run.figures} />
           </div>
+          {run.sensitivity && run.sensitivity.length > 0 && (
+            <div className="card">
+              <h2>If the delisted companies had a return</h2>
+              <p className="sub">
+                The price file has no delisted companies. Here every case that is not measured and whose company was
+                delisted within a year is given an assumed 12-month return, and the figures are worked out again. A
+                scenario never makes a finding; it shows how far the missing companies could move a figure.
+              </p>
+              <Sensitivity base={run.figures} sensitivity={run.sensitivity} twoWay={twoWay} />
+            </div>
+          )}
         </>
       )}
 

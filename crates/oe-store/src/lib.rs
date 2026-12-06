@@ -148,10 +148,10 @@ pub use shares::{
     SHARES_CONCEPTS,
 };
 pub use study::{
-    compute_figures, find_study, load_yardstick, run_study, run_study_with,
-    run_study_with_yardstick, verify_study, CaseInput, CaseRecord, CaseStatus, Counts, Figure,
-    FigureKind, Range, StudyDef, StudyRun, Verification, Yardstick, MAX_CLUSTER_SHARE, METHOD,
-    METHOD_V2, METHOD_V3, STUDIES,
+    compute_figures, compute_figures_at, compute_sensitivity, find_study, load_yardstick,
+    run_study, run_study_with, run_study_with_yardstick, scenario_inputs, verify_study, CaseInput,
+    CaseRecord, CaseStatus, Counts, Figure, FigureKind, Range, StudyDef, StudyRun, Verification,
+    Yardstick, MAX_CLUSTER_SHARE, METHOD, METHOD_V2, METHOD_V3, METHOD_V4, SCENARIOS, STUDIES,
 };
 pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
 

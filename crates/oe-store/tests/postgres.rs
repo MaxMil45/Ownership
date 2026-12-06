@@ -94,7 +94,8 @@ fn migrate_is_idempotent() {
             "0029_study_clusters",
             "0030_efficiency_and_method3",
             "0031_models",
-            "0032_price_status_adjusted"
+            "0032_price_status_adjusted",
+            "0033_study_scenario"
         ]
     );
     assert!(
@@ -3806,6 +3807,24 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
         .unwrap();
     oe_store::build_outcomes(&mut s.client).unwrap();
 
+    // The same buy again at a company that was delisted 100 days later and has no price series:
+    // counted by every method@3 and method@4 study, given a return only by method@4's scenarios.
+    s.client
+        .batch_execute(&format!(
+            "INSERT INTO filing SELECT (jsonb_populate_record(NULL::filing, to_jsonb(f)
+                 || jsonb_build_object('accession', 'gone-{acc}'))).*
+             FROM filing f WHERE accession = '{acc}';
+             INSERT INTO insider_transaction SELECT (jsonb_populate_record(NULL::insider_transaction, to_jsonb(t)
+                 || jsonb_build_object('accession', 'gone-{acc}', 'id', t.id + 2000000, 'issuer_cik', 9999999))).*
+             FROM insider_transaction t WHERE accession = '{acc}';
+             INSERT INTO filing_owner_role SELECT (jsonb_populate_record(NULL::filing_owner_role, to_jsonb(r)
+                 || jsonb_build_object('accession', 'gone-{acc}'))).*
+             FROM filing_owner_role r WHERE accession = '{acc}';
+             INSERT INTO delisting (issuer_cik, known_on, form, accession)
+             VALUES (9999999, DATE '{known_on}' + 100, '25', 'delist-1');"
+        ))
+        .unwrap();
+
     let def = oe_store::find_study("insider.buy_by_role").unwrap();
     let run = oe_store::run_study_with(&mut s.client, def, 200).unwrap();
     let ours: Vec<_> = run
@@ -3895,10 +3914,60 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
             .unwrap();
         assert_eq!(g, f);
     }
+    // method@4: the delisted company's case is not measured in the base figures and is measured,
+    // with the assumed return, in each of the three scenarios; everything is stored and read back.
+    let d4 = oe_store::find_study("insider.buy_by_role@4").unwrap();
+    let run4 = oe_store::run_study_with(&mut s.client, d4, 50).unwrap();
+    let base_of = |f: &oe_store::Figure| {
+        run4.figures
+            .iter()
+            .find(|b| {
+                b.scenario.is_none() && b.horizon == 252 && b.kind == f.kind && b.grp == f.grp
+            })
+            .unwrap()
+            .clone()
+    };
+    let sens: Vec<_> = run4
+        .figures
+        .iter()
+        .filter(|f| f.scenario.is_some())
+        .collect();
+    assert_eq!(
+        sens.len(),
+        oe_store::SCENARIOS.len() * (d4.groups.len() + d4.contrasts.len())
+    );
+    for (label, _) in oe_store::SCENARIOS {
+        let f = sens
+            .iter()
+            .find(|f| f.scenario.as_deref() == Some(*label) && f.grp == "director")
+            .unwrap();
+        assert_eq!(
+            f.counts.measured,
+            base_of(f).counts.measured + 1,
+            "the delisted case is added under {label}"
+        );
+        assert_eq!(f.counts.delisted, base_of(f).counts.delisted);
+    }
+    let back4 = oe_store::latest_run(&mut s.client, &d4.id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(back4.figures.len(), run4.figures.len());
+    assert_eq!(
+        back4
+            .figures
+            .iter()
+            .filter(|f| f.scenario.is_some())
+            .count(),
+        sens.len()
+    );
+    let yard = oe_store::load_yardstick(&mut s.client).unwrap();
+    assert!(matches!(
+        oe_store::verify_study(&mut s.client, d4, &yard).unwrap(),
+        oe_store::Verification::Same { .. }
+    ));
     // Gate 4: the same ledger, prices and spec reproduce the stored run exactly; a stored figure
     // that was altered, a moved price file and a study never run are each told apart.
     use oe_store::Verification as V;
-    let yard = oe_store::load_yardstick(&mut s.client).unwrap();
     assert_eq!(
         oe_store::verify_study(&mut s.client, def, &yard).unwrap(),
         V::Same {
