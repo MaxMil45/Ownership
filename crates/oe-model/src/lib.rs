@@ -1,7 +1,8 @@
-//! Pre-registered research models (ADR 0016, `model_method@1`).
+//! Pre-registered research models (ADR 0016, `model_method@1` and `@2`).
 //!
 //! Pure standard-library Rust (ADR 0001): coordinate-descent L2 logistic
-//! regression with optional sign constraints, out-of-fold Platt scaling,
+//! regression with optional sign constraints, out-of-fold Platt scaling
+//! (`@1`) or isotonic calibration (`@2`),
 //! empirical-Bayes shrinkage, proper scoring rules (`LL_skill`, Brier skill,
 //! ROC AUC, 10-bin ECE), two-way `(month × company)` bootstrap CIs, purged +
 //! embargoed expanding walk-forward validation, and live scorecard decay checks.
@@ -11,7 +12,10 @@ pub mod logistic;
 pub mod metrics;
 pub mod walkforward;
 
-pub use calibrate::{beta_binomial_shrink, normal_normal_shrink, PlattCalibrator};
+pub use calibrate::{
+    beta_binomial_shrink, normal_normal_shrink, CalibrationKind, Calibrator, IsotonicBlock,
+    IsotonicCalibrator, PlattCalibrator, ISOTONIC_MIN_CASES,
+};
 pub use logistic::{
     fit_logistic, fit_logistic_fixed, logit, sigmoid, LogisticModel, SignConstraint,
     DEFAULT_LAMBDAS,
@@ -22,5 +26,5 @@ pub use metrics::{
 };
 pub use walkforward::{
     add_days_ymd, evaluate_model, live_scorecard_no_edge, CasePrediction, EvalConfig,
-    EvaluationReport, FoldResult, LiveQuarter, Sample, Verdict,
+    EvaluationReport, FoldResult, LiveQuarter, LockboxGate, Sample, Verdict,
 };

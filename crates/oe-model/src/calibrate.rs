@@ -71,6 +71,178 @@ impl PlattCalibrator {
     }
 }
 
+/// Which calibration a method uses: Platt scaling (`model_method@1`) or
+/// isotonic regression on out-of-fold logits (`model_method@2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CalibrationKind {
+    #[default]
+    Platt,
+    Isotonic,
+}
+
+/// One isotonic block: its cases' mean raw logit, counts and probability.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IsotonicBlock {
+    pub mean_logit: f64,
+    pub cases: usize,
+    pub positives: usize,
+    pub prob: f64,
+}
+
+/// Isotonic regression on raw logits (`model_method@2` §2): pool-adjacent-violators,
+/// blocks merged up to `max(50, n / 100)` cases, block probability
+/// `(positives + 0.5) / (cases + 1)`, linear interpolation in the logit between
+/// block mean logits, flat beyond the ends. No blocks = identity (`sigmoid(z)`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IsotonicCalibrator {
+    pub blocks: Vec<IsotonicBlock>,
+    /// Blocks whose smoothed probability was raised to the block before it, so the
+    /// map stays non-decreasing (only possible where raw rates are near 0 or 1).
+    pub raised: usize,
+}
+
+/// Fewer out-of-fold cases than this: identity calibration (`model_method@2` §2).
+pub const ISOTONIC_MIN_CASES: usize = 200;
+
+impl IsotonicCalibrator {
+    pub fn fit(raw_logits: &[f64], ys: &[bool]) -> Self {
+        assert_eq!(raw_logits.len(), ys.len());
+        let n = raw_logits.len();
+        let pos = ys.iter().filter(|&&y| y).count();
+        if n < ISOTONIC_MIN_CASES || pos == 0 || pos == n {
+            return Self::default();
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| raw_logits[a].total_cmp(&raw_logits[b]));
+
+        // (sum of logits, cases, positives); ties of the logit start in one group.
+        let mut stack: Vec<(f64, usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < n {
+            let z = raw_logits[order[i]];
+            let mut g = (0.0, 0usize, 0usize);
+            while i < n && raw_logits[order[i]] == z {
+                g.0 += z;
+                g.1 += 1;
+                g.2 += usize::from(ys[order[i]]);
+                i += 1;
+            }
+            stack.push(g);
+            // Pool while the block before is not below this one (non-decreasing rates).
+            while stack.len() >= 2 {
+                let b = stack[stack.len() - 1];
+                let a = stack[stack.len() - 2];
+                if a.2 as f64 * b.1 as f64 >= b.2 as f64 * a.1 as f64 {
+                    stack.pop();
+                    let last = stack.last_mut().unwrap();
+                    *last = (a.0 + b.0, a.1 + b.1, a.2 + b.2);
+                } else {
+                    break;
+                }
+            }
+        }
+
+        // Merge, lowest first, until every block holds at least max(50, n / 100) cases.
+        let min_cases = (n / 100).max(50);
+        let mut merged: Vec<(f64, usize, usize)> = Vec::new();
+        let mut acc: Option<(f64, usize, usize)> = None;
+        for g in stack {
+            let a = match acc {
+                Some(a) => (a.0 + g.0, a.1 + g.1, a.2 + g.2),
+                None => g,
+            };
+            if a.1 >= min_cases {
+                merged.push(a);
+                acc = None;
+            } else {
+                acc = Some(a);
+            }
+        }
+        if let Some(a) = acc {
+            match merged.last_mut() {
+                Some(l) => *l = (l.0 + a.0, l.1 + a.1, l.2 + a.2),
+                None => merged.push(a),
+            }
+        }
+
+        let mut raised = 0;
+        let mut blocks: Vec<IsotonicBlock> = Vec::with_capacity(merged.len());
+        for (sum_z, cases, positives) in merged {
+            let mut prob = (positives as f64 + 0.5) / (cases as f64 + 1.0);
+            if let Some(prev) = blocks.last() {
+                if prob < prev.prob {
+                    prob = prev.prob;
+                    raised += 1;
+                }
+            }
+            blocks.push(IsotonicBlock {
+                mean_logit: sum_z / cases as f64,
+                cases,
+                positives,
+                prob,
+            });
+        }
+        Self { blocks, raised }
+    }
+
+    pub fn apply(&self, raw_logit: f64) -> f64 {
+        let b = &self.blocks;
+        let (Some(first), Some(last)) = (b.first(), b.last()) else {
+            return sigmoid(raw_logit);
+        };
+        if raw_logit <= first.mean_logit {
+            return first.prob;
+        }
+        if raw_logit >= last.mean_logit {
+            return last.prob;
+        }
+        // First block whose mean logit is above z; z lies between it and the one before.
+        let hi = b.partition_point(|x| x.mean_logit <= raw_logit);
+        let (lo, up) = (&b[hi - 1], &b[hi]);
+        let t = (raw_logit - lo.mean_logit) / (up.mean_logit - lo.mean_logit);
+        lo.prob + t * (up.prob - lo.prob)
+    }
+}
+
+/// A fitted calibrator of either kind.
+#[derive(Debug, Clone)]
+pub enum Calibrator {
+    Platt(PlattCalibrator),
+    Isotonic(IsotonicCalibrator),
+}
+
+impl Default for Calibrator {
+    fn default() -> Self {
+        Self::Platt(PlattCalibrator::default())
+    }
+}
+
+impl Calibrator {
+    /// Fit the given kind on out-of-fold raw logits.
+    pub fn fit(kind: CalibrationKind, raw_logits: &[f64], ys: &[bool]) -> Self {
+        match kind {
+            CalibrationKind::Platt => Self::Platt(PlattCalibrator::fit(raw_logits, ys)),
+            CalibrationKind::Isotonic => Self::Isotonic(IsotonicCalibrator::fit(raw_logits, ys)),
+        }
+    }
+
+    /// The identity of the given kind (too few cases to calibrate).
+    pub fn identity(kind: CalibrationKind) -> Self {
+        match kind {
+            CalibrationKind::Platt => Self::Platt(PlattCalibrator::default()),
+            CalibrationKind::Isotonic => Self::Isotonic(IsotonicCalibrator::default()),
+        }
+    }
+
+    #[inline]
+    pub fn apply(&self, raw_logit: f64) -> f64 {
+        match self {
+            Self::Platt(c) => c.apply(raw_logit),
+            Self::Isotonic(c) => c.apply(raw_logit),
+        }
+    }
+}
+
 /// Beta-binomial empirical-Bayes posterior mean:
 /// `(successes + prior_strength * prior_mean) / (trials + prior_strength)`.
 pub fn beta_binomial_shrink(
@@ -128,6 +300,74 @@ mod tests {
         let cal_ps: Vec<f64> = logits.iter().map(|&z| cal.apply(z)).collect();
         assert!(log_loss(&ys, &cal_ps) < log_loss(&ys, &raw_ps) - 0.1);
         assert!(cal.a < 0.6, "expected shrinkage a < 0.6, got {}", cal.a);
+    }
+
+    /// An S-shaped truth (too low in the middle, too high at the top), as in
+    /// `insider.sale_follows_notice@1`: Platt cannot follow it, isotonic can.
+    #[test]
+    fn isotonic_follows_an_s_shaped_curve_that_platt_cannot() {
+        use crate::metrics::ece_and_reliability;
+        let mut s: u64 = 99;
+        let mut next_u = || {
+            s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = s;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) as f64) / (u64::MAX as f64)
+        };
+        let truth = |z: f64| {
+            let p: f64 = sigmoid(z);
+            (0.5 + (p - 0.5).signum() * (2.0 * (p - 0.5).abs()).powf(0.4) / 2.0).clamp(0.01, 0.97)
+        };
+        let mut logits = Vec::new();
+        let mut ys = Vec::new();
+        for _ in 0..20_000 {
+            let z = (next_u() - 0.3) * 12.0;
+            logits.push(z);
+            ys.push(next_u() < truth(z));
+        }
+        let platt = PlattCalibrator::fit(&logits, &ys);
+        let iso = IsotonicCalibrator::fit(&logits, &ys);
+        let pp: Vec<f64> = logits.iter().map(|&z| platt.apply(z)).collect();
+        let pi: Vec<f64> = logits.iter().map(|&z| iso.apply(z)).collect();
+        let (ece_p, _) = ece_and_reliability(&ys, &pp, 10);
+        let (ece_i, _) = ece_and_reliability(&ys, &pi, 10);
+        assert!(ece_i < 0.01, "isotonic ECE {ece_i}");
+        assert!(ece_p > 2.0 * ece_i, "platt {ece_p} vs isotonic {ece_i}");
+        assert!(log_loss(&ys, &pi) < log_loss(&ys, &pp));
+    }
+
+    #[test]
+    fn isotonic_blocks_are_large_enough_monotone_and_never_certain() {
+        let mut logits = Vec::new();
+        let mut ys = Vec::new();
+        for i in 0..1_000 {
+            let z = (i as f64 - 500.0) / 50.0;
+            logits.push(z);
+            // A violation at the bottom and certain outcomes at both ends.
+            ys.push(if i < 100 { i % 2 == 0 } else { i >= 600 });
+        }
+        let c = IsotonicCalibrator::fit(&logits, &ys);
+        assert!(c.blocks.len() >= 2);
+        for b in &c.blocks {
+            assert!(b.cases >= 50, "{b:?}");
+            assert!(b.prob > 0.0 && b.prob < 1.0);
+        }
+        let mut prev = 0.0;
+        for k in -700..700 {
+            let p = c.apply(k as f64 / 50.0);
+            assert!(p >= prev - 1e-12, "not monotone at {k}");
+            prev = p;
+        }
+        assert_eq!(c.blocks.iter().map(|b| b.cases).sum::<usize>(), 1_000);
+        // Too few cases, or one class only: identity.
+        assert!(IsotonicCalibrator::fit(&logits[..150], &ys[..150])
+            .blocks
+            .is_empty());
+        assert!(IsotonicCalibrator::fit(&logits[700..], &ys[700..])
+            .blocks
+            .is_empty());
+        assert_eq!(IsotonicCalibrator::default().apply(0.0), 0.5);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Pre-registered research models (ADR 0016 / `model_method@1`): point-in-time
+//! Pre-registered research models (ADR 0016 / `model_method@1` and `@2`): point-in-time
 //! feature extraction, walk-forward + single-look lockbox execution, persistence
 //! into `model_run` / `model_score`, and local-only read queries.
 
@@ -9,8 +9,8 @@ use crate::model_notice::{
 };
 use crate::study::load_yardstick;
 use oe_model::{
-    add_days_ymd, evaluate_model, live_scorecard_no_edge, log_loss, EvalConfig, EvaluationReport,
-    LiveQuarter, Sample, SignConstraint, SkillSummary,
+    add_days_ymd, evaluate_model, live_scorecard_no_edge, log_loss, CalibrationKind, Calibrator,
+    EvalConfig, EvaluationReport, LiveQuarter, LockboxGate, Sample, SignConstraint, SkillSummary,
 };
 use postgres::Client;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -18,12 +18,26 @@ use std::f64::consts::TAU;
 
 pub const MODEL_METHOD: &str = "model_method@1";
 pub const MODEL_METHOD_SPEC: &str = include_str!("../../../models/method.v1.md");
+/// `model_method@1` with isotonic calibration (`models/method.v2.md`).
+pub const MODEL_METHOD_V2: &str = "model_method@2";
+pub const MODEL_METHOD_V2_SPEC: &str = include_str!("../../../models/method.v2.md");
+
+/// The text of a model method by its id.
+pub fn model_method_spec(method: &str) -> Option<&'static str> {
+    match method {
+        MODEL_METHOD => Some(MODEL_METHOD_SPEC),
+        MODEL_METHOD_V2 => Some(MODEL_METHOD_V2_SPEC),
+        _ => None,
+    }
+}
 
 const NEXT_BUYER_V1_SPEC: &str = include_str!("../../../models/specs/insider.next_buyer.v1.md");
 const BEAT_YARDSTICK_V1_SPEC: &str =
     include_str!("../../../models/specs/insider.beat_yardstick.v1.md");
 const SALE_FOLLOWS_NOTICE_V1_SPEC: &str =
     include_str!("../../../models/specs/insider.sale_follows_notice.v1.md");
+const SALE_FOLLOWS_NOTICE_V2_SPEC: &str =
+    include_str!("../../../models/specs/insider.sale_follows_notice.v2.md");
 
 /// Which dataset a model reads. Track 1 models read filings only; Track 2 reads the user's prices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +79,8 @@ pub struct ModelDef {
     pub min_positive_folds: usize,
     pub max_ece: f64,
     pub survivors_only: bool,
+    /// The spec's condition for opening the lockbox, if it names one.
+    pub lockbox_gate: Option<LockboxGate>,
 }
 
 impl ModelDef {
@@ -91,6 +107,12 @@ impl ModelDef {
             max_ece: self.max_ece,
             survivors_only: self.survivors_only,
             bootstrap_draws: 1000,
+            calibration: if self.method == MODEL_METHOD_V2 {
+                CalibrationKind::Isotonic
+            } else {
+                CalibrationKind::Platt
+            },
+            lockbox_gate: self.lockbox_gate,
         }
     }
 }
@@ -114,6 +136,7 @@ pub const MODELS: &[ModelDef] = &[
         min_positive_folds: 5,
         max_ece: 0.02,
         survivors_only: false,
+        lockbox_gate: None,
     },
     ModelDef {
         name: "insider.beat_yardstick",
@@ -134,6 +157,7 @@ pub const MODELS: &[ModelDef] = &[
         max_ece: 0.02,
         // On Stooq prices, Track 2 is permanently survivors_only.
         survivors_only: true,
+        lockbox_gate: None,
     },
     ModelDef {
         name: "insider.sale_follows_notice",
@@ -153,13 +177,43 @@ pub const MODELS: &[ModelDef] = &[
         min_positive_folds: 2,
         max_ece: 0.02,
         survivors_only: false,
+        lockbox_gate: None,
+    },
+    ModelDef {
+        name: "insider.sale_follows_notice",
+        version: 2,
+        track: 1,
+        source: ModelSource::Form144Notices,
+        method: MODEL_METHOD_V2,
+        spec: SALE_FOLLOWS_NOTICE_V2_SPEC,
+        horizon_days: 30,
+        embargo_days: 30,
+        walkforward_years: &[2024, 2025],
+        lockbox_start: "2026-01-01",
+        lockbox_end: "2026-10-31",
+        k_comparisons: 1,
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        min_positive_folds: 2,
+        max_ece: 0.02,
+        survivors_only: false,
+        // Spec "When the lockbox is opened": positive in both years, pooled ECE <= 0.02.
+        lockbox_gate: Some(LockboxGate {
+            min_positive_folds: 2,
+            max_pooled_ece: 0.02,
+        }),
     },
 ];
 
 /// Look up a pre-registered model by name (`insider.next_buyer`) or full id
 /// (`insider.next_buyer@1`).
 pub fn find_model(key: &str) -> Option<&'static ModelDef> {
-    MODELS.iter().find(|m| m.name == key || m.id() == key)
+    MODELS.iter().find(|m| m.id() == key).or_else(|| {
+        MODELS
+            .iter()
+            .filter(|m| m.name == key)
+            .max_by_key(|m| m.version)
+    })
 }
 
 pub const TRACK1_BASE_NAMES: &[&str] = &[
@@ -957,15 +1011,21 @@ pub fn run_model(
     let model_id = def.id();
 
     if open_lockbox {
-        let already: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM model_run WHERE model_id = $1 AND lockbox_opened)",
-                &[&model_id],
+        // ADR 0016 §4: a window any version of this model has looked at is spent, for
+        // this version and every later one.
+        let spent: Option<String> = client
+            .query_opt(
+                "SELECT model_id FROM model_run
+                 WHERE split_part(model_id, '@', 1) = $1 AND lockbox_opened
+                   AND lockbox_start <= $3::text::date AND lockbox_end >= $2::text::date
+                 ORDER BY run_id LIMIT 1",
+                &[&def.name, &def.lockbox_start, &def.lockbox_end],
             )?
-            .get(0);
-        if already {
+            .map(|r| r.get(0));
+        if let Some(by) = spent {
             return Err(StoreError::Io(std::io::Error::other(format!(
-                "lockbox for {model_id} has already been opened; single-look rule forbids re-opening (bump version and freeze a fresh forward lockbox per ADR 0016)"
+                "the lockbox {}..{} was already opened by {by}; the single-look rule forbids looking again (a new version needs a fresh forward lockbox, ADR 0016)",
+                def.lockbox_start, def.lockbox_end
             ))));
         }
     }
@@ -1072,7 +1132,7 @@ pub fn run_model(
             &train_end,
             &def.lockbox_start,
             &def.lockbox_end,
-            &open_lockbox,
+            &report.lockbox_opened,
             &def.survivors_only,
             &no_live_edge,
             &verdict_str,
@@ -1125,7 +1185,7 @@ pub fn run_model(
         train_end,
         lockbox_start: def.lockbox_start.to_string(),
         lockbox_end: def.lockbox_end.to_string(),
-        lockbox_opened: open_lockbox,
+        lockbox_opened: report.lockbox_opened,
         survivors_only: def.survivors_only,
         no_live_edge,
         verdict: verdict_str,
@@ -1377,7 +1437,7 @@ fn build_metrics_json(report: &EvaluationReport, diag: &RunDiagnostics) -> Strin
         None => "null".to_string(),
     };
     format!(
-        "{{\"positive_folds\":{},\"total_folds\":{},\"deregistered_30d\":{},\"secondary_90d\":{},\"folds\":{},\"pooled_walkforward\":{},\"lockbox\":{}}}",
+        "{{\"positive_folds\":{},\"total_folds\":{},\"deregistered_30d\":{},\"secondary_90d\":{},\"folds\":{},\"pooled_walkforward\":{},\"lockbox\":{},\"lockbox_withheld\":{}}}",
         report.positive_folds,
         report.total_folds,
         diag.deregistered_30d,
@@ -1385,6 +1445,10 @@ fn build_metrics_json(report: &EvaluationReport, diag: &RunDiagnostics) -> Strin
         folds_s,
         skill_summary_json(&report.pooled_walkforward),
         lb,
+        report
+            .lockbox_withheld
+            .as_deref()
+            .map_or_else(|| "null".to_string(), json_esc),
     )
 }
 
@@ -1408,7 +1472,7 @@ fn build_reliability_json(bins: &[oe_model::ReliabilityBin]) -> String {
     out
 }
 
-fn build_weights_json(m: &oe_model::LogisticModel, cal: &oe_model::PlattCalibrator) -> String {
+fn build_weights_json(m: &oe_model::LogisticModel, cal: &Calibrator) -> String {
     let mut feats = String::from("[");
     for (i, name) in m.feature_names.iter().enumerate() {
         if i > 0 {
@@ -1423,12 +1487,39 @@ fn build_weights_json(m: &oe_model::LogisticModel, cal: &oe_model::PlattCalibrat
         ));
     }
     feats.push(']');
+    // Platt runs keep `platt_a` / `platt_b`; isotonic runs list their blocks.
+    let cal_json = match cal {
+        Calibrator::Platt(c) => format!(
+            "\"calibration\":\"platt\",\"platt_a\":{},\"platt_b\":{}",
+            fmt_f(c.a),
+            fmt_f(c.b)
+        ),
+        Calibrator::Isotonic(c) => {
+            let blocks: Vec<String> = c
+                .blocks
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{{\"mean_logit\":{},\"cases\":{},\"positives\":{},\"prob\":{}}}",
+                        fmt_f(b.mean_logit),
+                        b.cases,
+                        b.positives,
+                        fmt_f(b.prob)
+                    )
+                })
+                .collect();
+            format!(
+                "\"calibration\":\"isotonic\",\"isotonic_raised\":{},\"isotonic\":[{}]",
+                c.raised,
+                blocks.join(",")
+            )
+        }
+    };
     format!(
-        "{{\"intercept\":{},\"lambda\":{},\"platt_a\":{},\"platt_b\":{},\"features\":{}}}",
+        "{{\"intercept\":{},\"lambda\":{},{},\"features\":{}}}",
         fmt_f(m.intercept),
         fmt_f(m.lambda),
-        fmt_f(cal.a),
-        fmt_f(cal.b),
+        cal_json,
         feats,
     )
 }
@@ -1456,7 +1547,9 @@ mod tests {
     #[test]
     fn every_model_spec_matches_registry_and_has_expected_section() {
         assert!(MODEL_METHOD_SPEC.contains(&format!("`{MODEL_METHOD}`")));
+        assert!(MODEL_METHOD_V2_SPEC.starts_with(&format!("# Method `{MODEL_METHOD_V2}`")));
         for m in MODELS {
+            assert!(model_method_spec(m.method).is_some(), "{}", m.id());
             let first = m.spec.lines().next().unwrap_or("");
             assert_eq!(first, format!("# Model `{}`", m.id()), "{}", m.name);
             assert!(m.spec.contains(&format!("`{}`", m.method)), "{}", m.name);

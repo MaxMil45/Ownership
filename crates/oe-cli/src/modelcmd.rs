@@ -102,6 +102,9 @@ pub fn model_train(args: &[String]) -> Result<(), String> {
             lb.ece
         );
     }
+    if let Some(why) = &report.lockbox_withheld {
+        println!("  lockbox kept closed, the spec's condition was not met: {why}");
+    }
     println!(
         "  wrote {} and reliability.csv",
         dir.join("report.md").display()
@@ -253,6 +256,11 @@ pub fn render_report_md(
             lb.roc_auc.map_or_else(|| "—".into(), |a| format!("{a:.4}")),
             lb.ece,
         );
+    } else if let Some(why) = &report.lockbox_withheld {
+        let _ = writeln!(
+            s,
+            "Lockbox kept closed: the spec's condition for opening it was not met ({why}). The window stays unspent."
+        );
     } else {
         let _ = writeln!(
             s,
@@ -265,11 +273,42 @@ pub fn render_report_md(
         "\n## Standardised model weights (λ = {})\n",
         report.final_model.lambda
     );
-    let _ = writeln!(
-        s,
-        "Intercept: `{:+.4}` · Platt calibration: `a = {:.4}, b = {:+.4}`\n",
-        report.final_model.intercept, report.calibrator.a, report.calibrator.b
-    );
+    match &report.calibrator {
+        oe_model::Calibrator::Platt(c) => {
+            let _ = writeln!(
+                s,
+                "Intercept: `{:+.4}` · Platt calibration: `a = {:.4}, b = {:+.4}`\n",
+                report.final_model.intercept, c.a, c.b
+            );
+        }
+        oe_model::Calibrator::Isotonic(c) => {
+            let _ = writeln!(
+                s,
+                "Intercept: `{:+.4}` · Isotonic calibration (`{}`): {} blocks, {} raised to keep the map non-decreasing\n",
+                report.final_model.intercept,
+                stored.method,
+                c.blocks.len(),
+                c.raised
+            );
+            let _ = writeln!(
+                s,
+                "| Block | Mean raw logit | Cases | Positives | Probability |"
+            );
+            let _ = writeln!(s, "| ---: | ---: | ---: | ---: | ---: |");
+            for (i, b) in c.blocks.iter().enumerate() {
+                let _ = writeln!(
+                    s,
+                    "| {} | {:+.3} | {} | {} | {:.4} |",
+                    i + 1,
+                    b.mean_logit,
+                    b.cases,
+                    b.positives,
+                    b.prob
+                );
+            }
+            let _ = writeln!(s);
+        }
+    }
     let _ = writeln!(s, "| Feature | Weight | Mean | Std |");
     let _ = writeln!(s, "| --- | ---: | ---: | ---: |");
     for i in 0..report.final_model.feature_names.len() {

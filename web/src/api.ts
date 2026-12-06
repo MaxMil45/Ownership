@@ -1058,11 +1058,22 @@ export interface ModelReliabilityBin {
   max_pred: number;
 }
 
+export interface ModelIsotonicBlock {
+  mean_logit: number;
+  cases: number;
+  positives: number;
+  prob: number;
+}
+
 export interface ModelWeights {
   intercept: number;
   lambda: number;
-  platt_a: number;
-  platt_b: number;
+  /** Absent on runs stored before `model_method@2` (they are Platt). */
+  calibration?: "platt" | "isotonic";
+  platt_a?: number;
+  platt_b?: number;
+  isotonic?: ModelIsotonicBlock[];
+  isotonic_raised?: number;
   features: { name: string; weight: number; mean: number; std: number }[];
 }
 
@@ -1089,6 +1100,8 @@ export interface ModelRunView {
     folds: ModelFold[];
     pooled_walkforward: ModelSkillSummary;
     lockbox: ModelSkillSummary | null;
+    /** Asked for but kept closed: the spec's opening condition was not met. */
+    lockbox_withheld?: string | null;
   };
   reliability: ModelReliabilityBin[];
   weights: ModelWeights;

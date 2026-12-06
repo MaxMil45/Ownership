@@ -1,7 +1,7 @@
 //! Purged and embargoed expanding walk-forward evaluation, single-look lockbox
 //! gating, pass/not-shown/kill verdicts, and live scorecard decay checks.
 
-use crate::calibrate::PlattCalibrator;
+use crate::calibrate::{CalibrationKind, Calibrator};
 use crate::logistic::{fit_logistic, LogisticModel, SignConstraint, DEFAULT_LAMBDAS};
 use crate::metrics::{
     brier_score, brier_skill, ece_and_reliability, fnv1a_64, log_loss, log_loss_skill, roc_auc,
@@ -41,6 +41,45 @@ pub struct EvalConfig {
     /// True for Track 2 on Stooq (`survivors only` — cannot reach `Pass`).
     pub survivors_only: bool,
     pub bootstrap_draws: usize,
+    /// Platt (`model_method@1`) or isotonic (`model_method@2`) calibration.
+    pub calibration: CalibrationKind,
+    /// A spec's pre-registered condition for opening the lockbox, checked on this
+    /// run's walk-forward result before the lockbox is looked at. `None`: no condition.
+    pub lockbox_gate: Option<LockboxGate>,
+}
+
+/// When a spec allows its lockbox to be opened (decided before the run).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LockboxGate {
+    /// Walk-forward years with positive `LL_skill` needed.
+    pub min_positive_folds: usize,
+    /// Highest pooled walk-forward ECE allowed.
+    pub max_pooled_ece: f64,
+}
+
+impl LockboxGate {
+    /// `None` if the walk-forward result meets the gate, else the reason it does not.
+    pub fn check(
+        &self,
+        positive_folds: usize,
+        total_folds: usize,
+        pooled_ece: f64,
+    ) -> Option<String> {
+        let mut why = Vec::new();
+        if positive_folds < self.min_positive_folds {
+            why.push(format!(
+                "positive skill in {positive_folds}/{total_folds} walk-forward years, the spec needs {}",
+                self.min_positive_folds
+            ));
+        }
+        if pooled_ece.is_nan() || pooled_ece > self.max_pooled_ece {
+            why.push(format!(
+                "pooled walk-forward ECE {pooled_ece:.4}, the spec allows at most {}",
+                self.max_pooled_ece
+            ));
+        }
+        (!why.is_empty()).then(|| why.join("; "))
+    }
 }
 
 /// Final research model verdict (ADR 0016).
@@ -102,10 +141,12 @@ pub struct EvaluationReport {
     pub reliability: Vec<ReliabilityBin>,
     pub verdict: Verdict,
     pub lockbox_opened: bool,
+    /// The lockbox was asked for but kept closed: the spec's gate was not met.
+    pub lockbox_withheld: Option<String>,
     pub survivors_only: bool,
     pub final_model: LogisticModel,
     pub final_baseline: LogisticModel,
-    pub calibrator: PlattCalibrator,
+    pub calibrator: Calibrator,
     pub predictions: Vec<CasePrediction>,
 }
 
@@ -172,15 +213,16 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
     (y as i32, m as u32, d as u32)
 }
 
-/// Fit model + out-of-fold Platt calibrator strictly inside a training slice
+/// Fit model + out-of-fold calibrator strictly inside a training slice
 /// (chronologically ordered). Uses 3 chronological inner blocks to obtain
-/// out-of-fold raw logits for Platt scaling without leaking the test fold.
+/// out-of-fold raw logits for calibration without leaking the test fold.
 fn fit_calibrated(
     train: &[&Sample],
     names: &[&str],
     constraints: &[SignConstraint],
     use_full: bool,
-) -> (LogisticModel, PlattCalibrator) {
+    kind: CalibrationKind,
+) -> (LogisticModel, Calibrator) {
     let xs: Vec<Vec<f64>> = train
         .iter()
         .map(|s| {
@@ -194,10 +236,10 @@ fn fit_calibrated(
     let ys: Vec<bool> = train.iter().map(|s| s.y).collect();
     let model = fit_logistic(&xs, &ys, names, constraints, DEFAULT_LAMBDAS);
 
-    // Out-of-fold Platt scaling on chronological blocks inside `train`.
+    // Out-of-fold calibration on chronological blocks inside `train`.
     let n = xs.len();
     if n < 60 {
-        return (model, PlattCalibrator::default());
+        return (model, Calibrator::identity(kind));
     }
     let mut oof_logits = Vec::new();
     let mut oof_ys = Vec::new();
@@ -214,7 +256,7 @@ fn fit_calibrated(
             oof_ys.push(ys[i]);
         }
     }
-    let cal = PlattCalibrator::fit(&oof_logits, &oof_ys);
+    let cal = Calibrator::fit(kind, &oof_logits, &oof_ys);
     (model, cal)
 }
 
@@ -278,8 +320,10 @@ pub fn evaluate_model(
             continue;
         }
 
-        let (base_m, base_cal) = fit_calibrated(&train, base_names, base_constraints, false);
-        let (full_m, full_cal) = fit_calibrated(&train, full_names, full_constraints, true);
+        let (base_m, base_cal) =
+            fit_calibrated(&train, base_names, base_constraints, false, cfg.calibration);
+        let (full_m, full_cal) =
+            fit_calibrated(&train, full_names, full_constraints, true, cfg.calibration);
         let base_rate = train.iter().filter(|s| s.y).count() as f64 / train.len().max(1) as f64;
 
         let mut f_ys = Vec::with_capacity(test.len());
@@ -352,13 +396,30 @@ pub fn evaluate_model(
         .copied()
         .filter(|s| s.known_on <= pre_lockbox_cutoff)
         .collect();
-    let (final_baseline, base_cal) =
-        fit_calibrated(&pre_lockbox_train, base_names, base_constraints, false);
-    let (final_model, calibrator) =
-        fit_calibrated(&pre_lockbox_train, full_names, full_constraints, true);
+    let (final_baseline, base_cal) = fit_calibrated(
+        &pre_lockbox_train,
+        base_names,
+        base_constraints,
+        false,
+        cfg.calibration,
+    );
+    let (final_model, calibrator) = fit_calibrated(
+        &pre_lockbox_train,
+        full_names,
+        full_constraints,
+        true,
+        cfg.calibration,
+    );
 
     let mut lockbox_summary = None;
-    let mut reliability = ece_and_reliability(&wf_ys, &wf_pm, 10).1;
+    let (wf_ece, mut reliability) = ece_and_reliability(&wf_ys, &wf_pm, 10);
+    let lockbox_withheld = if open_lockbox {
+        cfg.lockbox_gate
+            .and_then(|g| g.check(positive_folds, total_folds, wf_ece))
+    } else {
+        None
+    };
+    let open_lockbox = open_lockbox && lockbox_withheld.is_none();
 
     if open_lockbox {
         let lb_test: Vec<&Sample> = sorted
@@ -426,6 +487,7 @@ pub fn evaluate_model(
         reliability,
         verdict,
         lockbox_opened: open_lockbox,
+        lockbox_withheld,
         survivors_only: cfg.survivors_only,
         final_model,
         final_baseline,
@@ -565,6 +627,8 @@ mod tests {
 
         let cfg = EvalConfig {
             model_id: "test.model@1".into(),
+            calibration: CalibrationKind::Platt,
+            lockbox_gate: None,
             horizon_days: 30,
             embargo_days: 30,
             walkforward_years: vec![2019, 2020, 2021, 2022, 2023, 2024],
@@ -613,6 +677,64 @@ mod tests {
             passed.calibrator
         );
         assert!(passed.lockbox.as_ref().unwrap().ll_skill > 0.05);
+
+        // The same signal under isotonic calibration (`model_method@2`) also passes.
+        let iso_cfg = EvalConfig {
+            calibration: CalibrationKind::Isotonic,
+            ..cfg.clone()
+        };
+        let iso = evaluate_model(
+            &samples,
+            &["base"],
+            &[SignConstraint::Any],
+            &["base", "sig"],
+            &[SignConstraint::Any, SignConstraint::NonNegative],
+            &iso_cfg,
+            true,
+        );
+        assert_eq!(iso.verdict, Verdict::Pass, "isotonic: {:?}", iso.lockbox);
+        assert!(matches!(iso.calibrator, Calibrator::Isotonic(ref c) if !c.blocks.is_empty()));
+
+        // A pre-registered gate the walk-forward result does not meet keeps the lockbox
+        // closed even when the run asks for it; one it meets opens it.
+        let strict = EvalConfig {
+            lockbox_gate: Some(LockboxGate {
+                min_positive_folds: 6,
+                max_pooled_ece: 0.0,
+            }),
+            ..iso_cfg.clone()
+        };
+        let held = evaluate_model(
+            &samples,
+            &["base"],
+            &[SignConstraint::Any],
+            &["base", "sig"],
+            &[SignConstraint::Any, SignConstraint::NonNegative],
+            &strict,
+            true,
+        );
+        assert!(!held.lockbox_opened && held.lockbox.is_none());
+        assert_eq!(held.verdict, Verdict::NotShown);
+        assert!(held.lockbox_withheld.as_deref().unwrap().contains("ECE"));
+        assert!(!held.predictions.iter().any(|p| p.split == "lockbox"));
+        let loose = EvalConfig {
+            lockbox_gate: Some(LockboxGate {
+                min_positive_folds: 5,
+                max_pooled_ece: 1.0,
+            }),
+            ..iso_cfg
+        };
+        let opened = evaluate_model(
+            &samples,
+            &["base"],
+            &[SignConstraint::Any],
+            &["base", "sig"],
+            &[SignConstraint::Any, SignConstraint::NonNegative],
+            &loose,
+            true,
+        );
+        assert!(opened.lockbox_opened && opened.lockbox_withheld.is_none());
+        assert_eq!(opened.verdict, Verdict::Pass);
 
         // On pure noise -> Kill
         let killed = evaluate_model(

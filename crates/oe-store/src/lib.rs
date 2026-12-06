@@ -87,9 +87,10 @@ pub use model_notice::{
 };
 pub use models::{
     build_track1_samples, extract_track1_dataset, extract_track2_dataset, find_model,
-    latest_model_runs, local_scores_for_issuer, model_run_detail, run_model, ModelDef, ModelSource,
-    RawInsiderEvent, RunDiagnostics, StoredModelRun, StoredModelScore, TimedInvestorLink,
-    Track1Dataset, MODELS, MODEL_METHOD, MODEL_METHOD_SPEC,
+    latest_model_runs, local_scores_for_issuer, model_method_spec, model_run_detail, run_model,
+    ModelDef, ModelSource, RawInsiderEvent, RunDiagnostics, StoredModelRun, StoredModelScore,
+    TimedInvestorLink, Track1Dataset, MODELS, MODEL_METHOD, MODEL_METHOD_SPEC, MODEL_METHOD_V2,
+    MODEL_METHOD_V2_SPEC,
 };
 pub use notices::{investor_notices, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{

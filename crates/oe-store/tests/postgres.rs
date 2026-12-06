@@ -4466,3 +4466,40 @@ fn sale_follows_notice_reads_only_what_was_public() {
     assert_eq!(get(&later, "n-b").unwrap().0, yb);
     s.finish();
 }
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn a_lockbox_window_looked_at_by_any_version_is_spent_for_later_versions() {
+    let mut s = Scratch::new("lockbox");
+    migrate(&mut s.client).unwrap();
+    let v2 = oe_store::find_model("insider.sale_follows_notice").unwrap();
+    assert_eq!(v2.version, 2, "a bare name runs the latest version");
+    assert_eq!(v2.method, oe_store::MODEL_METHOD_V2);
+    let v1 = oe_store::find_model("insider.sale_follows_notice@1").unwrap();
+    assert_eq!(v1.version, 1);
+
+    // An unopened @1 run does not spend the window: @2 may still ask for it, and an empty
+    // ledger then runs (no cases) instead of being refused.
+    let insert = |c: &mut Client, opened: bool, start: &str, end: &str| {
+        c.execute(
+            "INSERT INTO model_run (model_id, track, method, spec_sha256, lockbox_start, lockbox_end,
+                 lockbox_opened, verdict, metrics_json, reliability_json, weights_json)
+             VALUES ('insider.sale_follows_notice@1', 1, 'model_method@1', 'x', $2::text::date,
+                     $3::text::date, $1, 'not_shown', '{}', '[]', '{}')",
+            &[&opened, &start, &end],
+        )
+        .unwrap();
+    };
+    insert(&mut s.client, false, "2026-01-01", "2026-10-31");
+    assert!(oe_store::run_model(&mut s.client, v2, true).is_ok());
+
+    // A look by @1 at an overlapping window spends it for @2.
+    insert(&mut s.client, true, "2026-06-01", "2026-12-31");
+    let err = oe_store::run_model(&mut s.client, v2, true)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("insider.sale_follows_notice@1"), "{err}");
+    // Without asking for the lockbox, walk-forward still runs.
+    assert!(oe_store::run_model(&mut s.client, v2, false).is_ok());
+    s.finish();
+}
