@@ -24,6 +24,7 @@ pub mod holders;
 pub mod house;
 pub mod members;
 pub mod mentions;
+pub mod model_notice;
 pub mod models;
 pub mod notices;
 pub mod nport;
@@ -81,11 +82,14 @@ pub use house::{
 pub use members::{
     family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
 };
+pub use model_notice::{
+    build_notice_samples, extract_notice_dataset, NoticeDataset, RawNotice, SellerRows,
+};
 pub use models::{
     build_track1_samples, extract_track1_dataset, extract_track2_dataset, find_model,
-    latest_model_runs, local_scores_for_issuer, model_run_detail, run_model, ModelDef,
-    RawInsiderEvent, StoredModelRun, StoredModelScore, TimedInvestorLink, Track1Dataset, MODELS,
-    MODEL_METHOD, MODEL_METHOD_SPEC,
+    latest_model_runs, local_scores_for_issuer, model_run_detail, run_model, ModelDef, ModelSource,
+    RawInsiderEvent, RunDiagnostics, StoredModelRun, StoredModelScore, TimedInvestorLink,
+    Track1Dataset, MODELS, MODEL_METHOD, MODEL_METHOD_SPEC,
 };
 pub use notices::{investor_notices, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{

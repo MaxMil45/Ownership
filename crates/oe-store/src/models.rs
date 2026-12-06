@@ -3,6 +3,10 @@
 //! into `model_run` / `model_score`, and local-only read queries.
 
 use crate::db::{check_schema, StoreError};
+use crate::model_notice::{
+    extract_notice_dataset, NOTICE_BASE_CONSTRAINTS, NOTICE_BASE_NAMES, NOTICE_FULL_CONSTRAINTS,
+    NOTICE_FULL_NAMES,
+};
 use crate::study::load_yardstick;
 use oe_model::{
     add_days_ymd, evaluate_model, live_scorecard_no_edge, log_loss, EvalConfig, EvaluationReport,
@@ -18,6 +22,28 @@ pub const MODEL_METHOD_SPEC: &str = include_str!("../../../models/method.v1.md")
 const NEXT_BUYER_V1_SPEC: &str = include_str!("../../../models/specs/insider.next_buyer.v1.md");
 const BEAT_YARDSTICK_V1_SPEC: &str =
     include_str!("../../../models/specs/insider.beat_yardstick.v1.md");
+const SALE_FOLLOWS_NOTICE_V1_SPEC: &str =
+    include_str!("../../../models/specs/insider.sale_follows_notice.v1.md");
+
+/// Which dataset a model reads. Track 1 models read filings only; Track 2 reads the user's prices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelSource {
+    /// Open-market insider buys and sales (`insider.next_buyer`).
+    InsiderBuys,
+    /// Form 144 notices and the Form 4 sales that follow (`insider.sale_follows_notice`).
+    Form144Notices,
+    /// Insider buys joined to price outcomes (`insider.beat_yardstick`).
+    PriceOutcomes,
+}
+
+/// What a run counted besides its cases.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunDiagnostics {
+    /// Cases with a Form 15/25 inside the 30-day label window (kept as `y = 0`).
+    pub deregistered_30d: usize,
+    /// Descriptive 90-day label: (cases whose window ended, positives).
+    pub secondary_90d: Option<(usize, usize)>,
+}
 
 /// One pre-registered research model definition.
 #[derive(Debug, Clone, Copy)]
@@ -25,6 +51,7 @@ pub struct ModelDef {
     pub name: &'static str,
     pub version: i32,
     pub track: i16,
+    pub source: ModelSource,
     pub method: &'static str,
     pub spec: &'static str,
     pub horizon_days: i32,
@@ -73,6 +100,7 @@ pub const MODELS: &[ModelDef] = &[
         name: "insider.next_buyer",
         version: 1,
         track: 1,
+        source: ModelSource::InsiderBuys,
         method: MODEL_METHOD,
         spec: NEXT_BUYER_V1_SPEC,
         horizon_days: 30,
@@ -91,6 +119,7 @@ pub const MODELS: &[ModelDef] = &[
         name: "insider.beat_yardstick",
         version: 1,
         track: 2,
+        source: ModelSource::PriceOutcomes,
         method: MODEL_METHOD,
         spec: BEAT_YARDSTICK_V1_SPEC,
         horizon_days: 365,
@@ -105,6 +134,25 @@ pub const MODELS: &[ModelDef] = &[
         max_ece: 0.02,
         // On Stooq prices, Track 2 is permanently survivors_only.
         survivors_only: true,
+    },
+    ModelDef {
+        name: "insider.sale_follows_notice",
+        version: 1,
+        track: 1,
+        source: ModelSource::Form144Notices,
+        method: MODEL_METHOD,
+        spec: SALE_FOLLOWS_NOTICE_V1_SPEC,
+        horizon_days: 30,
+        embargo_days: 30,
+        walkforward_years: &[2024, 2025],
+        lockbox_start: "2026-01-01",
+        lockbox_end: "2026-10-31",
+        k_comparisons: 1,
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        min_positive_folds: 2,
+        max_ece: 0.02,
+        survivors_only: false,
     },
 ];
 
@@ -289,7 +337,7 @@ fn resolve_buyer_as_of(
     format!("cik:{owner_cik}")
 }
 
-fn month_sin_cos(ymd: &str) -> (f64, f64) {
+pub(crate) fn month_sin_cos(ymd: &str) -> (f64, f64) {
     let m: f64 = ymd
         .get(5..7)
         .and_then(|s| s.parse::<f64>().ok())
@@ -298,7 +346,7 @@ fn month_sin_cos(ymd: &str) -> (f64, f64) {
     (angle.sin(), angle.cos())
 }
 
-fn days_between_ymd(later: &str, earlier: &str) -> i32 {
+pub(crate) fn days_between_ymd(later: &str, earlier: &str) -> i32 {
     // Use add_days_ymd inverse via civil epoch day calculation.
     fn to_days(ymd: &str) -> i64 {
         let mut parts = ymd.split('-');
@@ -904,7 +952,7 @@ pub fn run_model(
     client: &mut Client,
     def: &ModelDef,
     open_lockbox: bool,
-) -> Result<(StoredModelRun, EvaluationReport, usize), StoreError> {
+) -> Result<(StoredModelRun, EvaluationReport, RunDiagnostics), StoreError> {
     check_schema(client)?;
     let model_id = def.id();
 
@@ -922,12 +970,15 @@ pub fn run_model(
         }
     }
 
-    let (samples, deregistered_30d, ledger_date, price_end, base_n, base_c, full_n, full_c) =
-        if def.track == 1 {
+    let (samples, diag, ledger_date, price_end, base_n, base_c, full_n, full_c) = match def.source {
+        ModelSource::InsiderBuys => {
             let ds = extract_track1_dataset(client, None, false)?;
             (
                 ds.samples,
-                ds.deregistered_30d,
+                RunDiagnostics {
+                    deregistered_30d: ds.deregistered_30d,
+                    secondary_90d: None,
+                },
                 Some(ds.ledger_end),
                 None,
                 TRACK1_BASE_NAMES,
@@ -935,17 +986,34 @@ pub fn run_model(
                 TRACK1_FULL_NAMES,
                 TRACK1_FULL_CONSTRAINTS,
             )
-        } else {
+        }
+        ModelSource::Form144Notices => {
+            let ds = extract_notice_dataset(client, None, false)?;
+            (
+                ds.samples,
+                RunDiagnostics {
+                    deregistered_30d: ds.deregistered_30d,
+                    secondary_90d: Some((ds.secondary_90d_cases, ds.secondary_90d_positives)),
+                },
+                Some(ds.ledger_end),
+                None,
+                NOTICE_BASE_NAMES,
+                NOTICE_BASE_CONSTRAINTS,
+                NOTICE_FULL_NAMES,
+                NOTICE_FULL_CONSTRAINTS,
+            )
+        }
+        ModelSource::PriceOutcomes => {
             let (samples, pe) = extract_track2_dataset(client, None)?;
             let ledger_end: Option<String> = client
-            .query_one(
-                "SELECT max((accepted_at AT TIME ZONE 'America/New_York')::date)::text FROM filing",
-                &[],
-            )?
-            .get(0);
+                .query_one(
+                    "SELECT max((accepted_at AT TIME ZONE 'America/New_York')::date)::text FROM filing",
+                    &[],
+                )?
+                .get(0);
             (
                 samples,
-                0,
+                RunDiagnostics::default(),
                 ledger_end,
                 pe,
                 TRACK2_BASE_NAMES,
@@ -953,7 +1021,8 @@ pub fn run_model(
                 TRACK2_FULL_NAMES,
                 TRACK2_FULL_CONSTRAINTS,
             )
-        };
+        }
+    };
 
     let cfg = def.eval_config();
     let report = evaluate_model(&samples, base_n, base_c, full_n, full_c, &cfg, open_lockbox);
@@ -973,7 +1042,7 @@ pub fn run_model(
         .max()
         .map(str::to_string);
 
-    let metrics_json = build_metrics_json(&report, deregistered_30d);
+    let metrics_json = build_metrics_json(&report, &diag);
     let reliability_json = build_reliability_json(&report.reliability);
     let weights_json = build_weights_json(&report.final_model, &report.calibrator);
     let spec_sha = def.spec_sha256();
@@ -1066,7 +1135,7 @@ pub fn run_model(
         ran_at,
     };
 
-    Ok((stored, report, deregistered_30d))
+    Ok((stored, report, diag))
 }
 
 fn compute_live_decay(samples: &[Sample], report: &EvaluationReport, lockbox_end: &str) -> bool {
@@ -1276,7 +1345,7 @@ fn skill_summary_json(s: &SkillSummary) -> String {
     )
 }
 
-fn build_metrics_json(report: &EvaluationReport, deregistered_30d: usize) -> String {
+fn build_metrics_json(report: &EvaluationReport, diag: &RunDiagnostics) -> String {
     let mut folds_s = String::from("[");
     for (i, f) in report.folds.iter().enumerate() {
         if i > 0 {
@@ -1301,11 +1370,18 @@ fn build_metrics_json(report: &EvaluationReport, deregistered_30d: usize) -> Str
         Some(s) => skill_summary_json(s),
         None => "null".to_string(),
     };
+    let secondary = match diag.secondary_90d {
+        Some((cases, positives)) => {
+            format!("{{\"cases\":{cases},\"positives\":{positives}}}")
+        }
+        None => "null".to_string(),
+    };
     format!(
-        "{{\"positive_folds\":{},\"total_folds\":{},\"deregistered_30d\":{},\"folds\":{},\"pooled_walkforward\":{},\"lockbox\":{}}}",
+        "{{\"positive_folds\":{},\"total_folds\":{},\"deregistered_30d\":{},\"secondary_90d\":{},\"folds\":{},\"pooled_walkforward\":{},\"lockbox\":{}}}",
         report.positive_folds,
         report.total_folds,
-        deregistered_30d,
+        diag.deregistered_30d,
+        secondary,
         folds_s,
         skill_summary_json(&report.pooled_walkforward),
         lb,

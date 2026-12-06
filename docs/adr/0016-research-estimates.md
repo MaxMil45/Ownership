@@ -28,3 +28,7 @@ Evidence studies (ADR 0015) describe what followed each kind of filing; under `m
 - Derived, rebuildable tables `model_run` and `model_score`;
 - A `#/models` research page in the web app.
 - Negative results are expected and are published like study results.
+
+## Addendum 1 (2026-12-06): Track 1b, `insider.sale_follows_notice@1`
+
+The second Track 1 model asks what a Form 144 notice is followed by in Form 4s (spec `models/specs/insider.sale_follows_notice.v1.md`, committed before any fitting in `7711dab`). Same method, same rules; differences: two walk-forward years (2024, 2025) because structured Form 144s start in 2023, so the pass rule is positive skill in both and the kill rule is positive in at most one; one lockbox, 2026-01-01 to 2026-10-31; the label counts a sale the notice's own seller reports at the same issuer, first-reported, on or after the notice day. The seller's earlier notices enter the baseline only once their 30-day window has closed, and a unit test cuts the inputs at a day and checks that no earlier case changes. The model reads filings only (Track 1; stored as `track = 1`); `ModelDef.source` picks the dataset. Walk-forward ran with the lockbox closed (2026-12-06). The lockbox is spent only on the maintainer's word.

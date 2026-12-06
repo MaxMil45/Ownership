@@ -5,7 +5,7 @@
 use crate::args::folder;
 use crate::dbcmd::database_url;
 use oe_model::EvaluationReport;
-use oe_store::{find_model, run_model, ModelDef, StoredModelRun, MODELS};
+use oe_store::{find_model, run_model, ModelDef, RunDiagnostics, StoredModelRun, MODELS};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
@@ -67,12 +67,12 @@ pub fn model_train(args: &[String]) -> Result<(), String> {
 
     let url = database_url()?;
     let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
-    let (stored, report, deregistered_30d) =
+    let (stored, report, diag) =
         run_model(&mut client, def, open_lockbox).map_err(|e| e.to_string())?;
 
     let dir = out_root.join(format!("{}.v{}", def.name, def.version));
     fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let report_md = render_report_md(def, &stored, &report, deregistered_30d);
+    let report_md = render_report_md(def, &stored, &report, &diag);
     let rel_csv = render_reliability_csv(&report);
     fs::write(dir.join("report.md"), &report_md)
         .map_err(|e| format!("could not write report.md: {e}"))?;
@@ -129,7 +129,7 @@ pub fn render_report_md(
     def: &ModelDef,
     stored: &StoredModelRun,
     report: &EvaluationReport,
-    deregistered_30d: usize,
+    diag: &RunDiagnostics,
 ) -> String {
     let mut s = String::new();
     let _ = writeln!(
@@ -188,8 +188,15 @@ pub fn render_report_md(
     if def.track == 1 {
         let _ = writeln!(
             s,
-            "- Form 15/25 deregistrations inside 30-day label window (kept as `y = 0`, diagnostic only): `{deregistered_30d}`"
+            "- Form 15/25 deregistrations inside 30-day label window (kept as `y = 0`, diagnostic only): `{}`",
+            diag.deregistered_30d
         );
+        if let Some((cases, positives)) = diag.secondary_90d {
+            let _ = writeln!(
+                s,
+                "- Secondary label (90 days, descriptive only, not in the gate): `{positives}` of `{cases}` cases whose window had ended"
+            );
+        }
     }
 
     let _ = writeln!(s, "\n## Walk-forward folds\n");
