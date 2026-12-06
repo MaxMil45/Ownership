@@ -1,5 +1,6 @@
 import { getModels, type ModelReliabilityBin, type ModelRunView, type ModelSkillSummary, type ModelSpecView } from "../api";
 import { count } from "../format";
+import { calibrationLine } from "../modelText";
 import { Loaded } from "../ui";
 import { useAsync } from "../useAsync";
 
@@ -157,6 +158,12 @@ function ModelCard({ m }: { m: ModelSpecView }) {
               {run.metrics.lockbox && <SkillRow label="Lockbox (single-look)" s={run.metrics.lockbox} />}
             </tbody>
           </table>
+          {run.metrics.lockbox_withheld && (
+            <p className="muted">
+              Lockbox kept closed: the spec's condition for opening it was not met ({run.metrics.lockbox_withheld}).
+              The window stays unspent.
+            </p>
+          )}
 
           {run.metrics.folds.length > 0 && (
             <details className="table-view" style={{ marginTop: 12 }}>
@@ -206,8 +213,7 @@ function ModelCard({ m }: { m: ModelSpecView }) {
           {run.weights.features.length > 0 && (
             <details className="table-view" style={{ marginTop: 10 }}>
               <summary>
-                Standardised weights (λ={run.weights.lambda}, Platt a={num(run.weights.platt_a, 3)}, b=
-                {num(run.weights.platt_b, 3)})
+                Standardised weights (λ={run.weights.lambda}, {calibrationLine(run.weights)})
               </summary>
               <table>
                 <thead>
