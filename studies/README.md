@@ -8,4 +8,4 @@ What happened after kinds of filings, measured the same way every time (roadmap 
 * `specs/<name>.v<N>.md`: one study each (question, population, groups, contrasts, what was expected before running). Versioned like event rules: a changed spec is a new version.
 * Specs are committed before their study is first run; results stay local (`data/studies/`, the database), because they are computed from the user's own price file (ADR 0003).
 
-Run one with `oe study <name>`; `oe study --list` lists them.
+Run one with `oe study <name>`; `oe study --list` lists them; `oe study verify` recomputes them and compares with the stored runs (`docs/gate4-review.md`).

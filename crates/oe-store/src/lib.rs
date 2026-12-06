@@ -149,8 +149,9 @@ pub use shares::{
 };
 pub use study::{
     compute_figures, find_study, load_yardstick, run_study, run_study_with,
-    run_study_with_yardstick, CaseInput, CaseRecord, CaseStatus, Counts, Figure, FigureKind, Range,
-    StudyDef, StudyRun, Yardstick, MAX_CLUSTER_SHARE, METHOD, METHOD_V2, METHOD_V3, STUDIES,
+    run_study_with_yardstick, verify_study, CaseInput, CaseRecord, CaseStatus, Counts, Figure,
+    FigureKind, Range, StudyDef, StudyRun, Verification, Yardstick, MAX_CLUSTER_SHARE, METHOD,
+    METHOD_V2, METHOD_V3, STUDIES,
 };
 pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
 
