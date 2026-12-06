@@ -11,6 +11,7 @@ Open-source Rust project. It reads US ownership filings (SEC Form 3/4/5, 144, 13
 - SEC fair access: User-Agent with name+email (`OE_USER_AGENT` env var), at most 8 req/s. Never bypass the rate limiter.
 - Never use real third-party price data, CUSIPs lists or donor data in the repo (licensing; see ADR 0003, undecided).
 - Keep `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test --workspace` green, plus a build without the `net` feature.
+- **One topic, one branch, one pull request.** Do not commit to `main`. For each topic (a finished piece of the roadmap): note the task, make a branch (`feat/...`, `docs/...`, `fix/...`), put every change the topic needs on it (code, tests, specs, docs, roadmap and changelog), open one pull request when the topic is complete, then merge it into `main` and delete the branch. Pre-registered specs and methods are the first commit of their branch, before any code or run. Commits and pull requests carry no Claude co-author or attribution line.
 
 ## Layout
 crates/oe-core (dates, ids, models), oe-form4 (XML tokenizer + parser), oe-ledger, oe-events, oe-edgar (JSON, submissions API, rate limiter, client), oe-cli.
