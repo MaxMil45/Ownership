@@ -4,7 +4,7 @@
 
 use oe_alerts::render::{json_number, json_string};
 use oe_store::{
-    Figure, FigureKind, Range, StudyDef, StudyRun, METHOD, METHOD_V2, METHOD_V3, STUDIES,
+    Figure, FigureKind, Range, StudyDef, StudyRun, METHOD, METHOD_V2, METHOD_V3, METHOD_V4, STUDIES,
 };
 
 /// A spec or method text as `(title, text)` sections: the lines before the
@@ -55,7 +55,8 @@ fn range_json(r: Option<Range>) -> String {
 fn figure_json(f: &Figure, two_way: bool) -> String {
     let c = f.counts;
     format!(
-        "{{\"kind\":\"{}\",\"grp\":{},\"horizon\":{},\"population\":{},\"no_series\":{},\"not_in_file\":{},\"series_mismatch\":{},\"series_unchecked\":{},\"no_ticker\":{},\"no_entry\":{},\"too_recent\":{},\"ended\":{},\"delisted\":{},\"measured\":{},\"no_cell\":{},\"median_m\":{},\"m\":{},\"share_beat\":{},\"share\":{},\"median_x\":{},\"median_r\":{},\"median_sector_m\":{},\"sector_n\":{},\"ended_median_r63\":{},\"ended_r63_n\":{},\"clusters\":{},\"top_cluster_share\":{},\"finding\":{},\"concentrated\":{}}}",
+        "{{\"scenario\":{},\"kind\":\"{}\",\"grp\":{},\"horizon\":{},\"population\":{},\"no_series\":{},\"not_in_file\":{},\"series_mismatch\":{},\"series_unchecked\":{},\"no_ticker\":{},\"no_entry\":{},\"too_recent\":{},\"ended\":{},\"delisted\":{},\"measured\":{},\"no_cell\":{},\"median_m\":{},\"m\":{},\"share_beat\":{},\"share\":{},\"median_x\":{},\"median_r\":{},\"median_sector_m\":{},\"sector_n\":{},\"ended_median_r63\":{},\"ended_r63_n\":{},\"clusters\":{},\"top_cluster_share\":{},\"finding\":{},\"concentrated\":{}}}",
+        f.scenario.as_deref().map_or("null".to_string(), json_string),
         if f.kind == FigureKind::Group { "group" } else { "contrast" },
         json_string(&f.grp),
         f.horizon,
@@ -89,13 +90,21 @@ fn figure_json(f: &Figure, two_way: bool) -> String {
 }
 
 fn run_json(def: &StudyDef, run: &StudyRun) -> String {
+    let figure = |f: &Figure| figure_json(f, def.two_way());
     let figures: Vec<String> = run
         .figures
         .iter()
-        .map(|f| figure_json(f, def.two_way()))
+        .filter(|f| f.scenario.is_none())
+        .map(figure)
+        .collect();
+    let sensitivity: Vec<String> = run
+        .figures
+        .iter()
+        .filter(|f| f.scenario.is_some())
+        .map(figure)
         .collect();
     format!(
-        "{{\"run_id\":{},\"spec_matches\":{},\"spec_sha256\":{},\"ledger_date\":{},\"price_end\":{},\"run_at\":{},\"draws\":{},\"seed\":{},\"seconds\":{},\"survivors_only\":{},\"figures\":[{}]}}",
+        "{{\"run_id\":{},\"spec_matches\":{},\"spec_sha256\":{},\"ledger_date\":{},\"price_end\":{},\"run_at\":{},\"draws\":{},\"seed\":{},\"seconds\":{},\"survivors_only\":{},\"figures\":[{}],\"sensitivity\":[{}]}}",
         run.run_id,
         run.spec_sha256 == def.spec_sha256(),
         json_string(&run.spec_sha256),
@@ -108,7 +117,8 @@ fn run_json(def: &StudyDef, run: &StudyRun) -> String {
         run.seed,
         json_number(Some(run.seconds)),
         run.survivors_only,
-        figures.join(",")
+        figures.join(","),
+        sensitivity.join(",")
     )
 }
 
@@ -142,6 +152,7 @@ pub fn studies_json(client: &mut oe_store::Client) -> Result<String, oe_store::S
         (METHOD, oe_store::study::METHOD_SPEC),
         (METHOD_V2, oe_store::study::METHOD_V2_SPEC),
         (METHOD_V3, oe_store::study::METHOD_V3_SPEC),
+        (METHOD_V4, oe_store::study::METHOD_V4_SPEC),
     ]
     .iter()
     .map(|(id, text)| {

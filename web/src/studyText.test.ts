@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StudyFigure } from "./api";
-import { blocks, groupLabel, reading, sharePct, signed, spans } from "./studyText";
+import { addedCases, blocks, groupLabel, reading, sensitiveToDelistings, sharePct, signed, spans } from "./studyText";
 
 const fig = (o: Partial<StudyFigure>): StudyFigure => ({
   kind: "group",
@@ -68,5 +68,19 @@ describe("spec text", () => {
       { kind: "strong", text: "c" },
       { kind: "text", text: " d" },
     ]);
+  });
+});
+
+describe("survivorship sensitivity", () => {
+  const base = [fig({ grp: "a", measured: 100 }), fig({ kind: "contrast", grp: "a - b", measured: 100 })];
+  it("counts the cases a scenario added to a group", () => {
+    expect(addedCases(base, fig({ grp: "a", measured: 112 }))).toBe(12);
+    expect(addedCases(base, fig({ grp: "zzz", measured: 5 }))).toBeNull();
+    expect(addedCases(base, fig({ kind: "contrast", grp: "a - b", measured: 100 }))).toBeNull();
+  });
+  it("flags a scenario that changes whether the adjusted range leaves out zero", () => {
+    expect(sensitiveToDelistings(base, fig({ grp: "a" }))).toBe(false);
+    expect(sensitiveToDelistings(base, fig({ grp: "a", m: [-0.3, -0.1, -0.4, -0.05] }))).toBe(true);
+    expect(sensitiveToDelistings(base, fig({ grp: "unknown" }))).toBe(false);
   });
 });

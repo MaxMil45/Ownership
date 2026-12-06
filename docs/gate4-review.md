@@ -40,7 +40,7 @@ Read, in this order, and decide whether each is acceptable:
 
 Questions to answer:
 
-* **Survivors only.** Stooq's file leaves out delisted companies, so every return figure describes survivors. The reports say so, and delisted cases are counted (Form 25, Form 15, 8-K Items 3.01 and 1.03 within 365 days) but have no return. Is that acceptable for "history, not advice", or must a delisting-return sensitivity (Shumway) come first? (Not built.)
+* **Survivors only.** Stooq's file leaves out delisted companies, so every return figure describes survivors. The reports say so, and delisted cases are counted (Form 25, Form 15, 8-K Items 3.01 and 1.03 within 365 days) but have no return. Is that acceptable for "history, not advice", or must a delisting-return sensitivity (Shumway) come first? (Built 2026-12-06, `method@4`, ADR 0015 addendum 4: each report and the Studies page show the figures under assumed returns of -100%, -30% and 0% for delisted cases; the label stays, since the sensitivity bounds the delisted cases and does not replace a price source that includes them. Run the `@4` versions and read the "Survivorship sensitivity" section before deciding.)
 * **Share of cases not measured.** Many cases have no price series (company not in the file). Read the `no series` column per group.
 * **Wide ranges are not "no effect".** All eight studies find nothing the adjusted ranges can separate from chance. With short histories (13D from 2024-12, Form 144 from 2023, committees from 2025-02) that is what to expect. The reports and the page say "within chance", never "no effect".
 * **Concentration.** Groups led by one company, member or manager are marked and cannot be findings (20% rule). Is 20% right?
