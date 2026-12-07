@@ -232,16 +232,9 @@ impl Worker {
             ("GET", "/v1/models") => self.models_list(),
             ("GET", "/v1/models/run") => self.model_run(req),
             ("GET", "/v1/models/score") => self.model_scores(req),
-            ("GET", "/v1/events/counts") => {
-                let client = match self.db() {
-                    Ok(c) => c,
-                    Err(r) => return r,
-                };
-                match oe_store::event_counts(client) {
-                    Ok(rows) => Response::json(200, counts_json(&rows)),
-                    Err(e) => self.store_error(e),
-                }
-            }
+            ("GET", "/v1/events/counts") => self.cached("events_counts", |c| {
+                oe_store::event_counts(c).map(|rows| counts_json(&rows))
+            }),
             (
                 _,
                 "/v1/lookup"
@@ -509,14 +502,10 @@ impl Worker {
                 return Response::error(400, "expected ?owner=<insider CIK> or ?cik=<company CIK>")
             }
         };
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        match oe_store::outcomes(client, &of) {
-            Ok(rows) => Response::json(200, outcomes_json(&rows)),
-            Err(e) => self.store_error(e),
-        }
+        let key = format!("outcomes|{of:?}");
+        self.cached(&key, |c| {
+            oe_store::outcomes(c, &of).map(|rows| outcomes_json(&rows))
+        })
     }
 
     fn official_trades(&mut self, req: &Request) -> Response {
@@ -988,36 +977,26 @@ impl Worker {
     }
 
     fn holdings_periods(&mut self) -> Response {
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        let periods = match oe_store::f13_periods(client) {
-            Ok(p) => p,
-            Err(e) => return self.store_error(e),
-        };
-        let latest = match oe_store::latest_complete_period(client) {
-            Ok(p) => p,
-            Err(e) => return self.store_error(e),
-        };
-        let items: Vec<String> = periods
-            .iter()
-            .map(|(p, m, n, v)| {
-                format!(
-                    "{{\"period\":{},\"managers\":{m},\"positions\":{n},\"value_usd\":{}}}",
-                    json_string(p),
-                    json_number(Some(*v))
-                )
-            })
-            .collect();
-        Response::json(
-            200,
-            format!(
+        // Changes only when a 13F data set is loaded: kept like status and flow.
+        self.cached("holdings_periods", |client| {
+            let periods = oe_store::f13_periods(client)?;
+            let latest = oe_store::latest_complete_period(client)?;
+            let items: Vec<String> = periods
+                .iter()
+                .map(|(p, m, n, v)| {
+                    format!(
+                        "{{\"period\":{},\"managers\":{m},\"positions\":{n},\"value_usd\":{}}}",
+                        json_string(p),
+                        json_number(Some(*v))
+                    )
+                })
+                .collect();
+            Ok(format!(
                 "{{\"latest_complete\":{},\"periods\":[{}]}}",
                 opt_str(latest.as_deref()),
                 items.join(",")
-            ),
-        )
+            ))
+        })
     }
 
     fn companies(&mut self, req: &Request) -> Response {
