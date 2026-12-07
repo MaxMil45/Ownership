@@ -153,6 +153,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0034_outcome_build",
         include_str!("../../../migrations/0034_outcome_build.sql"),
     ),
+    (
+        "0035_link_override",
+        include_str!("../../../migrations/0035_link_override.sql"),
+    ),
 ];
 
 #[derive(Debug)]
