@@ -394,7 +394,7 @@ It reads a name index built from the ledger by `& $oe people-index` (about a min
 & $oe serve
 ```
 
-serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), for the browser extension and the local app. It prints a token (kept in `data\serve\token.txt`, the same every time; `--new-token` replaces it). Every call except `GET /v1/health` needs it as `Authorization: Bearer <token>`:
+serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), for the browser extension and the local app. The complete, frozen `/v1` specification (all 38 endpoints, fields, auth/CORS rules and errors, checked against the server by `cargo test`) is in [`docs/api-v1.md`](api-v1.md). It prints a token (kept in `data\serve\token.txt`, the same every time; `--new-token` replaces it). Every call except `GET /v1/health` needs it as `Authorization: Bearer <token>`:
 
 | Call | Answer |
 | --- | --- |

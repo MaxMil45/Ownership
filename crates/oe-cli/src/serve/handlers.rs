@@ -95,6 +95,50 @@ pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
     Ok(f)
 }
 
+/// Every frozen `/v1` route `(method, path)` served by `oe serve`.
+/// Used for `405 Method Not Allowed` checks and verified against
+/// `docs/api-v1.md` by `api_docs_tests`.
+pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/v1/health"),
+    ("POST", "/v1/lookup"),
+    ("GET", "/v1/app-link"),
+    ("GET", "/v1/status"),
+    ("GET", "/v1/flow"),
+    ("GET", "/v1/events"),
+    ("GET", "/v1/events/counts"),
+    ("GET", "/v1/company"),
+    ("GET", "/v1/companies"),
+    ("GET", "/v1/trades"),
+    ("GET", "/v1/history"),
+    ("GET", "/v1/history/insiders"),
+    ("GET", "/v1/history/extremes"),
+    ("GET", "/v1/history/outcomes"),
+    ("GET", "/v1/prices"),
+    ("GET", "/v1/holdings/fund"),
+    ("GET", "/v1/holdings/company"),
+    ("GET", "/v1/holdings/periods"),
+    ("GET", "/v1/holdings/profile"),
+    ("GET", "/v1/holdings/family"),
+    ("GET", "/v1/holdings/changes"),
+    ("GET", "/v1/holders"),
+    ("GET", "/v1/funds/company"),
+    ("GET", "/v1/funds/series"),
+    ("GET", "/v1/funds/search"),
+    ("GET", "/v1/investor"),
+    ("GET", "/v1/investor/card"),
+    ("GET", "/v1/investor/notices"),
+    ("GET", "/v1/review"),
+    ("GET", "/v1/officials/trades"),
+    ("GET", "/v1/officials/active"),
+    ("GET", "/v1/studies"),
+    ("GET", "/v1/studies/cases"),
+    ("GET", "/v1/studies/figures.csv"),
+    ("GET", "/v1/studies/cases.csv"),
+    ("GET", "/v1/models"),
+    ("GET", "/v1/models/run"),
+    ("GET", "/v1/models/score"),
+];
+
 pub(crate) struct Shared {
     pub(crate) cfg: Config,
     pub(crate) database_url: Option<String>,
@@ -235,47 +279,9 @@ impl Worker {
             ("GET", "/v1/events/counts") => self.cached("events_counts", |c| {
                 oe_store::event_counts(c).map(|rows| counts_json(&rows))
             }),
-            (
-                _,
-                "/v1/lookup"
-                | "/v1/app-link"
-                | "/v1/status"
-                | "/v1/flow"
-                | "/v1/health"
-                | "/v1/events"
-                | "/v1/events/counts"
-                | "/v1/company"
-                | "/v1/companies"
-                | "/v1/trades"
-                | "/v1/history"
-                | "/v1/history/insiders"
-                | "/v1/history/extremes"
-                | "/v1/history/outcomes"
-                | "/v1/prices"
-                | "/v1/holdings/fund"
-                | "/v1/holdings/company"
-                | "/v1/holdings/periods"
-                | "/v1/holders"
-                | "/v1/investor"
-                | "/v1/investor/card"
-                | "/v1/investor/notices"
-                | "/v1/review"
-                | "/v1/holdings/profile"
-                | "/v1/holdings/family"
-                | "/v1/funds/company"
-                | "/v1/funds/series"
-                | "/v1/funds/search"
-                | "/v1/holdings/changes"
-                | "/v1/officials/trades"
-                | "/v1/officials/active"
-                | "/v1/studies"
-                | "/v1/studies/cases"
-                | "/v1/studies/figures.csv"
-                | "/v1/studies/cases.csv"
-                | "/v1/models"
-                | "/v1/models/run"
-                | "/v1/models/score",
-            ) => Response::error(405, "method not allowed"),
+            (_, path) if V1_ROUTES.iter().any(|(_, p)| *p == path) => {
+                Response::error(405, "method not allowed")
+            }
             _ => Response::error(404, "no such endpoint"),
         }
     }
