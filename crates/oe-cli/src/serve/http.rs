@@ -199,6 +199,48 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
+/// Answers of at least this many bytes are gzipped.
+const GZIP_FROM: usize = 1024;
+
+/// Whether an `Accept-Encoding` value allows gzip (`gzip;q=0` does not).
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|part| {
+        let mut it = part.split(';');
+        let coding = it.next().unwrap_or("").trim();
+        if !coding.eq_ignore_ascii_case("gzip") && coding != "*" {
+            return false;
+        }
+        it.all(|p| {
+            let p = p.trim();
+            match p.strip_prefix("q=").or_else(|| p.strip_prefix("Q=")) {
+                Some(q) => q.trim().parse::<f32>().map_or(true, |q| q > 0.0),
+                None => true,
+            }
+        })
+    })
+}
+
+/// Gzips a successful text answer (JSON, CSV, the web app's scripts, styles
+/// and pages) when the browser accepts it: the larger answers, such as a big
+/// company's trades, shrink about sevenfold.
+pub(crate) fn compress_for(req: &Request, mut r: Response) -> Response {
+    let text = r.content_type.starts_with("application/json")
+        || r.content_type.starts_with("text/")
+        || r.content_type.starts_with("application/javascript")
+        || r.content_type.starts_with("image/svg");
+    if r.status == 200
+        && text
+        && r.body.len() >= GZIP_FROM
+        && req.header("accept-encoding").is_some_and(accepts_gzip)
+        && !r.headers.iter().any(|(n, _)| *n == "Content-Encoding")
+    {
+        r.body = oe_bulk::gzip::gzip(&r.body);
+        r.headers.push(("Content-Encoding", "gzip".into()));
+        r.headers.push(("Vary", "Accept-Encoding".into()));
+    }
+    r
+}
+
 pub(crate) fn write_response(
     stream: &mut TcpStream,
     r: &Response,
@@ -288,4 +330,52 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'st
     body.truncate(length);
     req.body = body;
     Ok(req)
+}
+
+#[cfg(test)]
+mod gzip_tests {
+    use super::*;
+
+    fn req(accept: Option<&str>) -> Request {
+        Request {
+            method: "GET".into(),
+            path: "/v1/trades".into(),
+            query: String::new(),
+            headers: accept
+                .map(|a| vec![("accept-encoding".to_string(), a.to_string())])
+                .unwrap_or_default(),
+            body: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn accept_encoding_is_read_with_its_weights() {
+        assert!(accepts_gzip("gzip, deflate, br"));
+        assert!(accepts_gzip("br;q=1.0, gzip;q=0.5"));
+        assert!(accepts_gzip("*"));
+        assert!(!accepts_gzip("gzip;q=0"));
+        assert!(!accepts_gzip("identity"));
+        assert!(!accepts_gzip(""));
+    }
+
+    #[test]
+    fn large_json_is_gzipped_only_when_asked_for_and_small_or_failed_answers_are_not() {
+        let big = Response::json(200, "{\"a\":1},".repeat(400));
+        let n = big.body.len();
+        let z = compress_for(&req(Some("gzip")), big);
+        assert!(z.body.len() < n / 4);
+        assert!(z
+            .headers
+            .contains(&("Content-Encoding", "gzip".to_string())));
+        assert!(z.headers.contains(&("Vary", "Accept-Encoding".to_string())));
+
+        let plain = compress_for(&req(None), Response::json(200, "{\"a\":1},".repeat(400)));
+        assert_eq!(plain.body.len(), n);
+        assert!(plain.headers.is_empty());
+
+        let small = compress_for(&req(Some("gzip")), Response::json(200, "{}".into()));
+        assert_eq!(small.body, b"{}");
+        let err = compress_for(&req(Some("gzip")), Response::error(404, &"x".repeat(2000)));
+        assert!(err.headers.is_empty());
+    }
 }

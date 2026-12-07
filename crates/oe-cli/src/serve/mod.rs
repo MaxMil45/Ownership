@@ -21,7 +21,7 @@
 //!   site or an extension. Pages get a strict Content-Security-Policy.
 //!
 //! Plain HTTP/1.1 on `std::net`, one connection per request, a few worker
-//! threads each with its own database connection (ADR 0001: no new
+//! threads (answers over 1 KB are gzipped when the browser accepts it) each with its own database connection (ADR 0001: no new
 //! dependency).
 
 use std::collections::HashMap;
@@ -34,7 +34,9 @@ pub const DEFAULT_PORT: u16 = 8730;
 /// Where `npm run build` puts the web app.
 const DEFAULT_APP: &str = "web/dist";
 const TOKEN_FILE: &str = "data/serve/token.txt";
-const WORKERS: usize = 4;
+/// A company page asks for about eight things at once; each worker keeps its
+/// own (lazy) database connection.
+const WORKERS: usize = 8;
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 4 * 1024;
 const MAX_NAME: usize = 200;
@@ -59,7 +61,7 @@ use handlers::event_filter;
 use handlers::{Shared, Worker};
 #[cfg(test)]
 use http::{app_file, parse_head, percent_decode, Request};
-use http::{read_request, write_response, Response};
+use http::{compress_for, read_request, write_response, Response};
 #[cfg(test)]
 use json::lookup_json;
 use json::{flow_json, status_json};
@@ -102,6 +104,7 @@ fn handle(worker: &mut Worker, mut stream: TcpStream) {
                     Response::error(500, "internal server error")
                 }
             };
+            let r = compress_for(&req, r);
             let _ = write_response(&mut stream, &r, None, false);
             r.status
         }
@@ -116,6 +119,7 @@ fn handle(worker: &mut Worker, mut stream: TcpStream) {
                         Response::error(500, "internal server error")
                     }
                 };
+            let r = compress_for(&req, r);
             let _ = write_response(&mut stream, &r, origin.as_deref(), false);
             r.status
         }
