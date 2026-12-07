@@ -364,11 +364,16 @@ USAGE:
     oe fetch <url> <output-file>
         Download one EDGAR document politely.
 
+    oe version | --version | -V
     oe help
 
 Commands that use the network need OE_USER_AGENT set to your name and email,
 e.g. \"Jane Doe jane.doe@example.com\", as the SEC requires.
 ";
+
+fn version_line() -> String {
+    format!("oe {}", env!("CARGO_PKG_VERSION"))
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -529,6 +534,10 @@ fn main() -> ExitCode {
         | Some("registry-score")
         | Some("investor") => {
             Err("this build has no database support; rebuild with the default `db` feature".into())
+        }
+        Some("version") | Some("--version") | Some("-V") => {
+            println!("{}", version_line());
+            Ok(())
         }
         Some("help") | Some("--help") | Some("-h") | None => {
             print!("{USAGE}");
@@ -1510,5 +1519,11 @@ mod tests {
         );
         assert!(parse_recent_args(&[]).is_err());
         assert!(parse_recent_args(&["X".into(), "--limit".into(), "0".into()]).is_err());
+    }
+
+    #[test]
+    fn version_line_reports_package_version() {
+        assert_eq!(version_line(), format!("oe {}", env!("CARGO_PKG_VERSION")));
+        assert!(version_line().starts_with("oe "));
     }
 }

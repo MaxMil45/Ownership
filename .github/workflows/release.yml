@@ -1,0 +1,209 @@
+# Build prebuilt `oe` binaries for Windows, macOS and Linux and attach them
+# (with SHA256SUMS.txt) to a GitHub release when a version tag `vX.Y.Z` is
+# pushed. Can also be run manually (`workflow_dispatch`) as a dry run that
+# uploads workflow artifacts only and never publishes a release.
+name: Release binaries
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_tag: ${{ steps.meta.outputs.is_tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches workspace version
+        id: meta
+        shell: bash
+        run: |
+          pkg_version=$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)
+          if [ -z "$pkg_version" ]; then
+            echo "Could not read [workspace.package].version from Cargo.toml" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            tag_version="${tag#v}"
+            if [ "$pkg_version" != "$tag_version" ]; then
+              echo "Tag ${tag} does not match Cargo.toml workspace version ${pkg_version}" >&2
+              exit 1
+            fi
+            prerelease=false
+            if [[ "$tag_version" == *-* ]]; then
+              prerelease=true
+            fi
+            echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+            echo "version=${pkg_version}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+            echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
+          else
+            short_sha="${GITHUB_SHA::7}"
+            echo "tag=dev-${short_sha}" >> "$GITHUB_OUTPUT"
+            echo "version=${pkg_version}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            ext: .exe
+            cross: false
+          - os: macos-14
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            ext: ""
+            cross: false
+          - os: macos-14
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            ext: ""
+            cross: true
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            ext: ""
+            cross: false
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            ext: ""
+            cross: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build oe (${{ matrix.target }})
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --release --locked -p oe-cli --target ${{ matrix.target }}
+      - name: Smoke-test native binary (Unix)
+        if: runner.os != 'Windows' && !matrix.cross
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/oe"
+          got=$("$bin" --version)
+          echo "version: $got"
+          if [ "$got" != "oe ${{ needs.check.outputs.version }}" ]; then
+            echo "Expected 'oe ${{ needs.check.outputs.version }}', got '$got'" >&2
+            exit 1
+          fi
+          "$bin" --help > /dev/null
+          "$bin" parse-form4 fixtures/form4/synthetic/02_ceo_buy_with_footnotes.xml > /dev/null
+      - name: Verify cross-compiled binary architecture
+        if: matrix.cross
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/oe"
+          info=$(file "$bin")
+          echo "$info"
+          echo "$info" | grep -q "x86_64"
+      - name: Smoke-test native binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = "target/${{ matrix.target }}/release/oe.exe"
+          $got = (& $bin --version).Trim()
+          Write-Host "version: $got"
+          if ($got -ne "oe ${{ needs.check.outputs.version }}") {
+            throw "Expected 'oe ${{ needs.check.outputs.version }}', got '$got'"
+          }
+          & $bin --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $bin parse-form4 fixtures/form4/synthetic/02_ceo_buy_with_footnotes.xml | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          name="oe-${{ needs.check.outputs.tag }}-${{ matrix.target }}"
+          stage="dist/${name}"
+          mkdir -p "$stage"
+          cp "target/${{ matrix.target }}/release/oe" "$stage/oe"
+          chmod +x "$stage/oe"
+          cp LICENSE NOTICE README.md "$stage/"
+          tar -C dist -czf "dist/${name}.tar.gz" "$name"
+          rm -rf "$stage"
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "oe-${{ needs.check.outputs.tag }}-${{ matrix.target }}"
+          $stage = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/oe.exe" "$stage/oe.exe"
+          Copy-Item LICENSE, NOTICE, README.md "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -Force
+          Remove-Item -Recurse -Force $stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oe-${{ matrix.target }}
+          path: dist/oe-*
+          retention-days: 7
+
+  publish:
+    name: Checksums and GitHub release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd dist
+          sha256sum oe-* | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: dist/SHA256SUMS.txt
+          retention-days: 7
+      - name: Attach assets to GitHub release
+        if: needs.check.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/oe-* dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            args=(--repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes)
+            if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/oe-* dist/SHA256SUMS.txt "${args[@]}"
+          fi
