@@ -19,17 +19,18 @@ Prepared 2026-11-21. Publishing is done by the maintainer, not by tools.
 
 ## Releasing
 
-1. In `Cargo.toml`, change `version = "0.1.0-dev"` to `version = "0.1.0"`; run `cargo check` so `Cargo.lock` follows.
-2. In `CHANGELOG.md`, replace "(unreleased)" with the date.
-3. Commit, then tag and push:
+1. Optional dry run: in GitHub Actions, run *Release binaries* (`.github/workflows/release.yml`) manually (`workflow_dispatch`) to verify all five target builds (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and `SHA256SUMS.txt` as workflow artifacts without publishing a release.
+2. In `Cargo.toml`, change `version = "0.1.0-dev"` to `version = "0.1.0"`; run `cargo check` so `Cargo.lock` follows.
+3. In `CHANGELOG.md`, replace "(unreleased)" with the date.
+4. Commit, then tag and push:
 
    ```powershell
    git tag -a v0.1.0 -m "v0.1.0"
    git push origin main --tags
    ```
 
-4. On GitHub, create a release from the tag with the 0.1.0 section of the changelog as its notes.
-5. Afterwards, set the version to `0.2.0-dev`.
+5. Pushing a `vX.Y.Z` tag automatically runs *Release binaries*: it verifies the tag matches `[workspace.package].version` in `Cargo.toml`, builds and smoke-tests `oe` for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64), writes `SHA256SUMS.txt`, and creates (or updates) the GitHub release with all archives attached. Edit the release notes to include the `CHANGELOG.md` section if needed.
+6. Afterwards, set the version to `0.2.0-dev`.
 
 ## Not part of this release
 

@@ -4,6 +4,10 @@ Everything below is PowerShell on Windows, run from the repository folder (the f
 
 ## 1. One-time setup
 
+**Without Rust (prebuilt binaries):** once a release is published on [GitHub Releases](https://github.com/MaxMil45/Ownership/releases), download the archive for your platform (`windows-msvc.zip`, `apple-darwin.tar.gz`, or `linux-gnu.tar.gz`) and `SHA256SUMS.txt`, check the hash, unpack it, and run `oe --version` (or `.\oe.exe --version` on Windows). Then set `OE_USER_AGENT` as in step 2 below. For the database and web app without Rust or Node, see "With Docker only" below.
+
+**From source:**
+
 1. **Rust**: install from [rustup.rs](https://rustup.rs) (it asks for the Visual Studio C++ build tools if they are missing).
 2. **Your SEC contact**: the SEC requires a name and email on every request (no account or key). Put one line in `.env` (git ignores it):
 

@@ -82,6 +82,7 @@ jobs:
         run: docker build -f docker/Dockerfile -t ownership-engine:ci .
       - name: The image runs oe, and serve without a database stops with an error
         run: |
+          docker run --rm ownership-engine:ci oe --version
           docker run --rm ownership-engine:ci oe --help > /dev/null
           ! docker run --rm ownership-engine:ci oe serve --container
 
