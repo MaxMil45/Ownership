@@ -645,12 +645,71 @@ LEFT JOIN LATERAL (
     ORDER BY day DESC LIMIT 1
 ) p252 ON m252.day IS NOT NULL";
 
+/// A short text that changes whenever any input of [`build_outcomes`] changes:
+/// the prices, the checked price series, the event feed, the insider trades and
+/// the House trades. Cheap on purpose (aggregates; the 5 M insider rows are
+/// only counted, because the ledger is append-only), a few seconds against the
+/// minutes of the build. The integer sum of closes (not a float sum, whose
+/// rounding depends on the order parallel workers add in) catches a price
+/// edited in place.
+const INPUT_FINGERPRINT: &str = "
+SELECT concat_ws('|',
+  (SELECT concat(count(*), ':', max(day), ':', sum((close * 10000)::bigint)) FROM price_daily),
+  (SELECT concat(count(*), ':', md5(string_agg(concat(issuer_cik, ',', symbol, ',', status), ';' ORDER BY issuer_cik)))
+     FROM issuer_price_series),
+  (SELECT concat(count(*), ':', md5(string_agg(concat(alert_key, ',', issuer_cik, ',', known_on, ',', amount_usd), ';'
+                                              ORDER BY alert_key)))
+     FROM event_feed),
+  (SELECT concat(count(*), ':', max(id)) FROM insider_transaction),
+  (SELECT concat(count(*), ':', md5(string_agg(concat(doc_id, ',', line_no, ',', issuer_cik, ',', tx_type, ',', tx_date, ',', amount_min),
+                                              ';' ORDER BY doc_id, line_no)))
+     FROM house_transaction),
+  (SELECT md5(string_agg(concat(doc_id, ',', filed_on), ';' ORDER BY doc_id)) FROM house_report),
+  (SELECT md5(string_agg(concat(doc_id, ',', bioguide_id), ';' ORDER BY doc_id)) FROM house_report_link)
+)";
+
+/// FNV-1a of the measuring SQL, so editing it invalidates the stored build.
+fn sql_version() -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in BUILD_OUTCOMES
+        .bytes()
+        .chain(BUILD_BASELINE.bytes())
+        .chain(BENCHMARK.bytes())
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn input_fingerprint(client: &mut impl postgres::GenericClient) -> Result<String, StoreError> {
+    let db: String = client.query_one(INPUT_FINGERPRINT, &[])?.get(0);
+    Ok(format!("{:016x}|{db}", sql_version()))
+}
+
+/// When `outcome` was last built, if nothing it reads has changed since (same
+/// prices, series, events, trades and measuring SQL). `None` means it should be
+/// built again.
+pub fn outcomes_up_to_date(client: &mut Client) -> Result<Option<String>, StoreError> {
+    check_schema(client)?;
+    let now = input_fingerprint(client)?;
+    let row = client.query_opt(
+        "SELECT fingerprint, built_at::text FROM outcome_build WHERE id = 1",
+        &[],
+    )?;
+    Ok(row.and_then(|r| (r.get::<_, String>(0) == now).then(|| r.get::<_, String>(1))))
+}
+
 /// Empties and refills `outcome`: every event of the feed and every
 /// insider buy or sale day at a company whose price series passed
-/// [`check_series`], with SPY as the market.
+/// [`check_series`], with SPY as the market. Records what it was built from
+/// (see [`outcomes_up_to_date`]).
 pub fn build_outcomes(client: &mut Client) -> Result<OutcomeReport, StoreError> {
     check_schema(client)?;
     let mut tx = client.transaction()?;
+    // Taken before the build: an input that changes while it runs makes the
+    // next run build again instead of being missed.
+    let fingerprint = input_fingerprint(&mut tx)?;
     tx.batch_execute("TRUNCATE outcome")?;
     tx.execute(BUILD_OUTCOMES, &[&BENCHMARK])?;
     tx.execute(BUILD_BASELINE, &[&BENCHMARK])?;
@@ -660,7 +719,14 @@ pub fn build_outcomes(client: &mut Client) -> Result<OutcomeReport, StoreError> 
                 count(*) FILTER (WHERE kind = 'sale'), count(r252) FROM outcome",
         &[],
     )?;
+    tx.execute(
+        "INSERT INTO outcome_build (id, fingerprint, built_at) VALUES (1, $1, now())
+         ON CONFLICT (id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint, built_at = EXCLUDED.built_at",
+        &[&fingerprint],
+    )?;
     tx.commit()?;
+    // Fresh statistics for the table that was just emptied and refilled.
+    client.batch_execute("ANALYZE outcome")?;
     Ok(OutcomeReport {
         events: r.get(0),
         buys: r.get(1),

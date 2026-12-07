@@ -1338,6 +1338,11 @@ pub fn build_registry_checked(
         ],
     )?;
     tx.commit()?;
+    // The tables were just truncated and refilled: give the planner fresh numbers.
+    client.batch_execute(
+        "ANALYZE investor, investor_redirect, identity, investor_link, investor_alias,
+                 review_item, investor_relationship, registry_correction",
+    )?;
     Ok(RegistryReport {
         investors: reg.investors.len(),
         identities: reg.identities.len(),
