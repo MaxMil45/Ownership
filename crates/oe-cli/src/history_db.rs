@@ -95,8 +95,12 @@ fn outcomes(client: &mut oe_store::Client) -> Result<(), String> {
 }
 
 pub fn outcomes_build(argv: &[String]) -> Result<(), String> {
-    if let Some(a) = argv.first() {
-        return Err(format!("unexpected argument {a:?}"));
+    let mut force = false;
+    for a in argv {
+        match a.as_str() {
+            "--force" => force = true,
+            _ => return Err(format!("unexpected argument {a:?}")),
+        }
     }
     let mut client = connect()?;
     let st = oe_store::price_status(&mut client).map_err(|e| e.to_string())?;
@@ -110,5 +114,15 @@ pub fn outcomes_build(argv: &[String]) -> Result<(), String> {
         "price series: {} ok, {} ok_adjusted, {} mismatched, {} with too few trades to check",
         c.ok, c.ok_adjusted, c.mismatch, c.unchecked
     );
+    if !force {
+        if let Some(built_at) =
+            oe_store::outcomes_up_to_date(&mut client).map_err(|e| e.to_string())?
+        {
+            println!(
+                "outcomes are up to date: prices, price series, events and trades are the same as when they were built ({built_at}); `--force` builds them again"
+            );
+            return Ok(());
+        }
+    }
     outcomes(&mut client)
 }

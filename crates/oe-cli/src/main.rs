@@ -208,8 +208,10 @@ USAGE:
         the prices its insiders reported, and measures what happened after every event and
         insider trade (1, 3, 6 and 12 months, against SPY). History, not advice.
 
-    oe outcomes-build
+    oe outcomes-build [--force]
         Measure the outcomes again (after new filings or events), with the prices imported.
+        Skipped, in a few seconds, when the prices, price series, events and trades are the
+        same as at the last build (`--force` builds anyway).
 
     oe daily-delistings <YYYY-MM-DD> [--to <YYYY-MM-DD>] [--include-8k]
         Record Form 25 / 25-NSE / 15 (and optional 8-K Item 3.01 / 1.03) delisting filings

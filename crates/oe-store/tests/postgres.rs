@@ -95,7 +95,8 @@ fn migrate_is_idempotent() {
             "0030_efficiency_and_method3",
             "0031_models",
             "0032_price_status_adjusted",
-            "0033_study_scenario"
+            "0033_study_scenario",
+            "0034_outcome_build"
         ]
     );
     assert!(
@@ -1694,6 +1695,32 @@ fn prices_are_checked_against_insider_prices_and_outcomes_measured_from_the_publ
         built.buys + built.sales >= 1,
         "the good company's trades are measured"
     );
+    // The build records its inputs: unchanged inputs mean "up to date"; a
+    // changed price, series or event does not.
+    assert!(
+        oe_store::outcomes_up_to_date(&mut s.client)
+            .unwrap()
+            .is_some(),
+        "right after a build nothing has changed"
+    );
+    let probe_symbol = good.1.clone();
+    s.client
+        .execute(
+            "UPDATE price_daily SET close = close * 1.01 WHERE symbol = $1 AND n = 1",
+            &[&probe_symbol],
+        )
+        .unwrap();
+    assert!(
+        oe_store::outcomes_up_to_date(&mut s.client)
+            .unwrap()
+            .is_none(),
+        "a price edited in place invalidates the stored build"
+    );
+    let rebuilt = oe_store::build_outcomes(&mut s.client).unwrap();
+    assert_eq!(rebuilt.events, built.events);
+    assert!(oe_store::outcomes_up_to_date(&mut s.client)
+        .unwrap()
+        .is_some());
     let ev = oe_store::outcomes(&mut s.client, &oe_store::OutcomesOf::Issuer(good.0)).unwrap();
     assert_eq!(
         ev.len(),

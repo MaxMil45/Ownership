@@ -114,10 +114,10 @@ pub use people::{
 };
 pub use prices::{
     build_outcomes, check_series, import_prices, import_prices_with_raw, insider_records,
-    outcome_summary, outcomes, price_status, prices_for, segment_price_ratios, wanted_symbols,
-    CheckReport, HorizonStats, ImportReport, InsiderRecord, OutcomeReport, OutcomeRow,
-    OutcomeSummary, OutcomesOf, PriceAdjustmentSegment, PriceSeries, PriceStatus, BENCHMARK,
-    HORIZONS,
+    outcome_summary, outcomes, outcomes_up_to_date, price_status, prices_for, segment_price_ratios,
+    wanted_symbols, CheckReport, HorizonStats, ImportReport, InsiderRecord, OutcomeReport,
+    OutcomeRow, OutcomeSummary, OutcomesOf, PriceAdjustmentSegment, PriceSeries, PriceStatus,
+    BENCHMARK, HORIZONS,
 };
 pub use profile::{
     issuers_needing_sic, manager_profile, profile_from_rows, sic_division, store_issuer_sic,

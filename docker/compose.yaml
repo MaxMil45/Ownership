@@ -21,20 +21,23 @@ services:
     image: postgres:16
     container_name: oe-postgres
     # Sized for a laptop with 16 GB (Docker's VM gets about 8 GB) and an SSD,
-    # holding a ~4 GB ledger that is mostly read in large scans. Measured
-    # before/after with docker/bench.sql (ADR 0004, "Tuning").
+    # holding a ~40 GB database (the 13F tables are 85% of it) that is mostly
+    # read in large scans. Measured with docker/bench.sql (ADR 0004, "Tuning").
+    # random_page_cost 1.8: the disk is a virtual one inside WSL2, and 1.1 let
+    # the planner pick tens of thousands of random lookups on a cold 8 GB table
+    # over one sequential scan; the bench queries run the same at 1.1 and 1.8.
     command:
       - postgres
       - -c
-      - shared_buffers=1GB
+      - shared_buffers=2GB
       - -c
-      - effective_cache_size=4GB
+      - effective_cache_size=6GB
       - -c
       - work_mem=64MB
       - -c
       - maintenance_work_mem=512MB
       - -c
-      - random_page_cost=1.1
+      - random_page_cost=1.8
       - -c
       - effective_io_concurrency=200
       - -c

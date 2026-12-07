@@ -197,6 +197,13 @@ try {
     & $oe outcomes-build
     Check-DbStep "outcomes-build"
 
+    # The rebuilds above analyze the tables they refill; this last pass also sets
+    # the visibility maps after the day's loads (the first one, after db-load,
+    # gives the steps in between fresh numbers).
+    Say "refreshing the database statistics (end of run)"
+    & $oe db-maintain
+    Check-DbStep "db-maintain (end of run)"
+
     if ($dbFailed.Count -gt 0) {
         Say "done, but not marked up to date: database step(s) failed ($($dbFailed -join ', ')). Run .\scripts\update.ps1 again."
         exit 4

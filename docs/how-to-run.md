@@ -410,7 +410,7 @@ It reads no page you visit (no content scripts; the right-click menu only receiv
 
 ### Keeping the database fast
 
-`docker/compose.yaml` gives PostgreSQL memory for a 4 GB ledger (1 GB shared buffers, 64 MB per sort, SSD costs, parallel scans, no JIT) and a minute to shut down cleanly; run `docker-compose -f docker/compose.yaml up -d` once after upgrading to apply it (the data stays). `& $oe db-maintain` refreshes the statistics the query planner uses (`VACUUM (ANALYZE)`, about 10 seconds); `scripts\update.ps1` runs it after every load. `docker\bench.sql` times the queries the app uses:
+`docker/compose.yaml` gives PostgreSQL memory for the 40 GB database (2 GB shared buffers, 64 MB per sort, SSD costs, parallel scans, no JIT) and a minute to shut down cleanly; run `docker-compose -f docker/compose.yaml up -d` once after upgrading to apply it (the data stays). `& $oe db-maintain` refreshes the statistics the query planner uses (`VACUUM (ANALYZE)`, about 10 seconds); `scripts\update.ps1` runs it after every load. `docker\bench.sql` times the queries the app uses:
 
 ```powershell
 Get-Content docker\bench.sql | docker exec -i oe-postgres psql -U oe -d ownership

@@ -368,6 +368,8 @@ pub fn build_people_index(
         w.finish()?;
     }
     tx.commit()?;
+    // The tables were just truncated and refilled: give the planner fresh numbers.
+    client.batch_execute("ANALYZE people_candidate, people_token, people_name")?;
     Ok(report)
 }
 
