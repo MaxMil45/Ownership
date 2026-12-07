@@ -96,7 +96,8 @@ fn migrate_is_idempotent() {
             "0031_models",
             "0032_price_status_adjusted",
             "0033_study_scenario",
-            "0034_outcome_build"
+            "0034_outcome_build",
+            "0035_link_override"
         ]
     );
     assert!(
@@ -2150,6 +2151,34 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
     let links = oe_store::link_holdings(&read.holdings, &index.names);
     let rl = oe_store::relink_data_set(&mut s.client, &ds, &read, &links, &index.sec_only).unwrap();
     assert_eq!((rl.holdings, rl.linked, rl.by_sec_list), (7, 7, 2));
+    // Only lines whose link differs from the holding's own get a row; the
+    // view still has one row per holding.
+    let counts = s
+        .client
+        .query_one(
+            "SELECT (SELECT count(*) FROM f13_holding),
+                    (SELECT count(*) FROM f13_holding_link),
+                    (SELECT count(*) FROM f13_link_override),
+                    (SELECT count(*) FROM f13_link_override o
+                     JOIN f13_holding h USING (accession, line)
+                     WHERE o.issuer_cik IS NOT DISTINCT FROM h.issuer_cik
+                       AND o.security_key = h.security_key
+                       AND o.linked_by IS NOT DISTINCT FROM
+                           (CASE WHEN h.issuer_cik IS NULL THEN NULL ELSE 'forms345' END))",
+            &[],
+        )
+        .unwrap();
+    let (holdings, in_view, overrides, redundant): (i64, i64, i64, i64) =
+        (counts.get(0), counts.get(1), counts.get(2), counts.get(3));
+    assert_eq!(holdings, in_view);
+    assert!(
+        overrides >= 2 && overrides <= holdings,
+        "{overrides} of {holdings}"
+    );
+    assert_eq!(
+        redundant, 0,
+        "an override that repeats the holding is not stored"
+    );
     oe_store::rebuild_positions(&mut s.client).unwrap();
     let m = oe_store::manager_holdings(&mut s.client, 1001, None, 10)
         .unwrap()
@@ -3019,7 +3048,7 @@ fn fund_position_events_and_investor_feed_filter() {
                ('0000001007-26-000002', 1007, 'Invented Notice Filer', '2026-06-30', '2026-08-10', '13F-NT', '13F NOTICE', false, NULL, '2026q2');
              INSERT INTO f13_holding (accession, line, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, security_key)
              VALUES ('0000001001-26-000003', 1, 5005, 'Invented Epsilon Corp', 'COM', 'SH', 500000, 50000000, 'c5005|COM||SH');
-             INSERT INTO f13_holding_link (accession, line, issuer_cik, security_key, linked_by)
+             INSERT INTO f13_link_override (accession, line, issuer_cik, security_key, linked_by)
              VALUES ('0000001001-26-000003', 1, 5005, 'c5005|COM||SH', 'sec_list');",
         )
         .unwrap();

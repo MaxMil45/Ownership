@@ -239,3 +239,7 @@ do not give.
 - Index managers top every holder list; the page says a large holding is not a bet on the company.
 - Not done, planned in Phase 2 (`docs/plans/phase-2-investor-registry.md`): older data sets (P3, after an
   incremental rebuild), 13F-only companies linked to a CIK (P2), events and alerts from 13F changes (P9).
+
+## Addendum 8: the link table keeps only what differs (2026-12-07, migration 0035)
+
+`f13_holding_link` was written for every line (55 M rows, 9.8 GB with its key) so that holdings, which are append-only, could be linked again. Measured on the full database: only 3.2 M of 54.8 M lines differ from what `f13_holding` carries in `issuer_cik` and `security_key`, and 1.96 M more were linked from the SEC's company list. `f13_link_override` now stores exactly the lines whose (company, key, source) differ from the holding's own values (the source of an unlisted line is `forms345` when the holding is linked, none otherwise), and `f13_holding_link` is a view that gives the same five columns as before. The migration compares the view with the old table, row by row, before dropping it. Writers (`load_data_set`, `relink_data_set`) stage the new links in a temporary table and insert only the differences. Readers that start from `f13_holding` (`rebuild_positions`, `rebuild_positions_for`) join the override table directly, because going through the view would join `f13_holding` to itself.

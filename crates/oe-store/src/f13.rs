@@ -640,7 +640,10 @@ pub fn load_data_set(
 }
 
 /// The link rows of the holdings whose accession is in `only`, numbered as
-/// on load (in reading order, per accession).
+/// on load (in reading order, per accession). Only the lines whose link is
+/// not what `f13_holding` already carries get a row (`f13_link_override`,
+/// migration 0035); the rest are read from the holding itself. The holdings
+/// must be in the table (or in this transaction) already.
 fn write_links(
     tx: &mut postgres::Transaction,
     read: &Read13f,
@@ -648,8 +651,14 @@ fn write_links(
     sec_only: &HashSet<i64>,
     only: &HashSet<&str>,
 ) -> Result<u64, StoreError> {
+    tx.batch_execute(
+        "CREATE TEMP TABLE f13_link_new (
+             accession TEXT NOT NULL, line INTEGER NOT NULL, issuer_cik BIGINT,
+             security_key TEXT NOT NULL, linked_by TEXT
+         ) ON COMMIT DROP",
+    )?;
     let mut w = tx.copy_in(
-        "COPY f13_holding_link (accession, line, issuer_cik, security_key, linked_by) FROM STDIN",
+        "COPY f13_link_new (accession, line, issuer_cik, security_key, linked_by) FROM STDIN",
     )?;
     let mut line_of: HashMap<&str, i32> = HashMap::new();
     let mut linked = 0u64;
@@ -681,6 +690,16 @@ fn write_links(
         w.write_all(b"\n")?;
     }
     w.finish()?;
+    tx.execute(
+        "INSERT INTO f13_link_override (accession, line, issuer_cik, security_key, linked_by)
+         SELECT n.accession, n.line, n.issuer_cik, n.security_key, n.linked_by
+         FROM f13_link_new n
+         JOIN f13_holding h ON h.accession = n.accession AND h.line = n.line
+         WHERE n.issuer_cik IS DISTINCT FROM h.issuer_cik
+            OR n.security_key <> h.security_key
+            OR n.linked_by IS DISTINCT FROM (CASE WHEN h.issuer_cik IS NULL THEN NULL ELSE 'forms345' END)",
+        &[],
+    )?;
     Ok(linked)
 }
 
@@ -712,7 +731,7 @@ pub fn relink_data_set(
     let only: HashSet<&str> = mine.iter().map(String::as_str).collect();
     let mut tx = client.transaction()?;
     tx.execute(
-        "DELETE FROM f13_holding_link l USING f13_filing f
+        "DELETE FROM f13_link_override l USING f13_filing f
          WHERE f.accession = l.accession AND f.data_set = $1",
         &[&ds.name],
     )?;
@@ -772,11 +791,16 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
          -- or in an earlier amendment, keeps that earlier filing's lines; many
          -- such amendments repeat the whole report.
          WITH lines AS (
-             SELECT e.filer_cik, e.period, e.filed_on, e.accession, e.rk, l.security_key, l.issuer_cik,
+             -- The link: an override row where there is one, else the holding's
+             -- own (what the f13_holding_link view says, without joining
+             -- f13_holding to itself).
+             SELECT e.filer_cik, e.period, e.filed_on, e.accession, e.rk,
+                    CASE WHEN o.accession IS NULL THEN h.security_key ELSE o.security_key END AS security_key,
+                    CASE WHEN o.accession IS NULL THEN h.issuer_cik ELSE o.issuer_cik END AS issuer_cik,
                     h.issuer_name, h.class_title, h.put_call, h.share_type, h.shares, h.value_usd
              FROM f13_effective e
              JOIN f13_holding h USING (accession)
-             JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
+             LEFT JOIN f13_link_override o ON o.accession = h.accession AND o.line = h.line
          ), first AS (
              SELECT filer_cik, period, security_key, min(rk) AS rk FROM lines GROUP BY 1, 2, 3
          )
@@ -922,11 +946,16 @@ pub fn rebuild_positions_for(
          -- or in an earlier amendment, keeps that earlier filing's lines; many
          -- such amendments repeat the whole report.
          WITH lines AS (
-             SELECT e.filer_cik, e.period, e.filed_on, e.accession, e.rk, l.security_key, l.issuer_cik,
+             -- The link: an override row where there is one, else the holding's
+             -- own (what the f13_holding_link view says, without joining
+             -- f13_holding to itself).
+             SELECT e.filer_cik, e.period, e.filed_on, e.accession, e.rk,
+                    CASE WHEN o.accession IS NULL THEN h.security_key ELSE o.security_key END AS security_key,
+                    CASE WHEN o.accession IS NULL THEN h.issuer_cik ELSE o.issuer_cik END AS issuer_cik,
                     h.issuer_name, h.class_title, h.put_call, h.share_type, h.shares, h.value_usd
              FROM f13_effective e
              JOIN f13_holding h USING (accession)
-             JOIN f13_holding_link l ON l.accession = h.accession AND l.line = h.line
+             LEFT JOIN f13_link_override o ON o.accession = h.accession AND o.line = h.line
          ), first AS (
              SELECT filer_cik, period, security_key, min(rk) AS rk FROM lines GROUP BY 1, 2, 3
          )
