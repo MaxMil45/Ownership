@@ -52,6 +52,8 @@ const MAX_CACHE_ENTRIES: usize = 64;
 const MAX_LOGIN_CODES: usize = 16;
 const LOOKUP_LIMIT: usize = 10;
 
+#[cfg(test)]
+mod api_docs_tests;
 pub(crate) mod auth;
 pub(crate) mod handlers;
 pub(crate) mod http;

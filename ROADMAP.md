@@ -130,7 +130,7 @@ Hardening and release:
 - [ ] Security review of `oe serve` and the extension (token handling, origins, cookie, CSP); fuzzing of the parsers on real and broken filings
 - [ ] Performance and size: partitions or archiving for the largest tables (13F history, insider transactions), backups and restore tested, a database size budget in the docs
 - [ ] Accessibility check of the web app (keyboard, screen reader, contrast in light and dark)
-- [ ] API documented and frozen as `/v1` (every endpoint, field and error), with a test that checks the docs against the server
+- [x] API documented and frozen as `/v1` (2026-12-07): `docs/api-v1.md` documents all 38 `/v1` endpoints, parameters, JSON/CSV fields, auth/CORS rules and error codes; `crates/oe-cli/src/serve/api_docs_tests.rs` checks routes, `405`/`404` dispatch, status codes, serialized JSON keys and study CSV headers against the server on every `cargo test`
 - [ ] Documentation site from `docs/` (how to run, field guide, ADRs, study methods)
 - [ ] **Gate 5 (v1.0):** a new user goes from download to a working app on real data by following the docs alone; all checks green; the API and data formats stable; the data licence decided; release tagged and published by the maintainer
 

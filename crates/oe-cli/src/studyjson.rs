@@ -89,7 +89,7 @@ fn figure_json(f: &Figure, two_way: bool) -> String {
     )
 }
 
-fn run_json(def: &StudyDef, run: &StudyRun) -> String {
+pub(crate) fn run_json(def: &StudyDef, run: &StudyRun) -> String {
     let figure = |f: &Figure| figure_json(f, def.two_way());
     let figures: Vec<String> = run
         .figures

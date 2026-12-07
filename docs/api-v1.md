@@ -1,0 +1,396 @@
+# Ownership Engine Local HTTP API (`/v1`)
+
+Status: **Frozen for v1.0** (verified automatically against `oe serve` by `cargo test -p oe-cli`).
+
+This document specifies every `/v1` endpoint, query parameter, request body, response field, and error served by `oe serve` (`crates/oe-cli/src/serve/`). Breaking changes (removing or renaming an endpoint, removing or renaming a response field, or changing an existing field's type) require a new prefix (`/v2`). Additive fields that keep existing clients working are allowed.
+
+## Transport, Addressing, and Security
+
+- **Protocol:** Plain HTTP/1.1 (`Connection: close`, one request per TCP connection, 8 worker threads, 10 s read/write timeout).
+- **Address:** Binds `127.0.0.1:8730` by default (`--port <1..65535>`). With `--container` (allowed only inside a Docker or Podman container), binds `0.0.0.0` while `docker/compose.yaml` publishes port `8730` on `127.0.0.1` only.
+- **`Host` header (required):** Must equal `127.0.0.1:<port>` or `localhost:<port>` (case-insensitive). Missing or other hosts return `403`.
+- **`Origin` and CORS:**
+  - Requests with no `Origin`, or whose `Origin` is `http://127.0.0.1:<port>` or `http://localhost:<port>`, are treated as same-origin and receive no CORS headers.
+  - Browser extension origins (`chrome-extension://<32 chars a-p>` or `moz-extension://<uuid>`) and local dev origins passed via `--allow-origin http://localhost:<port>` or `http://127.0.0.1:<port>` are allowed and receive `Access-Control-Allow-Origin: <origin>` and `Vary: Origin`.
+  - Any other `Origin` returns `403`.
+  - `OPTIONS /v1/*` from an allowed cross-origin returns `204 No Content` with `Access-Control-Allow-Methods: GET, POST`, `Access-Control-Allow-Headers: Authorization, Content-Type`, and `Access-Control-Max-Age: 600`. `OPTIONS` without an allowed `Origin` returns `400`.
+- **Authentication:** Every `/v1/*` endpoint except `GET /v1/health` requires one of:
+  1. `Authorization: Bearer <token>`, where `<token>` is the 64-character hex token in `data/serve/token.txt` (compared in constant time).
+  2. Cookie `oe_session=<64-hex>` set by `GET /login?code=<32-hex>`, accepted **only** on same-origin requests (never from extensions or cross-origin dev servers).
+- **Limits:**
+  - Request headers: max `16384` bytes (`400` if exceeded).
+  - Request body: max `4096` bytes (`413` if exceeded). Chunked `Transfer-Encoding` is rejected with `400`; send `Content-Length`.
+  - Static web-app files: max `25 MiB`.
+- **Standard response headers:**
+  - `X-Content-Type-Options: nosniff`
+  - `Cache-Control: no-store` (except immutable `/assets/*` static web-app files)
+  - `Content-Encoding: gzip` and `Vary: Accept-Encoding` on `200` JSON, CSV, HTML, JS, CSS, or SVG responses of at least `1024` bytes when `Accept-Encoding` permits `gzip` (respecting `q=0`).
+- **In-memory cache:** Whole-ledger and slow endpoints noted below are cached in memory for 10 minutes (up to 64 entries).
+- **Privacy:** Server logs record only UTC timestamp, HTTP method, path (truncated to 40 chars), status code, and elapsed milliseconds. Query strings, headers, tokens, and `POST /v1/lookup` bodies are never logged.
+
+## Errors and Status Codes
+
+Every `/v1/*` error returns JSON with `Content-Type: application/json; charset=utf-8`:
+
+```json
+{"error": "<human-readable message>"}
+```
+
+| Status | Reason | When returned |
+| --- | --- | --- |
+| `200` | OK | Successful JSON or CSV response. Note: several lookup endpoints return `200` with a null wrapper (`{"fund":null}`, `{"holders":null}`, `{"investor":null}`, `{"card":null}`, `{"profile":null}`, `{"family":null}`, `{"funds":null}`, `{"changes":null}`) or `{"symbol":null,"days":[]}` when no data exists for a valid ID. |
+| `204` | No Content | Valid CORS `OPTIONS` preflight. |
+| `303` | See Other | `GET /login?code=<valid>` redirects to `/` and sets `oe_session`. |
+| `400` | Bad Request | Malformed HTTP/1.x request, bad percent-escape, chunked encoding, invalid/missing query parameters, invalid UTF-8 or JSON body, or `OPTIONS` without an allowed `Origin`. |
+| `401` | Unauthorized | Missing or wrong Bearer token / session cookie on an authenticated `/v1/*` route. |
+| `403` | Forbidden | Disallowed `Host` header, disallowed `Origin` header, or invalid/used `/login` code. |
+| `404` | Not Found | Unknown `/v1/*` path (`"no such endpoint"`), missing resource on `/v1/company`, `/v1/app-link` (when `--no-app`), `/v1/studies/*.csv` (unrun study), `/v1/models/run`, or missing static file. |
+| `405` | Method Not Allowed | Known `/v1/*` path called with the wrong HTTP method (or non-`GET` on web-app paths). |
+| `413` | Payload Too Large | Request body exceeds `4096` bytes. |
+| `415` | Unsupported Media Type | `POST /v1/lookup` without `Content-Type: application/json`. |
+| `500` | Internal Server Error | Database query failure (`"database error (see the oe serve window)"`) or recovered worker panic (`"internal server error"`). |
+| `503` | Service Unavailable | `DATABASE_URL` not set or PostgreSQL unreachable. |
+
+## Shared Object Shapes
+
+### Receipt
+
+```json
+{
+  "accession": "0000320193-26-000010",
+  "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000010/",
+  "known_on": "2026-11-18",
+  "filing_date_only": false
+}
+```
+
+### Alert (elements of `/v1/events` `events[]`)
+
+Fields: `key` (string), `rule_id` (string), `known_on` (`YYYY-MM-DD` or `null`), `issuer_cik` (integer or `null`), `issuer_name` (string or `null`), `ticker` (string or `null`), `headline` (string), `details` (`string[]`), `people` (`{cik, name, investor_id}[]`), `receipts` (`{accession, form, url}[]`), `text` (string), `amount_usd` (number or `null`), `percent` (number or `null`), and optional `buyers_by_day` (`[date, count][]`, omitted when empty).
+
+### PersonCard (elements of `/v1/lookup` `candidates[]` and `/v1/investor/card` `card`)
+
+Fields:
+- `key` (string), `investor_id` (string or `null`), `investor_kind` (string or `null`), `redirected_from` (string or `null`), `linked_keys` (`string[]`, capped at 20), `linked_total` (integer), `display_name` (string), `kinds` (`string[]`), `other_names` (`string[]`), `filings` (integer), `first_on` (`YYYY-MM-DD` or `null`), `last_on` (`YYYY-MM-DD` or `null`), `exact` (boolean).
+- `roles`: `{issuer_cik, issuer_name, ticker, director, officer, ten_percent_owner, other, titles, first_on, last_on, filings}[]`.
+- `trades`: `{transaction_date, code, shares, price, value, issuer_name, ticker, receipt}[]` (`value` is `null` if amounts are implausible).
+- `holdings` (13D/G): `{issuer_cik, issuer_name, class_title, submission_type, percent, receipt}[]`.
+- `contests`: `{subject_name, form, receipt}[]`.
+- `official` (`null` or object): `{bioguide, name, terms, committees: {name, title, as_of}[], reports, scanned_reports, first_filed, last_filed, recent_reports: {filed_on, doc_id, scanned, url}[], use_limits}`.
+- `fund` (`null` or object, Form 13F summary): `{cik, latest_period, latest_filed_on, positions, value_usd}`.
+- `relationships` (`null` or object): `{total, reports_for, reported_by, group_member, joint_filer, co_reporter, parent_name}`.
+
+### FlowDay
+
+`{day, buy_value, buys, sell_value, sells}`.
+
+### ModelRun (elements of `/v1/models` `models[].latest_run` and `/v1/models/run`)
+
+`{run_id, model_id, track, method, spec_sha256, ledger_date, price_end, train_start, train_end, lockbox_start, lockbox_end, lockbox_opened, survivors_only, no_live_edge, verdict, metrics, reliability, weights, ran_at}`.
+
+### StudyFigure (elements of `/v1/studies` `run.figures[]` and `run.sensitivity[]`)
+
+`{scenario, kind, grp, horizon, population, no_series, not_in_file, series_mismatch, series_unchecked, no_ticker, no_entry, too_recent, ended, delisted, measured, no_cell, median_m, m, share_beat, share, median_x, median_r, median_sector_m, sector_n, ended_median_r63, ended_r63_n, clusters, top_cluster_share, finding, concentrated}` (`m` and `share` are `null` or `[lo, hi, adj_lo, adj_hi]`).
+
+---
+
+## Endpoints
+
+### `GET /v1/health`
+
+- **Auth:** None (only unauthenticated `/v1` route).
+- **Response (`200`):** `{"ok": true, "service": "ownership-engine", "version": "<semver>"}`.
+
+### `GET /v1/app-link`
+
+- **Auth:** Required.
+- **Purpose:** Issues a fresh single-use `/login?code=<32-hex>` path for the browser extension to open the web app signed in.
+- **Response (`200`):** `{"login": "/login?code=<32-hex>"}`.
+- **Errors:** `404` when no web app is served (`--no-app` or missing `web/dist`).
+
+### `GET /v1/status`
+
+- **Auth:** Required. **Cached:** 10 minutes (warmed at startup).
+- **Response (`200`):** `{filings, bulk_filings, transactions, transactions_known_now, form144_notices, schedule13_filings, contest_filings, trading_arrangements, earliest_accepted, latest_accepted, migrations}` (`earliest_accepted` and `latest_accepted` are nullable strings; `migrations` is `string[]`).
+
+### `GET /v1/flow`
+
+- **Auth:** Required. **Cached:** 10 minutes (warmed at startup).
+- **Response (`200`):** `{"days": FlowDay[], "implausible_rows_left_out": integer}`.
+
+### `POST /v1/lookup`
+
+- **Auth:** Required.
+- **Headers:** `Content-Type: application/json` required (`415` otherwise).
+- **Request body:** `{"name": "<1 to 200 characters>"}` (max 4 KB; `400` if not UTF-8, invalid JSON, missing `name`, empty/whitespace, or > 200 chars).
+- **Response (`200`):**
+  - When the input has no full word: `{"result": "needs_a_name", "message": "...", "candidates": []}`.
+  - Otherwise: `{"result": "found", "count": integer, "message": string, "candidates": PersonCard[]}` (at most 10 candidates returned; `count` may exceed `candidates.length` for broad single-word matches).
+
+### `GET /v1/events`
+
+- **Auth:** Required.
+- **Query parameters (all optional; unknown parameters return `400`):**
+  - `since`, `until`: `YYYY-MM-DD` (inclusive).
+  - `rule`: lowercase letters, digits, `.`, `_`, `@`, max 60 chars (e.g. `insider.cluster_buy` or `insider.cluster_buy@1`).
+  - `ticker`: ASCII alphanumeric, `.`, `-`, max 12 chars.
+  - `cik`: integer issuer CIK.
+  - `investor`: registry investor ID (max 200 chars, no control chars; redirects resolved server-side).
+  - `min_amount`: finite number (USD).
+  - `q`: text search over headline/company name, max 100 chars.
+  - `limit`: integer `1..=500` (default `50`).
+  - `offset`: integer `0..=1000000` (default `0`).
+- **Response (`200`):** `{"total": integer, "limit": integer, "offset": integer, "built_at": string|null, "events": Alert[]}`.
+
+### `GET /v1/events/counts`
+
+- **Auth:** Required. **Cached:** 10 minutes.
+- **Response (`200`):** `{"counts": {day, rule_id, events}[]}`.
+
+### `GET /v1/company`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer; `400` otherwise).
+- **Response (`200`):** `{cik, name, ticker, former_names: {name, from, to}[], filings, first_on, last_on, insiders: {owner_cik, name, director, officer, ten_percent_owner, other, titles, first_on, last_on, filings}[], trades: {transaction_date, code, owner_name, shares, price, value, receipt}[], flow: {days: FlowDay[], implausible_rows_left_out}}`.
+- **Errors:** `404` when no company record exists for `cik`.
+
+### `GET /v1/companies`
+
+- **Auth:** Required.
+- **Query parameters:** `q` (required, 1 to 100 non-whitespace characters; `400` otherwise).
+- **Response (`200`):** `{"companies": {cik, name, ticker, former_name}[]}` (up to 10 items; up to 3 reserved for former-name matches).
+
+### `GET /v1/trades`
+
+- **Auth:** Required.
+- **Query parameters:** Exactly one of `cik` (positive integer company CIK) or `owner` (positive integer insider CIK); `400` if both or neither.
+- **Response (`200`):** `{"marks": {day, issuer_cik, issuer_name, ticker, owner_cik, owner_name, code, trades, shares, value, priced_shares, plan_trades, plan_known, receipt}[]}`.
+
+### `GET /v1/history`
+
+- **Auth:** Required. **Cached:** 10 minutes.
+- **Response (`200`):**
+  - `prices`: `{imported_at, source, symbols, first_day, last_day, series_ok, series_mismatch, series_unchecked, outcomes, benchmark}`.
+  - `groups`: `{kind, family, count, horizons: {days, n, median_return, median_excess, mean_excess, share_up, share_beat}[]}[]`.
+
+### `GET /v1/history/insiders`
+
+- **Auth:** Required. **Cached:** 10 minutes per `(best, min, limit)`.
+- **Query parameters (optional):**
+  - `best`: `"0"` for worst, anything else (default) for best.
+  - `min`: integer clamped to `10..=100` (default `10`).
+  - `limit`: integer clamped to `1..=200` (default `25`).
+- **Response (`200`):** `{"caveat": string, "insiders": {owner_cik, name, buys, measured, months, companies, median_return_12m, median_excess_12m, shrunk_excess_12m, ci_low_12m, ci_high_12m, share_beat_12m, last_buy}[]}`.
+
+### `GET /v1/history/extremes`
+
+- **Auth:** Required.
+- **Query parameters:**
+  - `family` (required; lowercase letters, `.`, `_`, max 60 chars; `400` otherwise).
+  - `best`: `"0"` for worst, else best (default).
+  - `limit`: integer clamped to `1..=100` (default `10`).
+- **Response (`200`):** `{"outcomes": {kind, ref, family, issuer_cik, issuer_name, ticker, owner_cik, traded_on, known_on, value, entry_day, r, x}[]}` (`r` and `x` are 4-element arrays of nullable numbers for 21, 63, 126, 252 trading days).
+
+### `GET /v1/history/outcomes`
+
+- **Auth:** Required. **Cached:** 10 minutes per query target.
+- **Query parameters:** Exactly one of `owner` (positive integer insider CIK) or `cik` (positive integer company CIK); `400` otherwise.
+- **Response (`200`):** Same `{"outcomes": [...]}` shape as `GET /v1/history/extremes`.
+
+### `GET /v1/prices`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer; `400` otherwise).
+- **Response (`200`):**
+  - When a verified series exists: `{"symbol": string, "source": "stooq", "adjusted": true, "days": [date, close][]}`.
+  - Otherwise: `{"symbol": null, "days": []}`.
+
+### `GET /v1/holdings/fund`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer), optional `period` (`YYYY-MM-DD`), optional `limit` (`1..=500`, default `100`). Invalid values return `400`.
+- **Response (`200`):**
+  - `{"fund": {cik, name, period, prev_period, filed_on, receipt, positions, value_usd, periods: {period, positions, value_usd}[], rows: {issuer_cik, issuer_name, class_title, put_call, share_type, shares, value_usd, prev_shares, prev_value_usd, pct_of_company, shares_suspect}[]}}`
+  - Or `{"fund": null}` if none.
+
+### `GET /v1/holdings/company`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer), optional `period` (`YYYY-MM-DD`), optional `limit` (`1..=500`, default `100`).
+- **Response (`200`):**
+  - `{"holders": {cik, period, prev_period, count, shares, value_usd, new_holders, sold_out, left_out, outstanding: {shares, as_of, concept, receipt}|null, history: {period, holders, shares, value_usd, outstanding}[], rows: {cik, name, shares, value_usd, prev_shares, filed_on, has_members, receipt}[]}}`
+  - Or `{"holders": null}` if none.
+
+### `GET /v1/holdings/periods`
+
+- **Auth:** Required. **Cached:** 10 minutes.
+- **Response (`200`):** `{"latest_complete": string|null, "periods": {period, managers, positions, value_usd}[]}`.
+
+### `GET /v1/holdings/profile`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer manager CIK), optional `period` (`YYYY-MM-DD`).
+- **Response (`200`):**
+  - `{"profile": {cik, period, loaded_quarters, sic_coverage_pct, quarters: {period, positions, value_usd, top1_pct, top10_pct, half_value_positions, change: {prev_period, new_positions, closed_positions, added_to, trimmed, bought_usd, sold_usd, turnover_pct}|null}[], long_held: {issuer_cik, issuer_name, quarters, value_usd}[], sectors: {division, name, value_usd, pct, prev_pct}[], industries: {description, value_usd, pct}[]}}`
+  - Or `{"profile": null}` if none.
+
+### `GET /v1/holdings/family`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer manager CIK), optional `period` (`YYYY-MM-DD`), optional `issuer` (positive integer company CIK; `400` if invalid).
+- **Response (`200`):**
+  - `{"family": {cik, period, total_value_usd, own_value_usd, listed, receipt, parts: {managers, who: {number, cik, name}[], value_usd, holdings}[]}}`
+  - Or `{"family": null}` if none.
+
+### `GET /v1/holdings/changes`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer company CIK).
+- **Response (`200`):**
+  - `{"changes": {cik, quarters: {period, holders, shares, outstanding, prev_period, new_holders, closed_holders, increased, decreased, bought_shares, sold_shares, top_buyers: {cik, name, before, after}[], top_sellers: {cik, name, before, after}[]}[]}}`
+  - Or `{"changes": null}` if none.
+
+### `GET /v1/holders`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer company CIK), optional `limit` (`1..=100`, default `30`).
+- **Response (`200`):**
+  - `{"holders": {cik, period, outstanding: {shares, as_of}|null, total_lines, managers_13f, stakes_listed, stakes_exited, insiders_listed, rows: {name, ciks, linked_by, roles, shares, sources: {kind, as_of, filed_on, shares, percent, detail, receipt}[]}[]}}`
+  - Or `{"holders": null}` if none.
+
+### `GET /v1/funds/company`
+
+- **Auth:** Required.
+- **Query parameters:** `cik` (required, positive integer company CIK), optional `limit` (`1..=500`, default `100`).
+- **Response (`200`):**
+  - `{"funds": {cik, latest_report, counted_from, count, shares, value_usd, short_funds, short_shares, outstanding: {shares, as_of}|null, rows: {id, name, registrant_cik, registrant, report_date, filed_on, shares, value_usd, pct_of_fund, net_assets, receipt}[]}}`
+  - Or `{"funds": null}` if none.
+
+### `GET /v1/funds/series`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required, 1 to 300 chars N-PORT series key/ID), optional `limit` (`1..=500`, default `100`).
+- **Response (`200`):**
+  - `{"fund": {id, series_id, name, registrant_cik, registrant, report_date, filed_on, net_assets, holdings, stock_value_usd, receipt, reports: {report_date, net_assets, holdings}[], rows: {issuer_cik, issuer_name, title, short, shares, value_usd, pct_of_fund, country}[]}}`
+  - Or `{"fund": null}` if none.
+
+### `GET /v1/funds/search`
+
+- **Auth:** Required.
+- **Query parameters:** `q` (required, 3 to 100 chars; `400` otherwise).
+- **Response (`200`):** `{"funds": {id, name, registrant, report_date}[]}` (up to 20 results).
+
+### `GET /v1/investor`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required, 1 to 200 chars: canonical investor ID, redirected old ID, or identity key).
+- **Response (`200`):**
+  - `{"investor": {id, redirected_from, kind, kind_by, name, first_on, last_on, filings, identities: {key, kinds}[], links: {identity, rule, tier, evidence_url, evidence_accession, known_on, note}[], aliases: {name, source, from, to}[], relationships: {id, name, kind, rule, evidence_accession, evidence_url, filings, first_on, last_on, other_is_parent}[]}}`
+  - Or `{"investor": null}` if not found.
+
+### `GET /v1/investor/card`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required, 1 to 200 chars, must start with `inv:`, `cik:`, `bioguide:`, or `holder:`; `400` otherwise).
+- **Response (`200`):** `{"card": PersonCard}` or `{"card": null}`.
+
+### `GET /v1/investor/notices`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required, 1 to 200 chars: investor ID or identity key).
+- **Response (`200`):**
+  - `form144_total` (integer), `form144`: `{accession, url, company_cik, company, ticker, notice_date, filed_on, class_title, units, market_value, plan_adoption_dates, relationships}[]`.
+  - `plans_total` (integer), `plans`: `{accession, url, company_cik, company, ticker, report_type, period_end, filed_on, title, adopted, terminated, rule_10b5_1, adoption_date, termination_date, securities_amount, duration_days}[]`.
+
+### `GET /v1/review`
+
+- **Auth:** Required. Read-only (decisions are written by hand in `registry/corrections.tsv`).
+- **Query parameters (optional):**
+  - `rule`: must start with `registry.`, max 60 chars (`400` otherwise).
+  - `limit`: integer `1..=50` (default `20`).
+  - `offset`: integer `0..=10000000` (default `0`).
+- **Response (`200`):** `{total, rules: {rule, open}[], built_at, corrections_applied, items: {id, rule, identity, subject, context, note, accession, url, candidates: {investor_id, anchor, name, kind, filings, first_on, last_on, detail}[]}[], history_total, history: {action, identity_a, name_a, identity_b, name_b, proof, proof_url, reviewer, decided_on, note, applied, outcome}[]}`.
+
+### `GET /v1/officials/trades`
+
+- **Auth:** Required.
+- **Query parameters (all optional):**
+  - `bioguide`: ASCII alphanumeric, max 10 chars (e.g. `P000197`; `400` if invalid).
+  - `ticker`: ASCII alphanumeric, `.`, `-`, max 12 chars (`400` if invalid).
+  - `cik`: integer issuer CIK.
+  - `side`: `buy` or `sale` (`400` otherwise).
+  - `since`: `YYYY-MM-DD` (`400` if invalid).
+  - `limit`: integer clamped to `1..=500` (default `50`).
+  - `offset`: integer clamped to `0..=1000000` (default `0`).
+- **Response (`200`):** `{total, limit, offset, trades: {bioguide, member, doc_id, line_no, filed_on, report_url, owner, asset, ticker, asset_type, tx_type, tx_date, amount, amount_min, amount_max, description, issuer_cik}[], use_limits}`.
+
+### `GET /v1/officials/active`
+
+- **Auth:** Required. **Cached:** 10 minutes per `(since, limit)`.
+- **Query parameters (optional):**
+  - `since`: `YYYY-MM-DD` (`400` if invalid).
+  - `limit`: integer clamped to `1..=200` (default `25`).
+- **Response (`200`):** `{"members": {bioguide, name, trades, buys, sales, low_total, high_total, first_trade, last_trade, top_tickers}[]}`.
+
+### `GET /v1/studies`
+
+- **Auth:** Required.
+- **Response (`200`):**
+  - `studies`: `{id, name, version, method, cluster, comparisons, groups, contrasts, sections: {title, text}[], run: null | {run_id, spec_matches, spec_sha256, ledger_date, price_end, run_at, draws, seed, seconds, survivors_only, figures: StudyFigure[], sensitivity: StudyFigure[]}}[]`.
+  - `methods`: `{id, sections: {title, text}[]}[]`.
+  - `StudyFigure`: `{scenario, kind, grp, horizon, population, no_series, not_in_file, series_mismatch, series_unchecked, no_ticker, no_entry, too_recent, ended, delisted, measured, no_cell, median_m, m, share_beat, share, median_x, median_r, median_sector_m, sector_n, ended_median_r63, ended_r63_n, clusters, top_cluster_share, finding, concentrated}` (`m` and `share` are `null` or `[lo, hi, adj_lo, adj_hi]`).
+
+### `GET /v1/studies/cases`
+
+- **Auth:** Required.
+- **Query parameters:**
+  - `id` (required; must match a registered study ID from `/v1/studies`; `400` otherwise).
+  - `group`, `status` (optional; alphanumeric/`.`, `_`, `-`, max 40 chars).
+  - `limit`: integer clamped to `1..=200` (default `50`).
+  - `offset`: integer clamped to `0..=10000000` (default `0`).
+- **Response (`200`):** `{total, limit, offset, cases: {group, kind, ref, issuer_cik, issuer_name, known_on, entry_day, status, size_band, receipt, url, cluster}[]}`.
+
+### `GET /v1/studies/figures.csv`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required; registered study ID; `400` otherwise).
+- **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="<id>-figures.csv"`.
+  - Columns: `study,kind,group,horizon,population,no_series,not_in_file,series_mismatch,series_unchecked,no_ticker,no_entry,too_recent,ended,delisted,measured,no_cell,median_m,m_lo,m_hi,m_adj_lo,m_adj_hi,share_beat,share_lo,share_hi,share_adj_lo,share_adj_hi,median_x,median_r,median_sector_m,sector_n,clusters,top_cluster_share,survivors_only,scenario`.
+- **Errors:** `404` when the study has not been run yet.
+
+### `GET /v1/studies/cases.csv`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required; registered study ID; `400` otherwise).
+- **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="<id>-cases.csv"`.
+  - Columns: `group,kind,ref,issuer_cik,known_on,entry_day,status_252,size_band,receipt,cluster`.
+- **Errors:** `404` when the study has not been run yet.
+
+### `GET /v1/models`
+
+- **Auth:** Required.
+- **Response (`200`):** `{method, caveat, models: {model_id, name, version, track, method, spec_sha256, lockbox_start, lockbox_end, survivors_only, spec, latest_run: null | ModelRun}[]}`.
+
+### `GET /v1/models/run`
+
+- **Auth:** Required.
+- **Query parameters:** `id` (required, positive integer model run ID; `400` otherwise).
+- **Response (`200`):** `ModelRun` object (same fields as `latest_run` above).
+- **Errors:** `404` when no model run with `id` exists.
+
+### `GET /v1/models/score`
+
+- **Auth:** Required.
+- **Query parameters:**
+  - `cik` (required, positive integer company CIK; `400` otherwise).
+  - `limit`: integer clamped to `1..=50` (default `10`).
+- **Response (`200`):** `{caveat, scores: {run_id, model_id, case_ref, issuer_cik, known_on, split, prob, ci_low, ci_high, base_rate, similar_n, receipts}[]}`.
+
+---
+
+## Non-`/v1` Web-App and Sign-In Routes
+
+These are served on the same `127.0.0.1:<port>` address when `web/dist` is available (and still require a valid `Host` header and allowed `Origin`):
+
+- `GET /login?code=<32-hex>`: consumes a single-use login code printed at startup or issued by `GET /v1/app-link`, sets `Set-Cookie: oe_session=<64-hex>; HttpOnly; SameSite=Strict; Path=/`, and returns `303 See Other` to `/`. Invalid or already-used codes return `403 text/plain`.
+- `GET /` and static assets under `web/dist`: serves the web app (`index.html` with strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; `/assets/*` with `Cache-Control: public, max-age=31536000, immutable`). Non-`GET` methods return `405`; path traversal or missing files return `404`.
