@@ -10,6 +10,14 @@
 #   DATABASE_URL         = postgres://oe:oe_dev_only@127.0.0.1:55432/ownership
 #   OE_TEST_DATABASE_URL = postgres://oe:oe_dev_only@127.0.0.1:55432/ownership_test
 #
+# The whole app (database + API + web app) in Docker, nothing else to install:
+#   docker compose -f docker/compose.yaml --profile app up -d --build
+#   docker compose -f docker/compose.yaml logs app      the sign-in link and the token
+#   http://127.0.0.1:8730                               the app
+# Without --profile app only the database starts (the usual development setup,
+# with `oe` built on this machine). Do not run both the app and a local
+# `oe serve` on port 8730.
+#
 # The password is a development placeholder: the port is bound to 127.0.0.1,
 # so only this machine can connect. Do not reuse it for a server anyone else
 # can reach.
@@ -70,5 +78,30 @@ services:
       retries: 30
     restart: unless-stopped
 
+  app:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: ownership-engine:local
+    container_name: oe-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://oe:oe_dev_only@postgres:5432/ownership
+      # For downloads from the SEC: "Your Name your.email@example.com" (SEC fair
+      # access). Taken from the shell that runs compose; never stored in the image.
+      OE_USER_AGENT: ${OE_USER_AGENT:-}
+    # Brings the schema up to date, then serves the API and the web app.
+    command: ["sh", "-c", "oe db-migrate && exec oe serve --container"]
+    ports:
+      # This machine only, like the database.
+      - "127.0.0.1:8730:8730"
+    volumes:
+      - oe-data:/app/data
+    restart: unless-stopped
+
 volumes:
   oe-pgdata:
+  oe-data:

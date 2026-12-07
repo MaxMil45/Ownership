@@ -230,6 +230,8 @@ USAGE:
         and the local app: GET /v1/health, POST /v1/lookup {\"name\": ...}, GET /v1/status,
         GET /v1/flow, GET /v1/events, GET /v1/events/counts. Every call but health needs the token printed at start (kept in
         data/serve/token.txt). Web pages cannot use it; looked-up names are never logged.
+        --container: only inside the Docker image (docker/compose.yaml, profile app), listen on
+        the container's network; compose publishes the port on the host's 127.0.0.1 alone.
 
     oe periodic-excerpt [<folder>] [--dry-run]
         Replace each saved full 10-Q/10-K report (default folder: data/periodic) with its

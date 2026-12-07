@@ -73,6 +73,18 @@ jobs:
         run: cargo +1.88 check --workspace --all-targets
 
   # The local web app (web/): types, tests and a production build.
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app image (docker/Dockerfile)
+        run: docker build -f docker/Dockerfile -t ownership-engine:ci .
+      - name: The image runs oe, and serve without a database stops with an error
+        run: |
+          docker run --rm ownership-engine:ci oe --help > /dev/null
+          ! docker run --rm ownership-engine:ci oe serve --container
+
   web:
     name: web app
     runs-on: ubuntu-latest

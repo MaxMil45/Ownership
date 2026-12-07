@@ -117,6 +117,8 @@ For people without a database:
 
 - [ ] Published data (needs ADR 0003, the data licence): a static name and event index the extension can download whole (ADR 0010 option B), never a hosted lookup that sees what people search
 - [ ] Prebuilt `oe` binaries for Windows, macOS and Linux on GitHub releases, and one `docker compose up` for the database, the API and the web app
+  - [x] One `docker compose up` (2026-12-07): `docker/Dockerfile`, compose profile `app`, `oe serve --container`; docs in `docs/how-to-run.md`, "With Docker only"
+  - [ ] Prebuilt binaries on GitHub releases
 - [ ] The extension in the Chrome Web Store and Edge Add-ons (the maintainer's accounts), and a Firefox version
 
 Alerts and reach:

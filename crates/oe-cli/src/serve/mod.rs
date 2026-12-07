@@ -1,7 +1,11 @@
 //! `oe serve`: the ledger as a small JSON API on this computer only, for the
 //! browser extension and the local app (ADR 0010, 1, option A).
 //!
-//! * Bound to 127.0.0.1, never another address.
+//! * Bound to 127.0.0.1, never another address. The one exception is
+//!   `--container`, which works only inside a Docker or Podman container: it
+//!   listens on the container's own network so the published port can reach
+//!   it, and `docker/compose.yaml` publishes that port on the host's 127.0.0.1
+//!   alone. The `Host` check below still applies.
 //! * Every endpoint except `GET /v1/health` needs `Authorization: Bearer
 //!   <token>`. The token is made once, kept in `data/serve/token.txt` and
 //!   printed at start; `--new-token` replaces it.
@@ -185,6 +189,7 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
     let mut app_dir: Option<PathBuf> =
         Some(PathBuf::from(DEFAULT_APP)).filter(|d| d.join("index.html").is_file());
     let mut open = false;
+    let mut container = false;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -220,6 +225,7 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
             }
             "--no-app" => app_dir = None,
             "--open" => open = true,
+            "--container" => container = true,
             "--token-file" => token_file = super::args::folder(&mut it, "--token-file")?,
             other => return Err(format!("unexpected argument {other:?}")),
         }
@@ -229,11 +235,31 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
         return Err("DATABASE_URL is not set (see `oe db-status`)".into());
     }
     let token = load_or_make_token(&token_file, renew)?;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    let bind = if container {
+        if !in_container() {
+            return Err(
+                "--container is only for the Docker image (docker/compose.yaml, profile app); on this computer oe serve listens on 127.0.0.1"
+                    .into(),
+            );
+        }
+        if open {
+            return Err("--open cannot open a browser from inside a container".into());
+        }
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
+    let listener = TcpListener::bind((bind, port))
+        .map_err(|e| format!("cannot listen on {bind}:{port}: {e}"))?;
     let login_code = new_token()[..32].to_string();
     let login = format!("http://127.0.0.1:{port}/login?code={login_code}");
-    println!("oe serve: http://127.0.0.1:{port}/v1/ (this computer only)");
+    if container {
+        println!(
+            "oe serve: in a container; reach it on the host at http://127.0.0.1:{port}/v1/ (compose publishes the port on 127.0.0.1 only)"
+        );
+    } else {
+        println!("oe serve: http://127.0.0.1:{port}/v1/ (this computer only)");
+    }
     match &app_dir {
         Some(d) => println!(
             "web app ({}): open {login} (signs this browser in until oe serve stops)",
@@ -269,6 +295,13 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
     warm_up(Arc::clone(&shared));
     run(listener, shared);
     Ok(())
+}
+
+/// Whether this process runs inside a Docker (`/.dockerenv`) or Podman
+/// (`/run/.containerenv`) container.
+fn in_container() -> bool {
+    std::path::Path::new("/.dockerenv").exists()
+        || std::path::Path::new("/run/.containerenv").exists()
 }
 
 /// Works out the two whole-ledger answers (status, daily flow) once in the

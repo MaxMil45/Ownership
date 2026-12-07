@@ -221,6 +221,31 @@ The app is built around one search box, at the top of every page: type a person,
 
 Signing in: `oe serve` prints a login link with a code made fresh for each run, and `start.ps1` opens it. Opening it sets an `HttpOnly`, `SameSite=Strict` cookie holding a session value that is also new each run and is never the API token (browsers send a 127.0.0.1 cookie to every port on the computer, so another local web server could see it); it stops working when `oe serve` stops. The page's scripts cannot read it and other sites cannot send it. If the app says it is not signed in, open the latest link (or run `start.ps1` again). To work on the app itself with live reloading, see `web/README.md`.
 
+### With Docker only (no Rust or Node on this computer)
+
+Everything above builds `oe` and the web app on this computer. With only Docker installed, one command builds an image with both and starts the database, the API and the app:
+
+```powershell
+docker compose -f docker/compose.yaml --profile app up -d --build
+docker compose -f docker/compose.yaml logs app
+```
+
+The first build takes several minutes; later starts take seconds. The log prints the sign-in link (`http://127.0.0.1:8730/login?code=...`, new on every start) and the token for the browser extension. Open the link; the app starts empty. To load filings, run `oe` inside the container. Downloads go to the `oe-data` volume, and the SEC needs your name and email in `OE_USER_AGENT`:
+
+```powershell
+$env:OE_USER_AGENT = "Your Name your.email@example.com"
+docker compose -f docker/compose.yaml --profile app up -d          # passes OE_USER_AGENT to the app
+docker compose -f docker/compose.yaml exec app oe daily-form4 2026-12-04 --all
+docker compose -f docker/compose.yaml exec app oe db-load data/form4
+docker compose -f docker/compose.yaml exec app oe people-index
+docker compose -f docker/compose.yaml exec app oe registry-build
+docker compose -f docker/compose.yaml exec app oe events-build
+```
+
+Every `oe` command in this guide runs the same way (`exec app oe ...`); `scripts\update.ps1` and `start.ps1` are PowerShell and are not in the image. Stop with `docker compose -f docker/compose.yaml --profile app down` (data kept); `down -v` deletes the database and the downloads.
+
+The app listens only on this computer: `oe serve --container` refuses to run outside a container, and compose publishes port 8730 on 127.0.0.1 alone, like the database's 55432. Do not run the app and a local `oe serve` at the same time; both use port 8730. Without `--profile app`, compose starts only the database, as before.
+
 ### Funds' holdings (Form 13F)
 
 ```powershell

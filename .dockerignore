@@ -1,0 +1,15 @@
+# The image is built from the sources only (docker/Dockerfile). Leave out the
+# build output, the downloaded data, local settings and dependencies the build
+# installs itself.
+target
+data
+.git
+.claude
+.env
+.env.*
+**/node_modules
+web/dist
+extension
+fixtures
+docs
+scripts
