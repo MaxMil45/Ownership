@@ -1213,7 +1213,7 @@ pub(crate) fn models_list_json(runs: &[oe_store::StoredModelRun]) -> String {
                 .find(|r| r.model_id == d.id())
                 .map_or_else(|| "null".to_string(), model_run_json);
             format!(
-                "{{\"model_id\":{},\"name\":{},\"version\":{},\"track\":{},\"method\":{},\"spec_sha256\":{},\"lockbox_start\":{},\"lockbox_end\":{},\"survivors_only\":{},\"spec\":{},\"latest_run\":{}}}",
+                "{{\"model_id\":{},\"name\":{},\"version\":{},\"track\":{},\"method\":{},\"spec_sha256\":{},\"lockbox_start\":{},\"lockbox_end\":{},\"horizon_days\":{},\"survivors_only\":{},\"spec\":{},\"latest_run\":{}}}",
                 json_string(&d.id()),
                 json_string(d.name),
                 d.version,
@@ -1222,6 +1222,7 @@ pub(crate) fn models_list_json(runs: &[oe_store::StoredModelRun]) -> String {
                 json_string(&d.spec_sha256()),
                 json_string(d.lockbox_start),
                 json_string(d.lockbox_end),
+                d.horizon_days,
                 d.survivors_only,
                 json_string(d.spec),
                 latest,

@@ -191,9 +191,13 @@ pub fn render_report_md(
     if def.track == 1 {
         let _ = writeln!(
             s,
-            "- Form 15/25 deregistrations inside 30-day label window (kept as `y = 0`, diagnostic only): `{}`",
+            "- Form 15/25 deregistrations inside the {}-day label window (kept as `y = 0`, diagnostic only): `{}`",
+            def.horizon_days,
             diag.deregistered_30d
         );
+        for (name, n) in &diag.counts {
+            let _ = writeln!(s, "- {name}: `{n}`");
+        }
         if let Some((cases, positives)) = diag.secondary_90d {
             let _ = writeln!(
                 s,

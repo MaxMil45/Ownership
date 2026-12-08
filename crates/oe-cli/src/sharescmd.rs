@@ -545,6 +545,7 @@ mod tests {
             report_date: report.into(),
             acceptance_date_time: String::new(),
             primary_document: String::new(),
+            items: String::new(),
         }
     }
 

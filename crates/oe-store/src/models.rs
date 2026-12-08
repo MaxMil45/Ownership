@@ -3,6 +3,10 @@
 //! into `model_run` / `model_score`, and local-only read queries.
 
 use crate::db::{check_schema, StoreError};
+use crate::model_distress::{
+    extract_distress_dataset, DISTRESS_BASE_CONSTRAINTS, DISTRESS_BASE_NAMES,
+    DISTRESS_FULL_CONSTRAINTS, DISTRESS_FULL_NAMES,
+};
 use crate::model_notice::{
     extract_notice_dataset, NOTICE_BASE_CONSTRAINTS, NOTICE_BASE_NAMES, NOTICE_FULL_CONSTRAINTS,
     NOTICE_FULL_NAMES,
@@ -36,6 +40,7 @@ const BEAT_YARDSTICK_V1_SPEC: &str =
     include_str!("../../../models/specs/insider.beat_yardstick.v1.md");
 const SALE_FOLLOWS_NOTICE_V1_SPEC: &str =
     include_str!("../../../models/specs/insider.sale_follows_notice.v1.md");
+const BANKRUPTCY_V1_SPEC: &str = include_str!("../../../models/specs/company.bankruptcy.v1.md");
 const SALE_FOLLOWS_NOTICE_V2_SPEC: &str =
     include_str!("../../../models/specs/insider.sale_follows_notice.v2.md");
 
@@ -46,17 +51,23 @@ pub enum ModelSource {
     InsiderBuys,
     /// Form 144 notices and the Form 4 sales that follow (`insider.sale_follows_notice`).
     Form144Notices,
+    /// Company quarter ends with financials and ownership filings, labelled by a later
+    /// 8-K Item 1.03 (`company.bankruptcy`).
+    CompanyQuarters,
     /// Insider buys joined to price outcomes (`insider.beat_yardstick`).
     PriceOutcomes,
 }
 
 /// What a run counted besides its cases.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct RunDiagnostics {
-    /// Cases with a Form 15/25 inside the 30-day label window (kept as `y = 0`).
+    /// Cases with a Form 15/25 inside the label window (kept as `y = 0`). The window is
+    /// the model's `horizon_days` (30 for the insider models, despite the name).
     pub deregistered_30d: usize,
     /// Descriptive 90-day label: (cases whose window ended, positives).
     pub secondary_90d: Option<(usize, usize)>,
+    /// Other named counts a model reports (exclusions, missing inputs, cases per year).
+    pub counts: Vec<(String, usize)>,
 }
 
 /// One pre-registered research model definition.
@@ -200,6 +211,31 @@ pub const MODELS: &[ModelDef] = &[
         // Spec "When the lockbox is opened": positive in both years, pooled ECE <= 0.02.
         lockbox_gate: Some(LockboxGate {
             min_positive_folds: 2,
+            max_pooled_ece: 0.02,
+        }),
+    },
+    ModelDef {
+        name: "company.bankruptcy",
+        version: 1,
+        track: 1,
+        source: ModelSource::CompanyQuarters,
+        method: MODEL_METHOD_V2,
+        spec: BANKRUPTCY_V1_SPEC,
+        horizon_days: 365,
+        embargo_days: 30,
+        walkforward_years: &[2019, 2020, 2021, 2022, 2023],
+        lockbox_start: "2024-01-01",
+        lockbox_end: "2025-09-30",
+        k_comparisons: 1,
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        min_positive_folds: 4,
+        max_ece: 0.02,
+        survivors_only: false,
+        // Spec "When the lockbox is opened": only on the maintainer's word, and then only if
+        // positive in at least 4 of 5 years with pooled walk-forward ECE <= 0.02.
+        lockbox_gate: Some(LockboxGate {
+            min_positive_folds: 4,
             max_pooled_ece: 0.02,
         }),
     },
@@ -1038,6 +1074,7 @@ pub fn run_model(
                 RunDiagnostics {
                     deregistered_30d: ds.deregistered_30d,
                     secondary_90d: None,
+                    counts: Vec::new(),
                 },
                 Some(ds.ledger_end),
                 None,
@@ -1054,6 +1091,7 @@ pub fn run_model(
                 RunDiagnostics {
                     deregistered_30d: ds.deregistered_30d,
                     secondary_90d: Some((ds.secondary_90d_cases, ds.secondary_90d_positives)),
+                    counts: Vec::new(),
                 },
                 Some(ds.ledger_end),
                 None,
@@ -1061,6 +1099,45 @@ pub fn run_model(
                 NOTICE_BASE_CONSTRAINTS,
                 NOTICE_FULL_NAMES,
                 NOTICE_FULL_CONSTRAINTS,
+            )
+        }
+        ModelSource::CompanyQuarters => {
+            let ds = extract_distress_dataset(client, None, false)?;
+            let d = &ds.diagnostics;
+            let mut counts = vec![
+                (
+                    "excluded: Item 1.03 in the 3 years before".to_string(),
+                    d.excluded_recent_bankruptcy,
+                ),
+                (
+                    "excluded: Form 15 in the year before".to_string(),
+                    d.excluded_deregistered,
+                ),
+                (
+                    "excluded: no balance sheet within 550 days".to_string(),
+                    d.excluded_no_financials,
+                ),
+                ("leverage missing".to_string(), d.missing_leverage),
+                ("roa missing".to_string(), d.missing_roa),
+                ("cash missing".to_string(), d.missing_cash),
+            ];
+            for (year, (cases, positives)) in &d.by_year {
+                counts.push((format!("{year} cases"), *cases));
+                counts.push((format!("{year} positives"), *positives));
+            }
+            (
+                ds.samples,
+                RunDiagnostics {
+                    deregistered_30d: d.deregistered_in_window,
+                    secondary_90d: None,
+                    counts,
+                },
+                Some(ds.ledger_end),
+                None,
+                DISTRESS_BASE_NAMES,
+                DISTRESS_BASE_CONSTRAINTS,
+                DISTRESS_FULL_NAMES,
+                DISTRESS_FULL_CONSTRAINTS,
             )
         }
         ModelSource::PriceOutcomes => {
@@ -1436,12 +1513,19 @@ fn build_metrics_json(report: &EvaluationReport, diag: &RunDiagnostics) -> Strin
         }
         None => "null".to_string(),
     };
+    let counts = diag
+        .counts
+        .iter()
+        .map(|(k, v)| format!("{}:{v}", json_esc(k)))
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
-        "{{\"positive_folds\":{},\"total_folds\":{},\"deregistered_30d\":{},\"secondary_90d\":{},\"folds\":{},\"pooled_walkforward\":{},\"lockbox\":{},\"lockbox_withheld\":{}}}",
+        "{{\"positive_folds\":{},\"total_folds\":{},\"deregistered_30d\":{},\"secondary_90d\":{},\"counts\":{{{}}},\"folds\":{},\"pooled_walkforward\":{},\"lockbox\":{},\"lockbox_withheld\":{}}}",
         report.positive_folds,
         report.total_folds,
         diag.deregistered_30d,
         secondary,
+        counts,
         folds_s,
         skill_summary_json(&report.pooled_walkforward),
         lb,

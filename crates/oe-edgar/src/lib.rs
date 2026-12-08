@@ -20,7 +20,9 @@ pub mod submission;
 pub mod submissions;
 
 pub use companyfacts::{
-    companyfacts_url, parse_companyfacts_shares, CompanySharesFact, COMPANYFACTS_ZIP_URL,
+    companyfacts_url, parse_companyfacts_financials, parse_companyfacts_shares,
+    CompanyFinancialFact, CompanySharesFact, COMPANYFACTS_ZIP_URL, FINANCIALS_FROM,
+    FINANCIAL_CONCEPTS,
 };
 pub use cover::{parse_cover_shares, CoverShares};
 pub use daily_index::{daily_index_url, parse_form_index, FormIndex, IndexEntry};
@@ -38,7 +40,7 @@ pub use submission::{parse_full_submission, FullSubmission, SubmissionError};
 pub use submissions::{
     find_ticker, history_page_url, parse_company_tickers, parse_fund_series, parse_history_page,
     parse_submissions, FilingRef, HistoryFileRef, Submissions, COMPANY_TICKERS_URL,
-    FUND_TICKERS_URL,
+    FUND_TICKERS_URL, SUBMISSIONS_ZIP_URL,
 };
 
 #[cfg(feature = "net")]

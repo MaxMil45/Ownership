@@ -14,6 +14,8 @@ mod dashboard;
 mod dbcmd;
 mod delays;
 #[cfg(feature = "db")]
+mod distresscmd;
+#[cfg(feature = "db")]
 mod events_db;
 mod excerpt;
 #[cfg(feature = "db")]
@@ -220,6 +222,15 @@ USAGE:
     oe companyfacts [--zip <companyfacts.zip>] [--cik <n>] [--limit <n>] [--offline]
         Load point-in-time shares-outstanding facts (with exact filing dates) from the SEC's
         companyfacts API or bulk zip into PostgreSQL.
+
+    oe sec-filing-items [--zip data/sec/submissions.zip] [--offline]
+        Read the SEC's bulk submissions.zip (downloaded once if missing) for Form 8-K items
+        and late-filing notices (NT 10-K/10-Q/20-F) since 2012 into PostgreSQL; Items 1.03
+        and 3.01 also go to the delisting table. Input of company.bankruptcy@1.
+
+    oe companyfacts-financials [--zip data/sec/companyfacts.zip] [--offline]
+        Load US-GAAP assets, liabilities, equity, net income and cash, each period at its
+        earliest filing date, from the SEC's bulk companyfacts.zip into PostgreSQL.
 
     oe model-train --list | <name> [--open-lockbox] [--out data/models]
         Run a pre-registered research model (ADR 0016), store its walk-forward / lockbox run
@@ -476,6 +487,10 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("companyfacts") => sharescmd::companyfacts(&args[1..]),
         #[cfg(feature = "db")]
+        Some("sec-filing-items") => distresscmd::sec_filing_items(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("companyfacts-financials") => distresscmd::companyfacts_financials(&args[1..]),
+        #[cfg(feature = "db")]
         Some("sic-codes") => siccmd::sic_codes(&args[1..]),
         #[cfg(feature = "db")]
         Some("aliases") => aliascmd::aliases(&args[1..]),
@@ -523,6 +538,8 @@ fn main() -> ExitCode {
         | Some("sec-companies")
         | Some("shares-outstanding")
         | Some("companyfacts")
+        | Some("sec-filing-items")
+        | Some("companyfacts-financials")
         | Some("sic-codes")
         | Some("aliases")
         | Some("company-directory")
@@ -1466,6 +1483,7 @@ mod tests {
             report_date: String::new(),
             acceptance_date_time: String::new(),
             primary_document: "x.xml".into(),
+            items: String::new(),
         }
     }
 

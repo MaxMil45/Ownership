@@ -1098,7 +1098,10 @@ export interface ModelRunView {
   metrics: {
     positive_folds: number;
     total_folds: number;
+    /** Form 15/25 filings inside the label window (`horizon_days`, despite the name). */
     deregistered_30d: number;
+    /** Named diagnostic counts (exclusions, cases per year); absent on older runs. */
+    counts?: Record<string, number>;
     folds: ModelFold[];
     pooled_walkforward: ModelSkillSummary;
     lockbox: ModelSkillSummary | null;
@@ -1119,6 +1122,8 @@ export interface ModelSpecView {
   spec_sha256: string;
   lockbox_start: string;
   lockbox_end: string;
+  /** Label window in calendar days. */
+  horizon_days: number;
   survivors_only: boolean;
   spec: string;
   latest_run: ModelRunView | null;

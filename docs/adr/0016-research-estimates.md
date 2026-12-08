@@ -44,3 +44,30 @@ The second Track 1 model asks what a Form 144 notice is followed by in Form 4s (
 ## Addendum 3 (2026-12-06): written results of Track 1 models
 
 §11 ties publishing Track 1 reports to ADR 0003's licence, while Gate 4b asks for a written result in `models/`. The maintainer asked Claude to decide, and the decision is: written results with aggregate figures only (cases, positives, log loss, skill and its range, AUC, ECE, verdict, what it means) are committed under `models/results/`. They are derived only from SEC filings, which carry no third-party licence (ADR 0003's constraints are CUSIP data, prices and congressional disclosures), and they hold no per-case score, company or person. Per-case scores (`model_score`), fitted weights of Track 2 and anything priced stay local as before. ADR 0003's choice of licence for published data sets still applies to data releases and is still open. First results: `insider.next_buyer.v1.md` (killed, Gate 4b) and `insider.sale_follows_notice.v2.md` (`not_shown`).
+
+## Addendum 4 (2026-12-08): the next slice is a filings-only distress target
+
+**Question.** The maintainer asked for "the best stock recommendation right now", then asked Claude to research which next step is the highest-value and most scientifically honest one, and to build it.
+
+**Options compared** (scored 1-5 on resistance to survivorship and look-ahead bias, upside given the eight `method@4` studies and the two Track 1 models, fit with ADRs 0001/0002/0003/0016, and effort with reuse):
+
+| Option | Bias | Upside | ADRs | Effort |
+|---|---|---|---|---|
+| Ranked signal board on Stooq returns | 1 | 1 | breaks §7 (no lists ranked across companies) and §9 (survivors only is never a finding) | - |
+| (a) `companyfacts` financials alone | 4 | 2 (inputs without a question) | 5 | 4 |
+| **(b) Filings-only distress target** | **5** (label is a filing; deregistered companies stay `y = 0`) | **4** (well-studied target; the one model with skill so far is also filings-to-filings) | **5** (Track 1, Phase 3) | 3 |
+| (c) 8-K context alone | 4 | 2 (descriptive) | 5 | 3 |
+| (d) SEC fails-to-deliver | 3 (keyed by CUSIP) | 1-2 (its natural target is a return: Track 2 again) | 4 | 3 |
+| (e) Estimating delisted returns | 2 (assumptions in place of data) | 1 (no study survived even the `method@4` bounds) | 5 | 3 (13F covers only 2025+) |
+
+**Decision.** (b), with (a) as its baseline and (c) as its label source: `company.bankruptcy@1` (spec `models/specs/company.bankruptcy.v1.md`, committed first on its branch). It asks whether ownership filings add anything to an accounting-and-filing-behaviour baseline in estimating an 8-K Item 1.03 within 365 days. (b) beats (a) because (a) only produces inputs, while in (b) the same financials become the §5 baseline that the ownership features must beat. A ranked board stays out of scope: §7 is unchanged, and this model's per-case estimates stay local like every Track 1 score.
+
+**Data.** The SEC's bulk `submissions.zip` (8-K items, late-filing notices) and `companyfacts.zip` (financials at their earliest `filed` date). Both are public SEC data under the same fair-access rules; no new terms, no paid source.
+
+**Lockbox.** The walk-forward run is made with the lockbox closed; opening it stays the maintainer's decision (addendum 1).
+
+**Built and run (2026-12-08).** Inputs: `oe sec-filing-items` read the SEC's `submissions.zip` (1,001,593 files, 18,967 companies, 2,476,112 rows: 8-K items and late-filing notices since 2012; Items 1.03 and 3.01 also go to `delisting`, which until now held no 8-K items, so the `method@3` survivorship counts become fuller on the next study run); `oe companyfacts-financials` read `companyfacts.zip` (16,264 companies, 2,506,743 facts at their earliest `filed` date). Migration `0036_distress_inputs`. The ZIP reader in `oe-bulk` gained ZIP64 (the submissions archive needs it), with bounds-checked offsets for broken input. Companies reporting Item 1.03 per year (36 to 123) follow the known pattern (peaks in 2016, 2020, 2023-24).
+
+**Walk-forward result (run #7, lockbox closed; spec SHA-256 `32b90d9d…`):** 99,184 out-of-sample cases, 1,003 positives, 7,487 companies. The accounting-and-filing baseline already ranks well (ROC AUC 0.83). Adding the ownership filings: `LL_skill` **+0.0032**, two-way range **[-0.0087, +0.0147]** (includes zero), positive in 4 of 5 years (2022: -0.0144), ECE 0.0014. Verdict `not_shown`. Excluded and counted: 2,850 cases already in a bankruptcy, 11,160 deregistered, 31,265 without a balance sheet within 550 days; 18,266 cases had a Form 15/25 inside their window (kept as `y = 0`).
+
+**What it means.** On this question, a company's ownership filings add little or nothing measurable to its balance sheet, losses and late filings. The pre-registered lockbox condition (4 of 5 years positive, ECE <= 0.02) is met, so the lockbox *may* be opened once, but only on the maintainer's word; with a walk-forward range that includes zero, a `kill` is the likely outcome. Per-case scores stay local (`model_score`); this paragraph holds aggregate figures only (addendum 3).
