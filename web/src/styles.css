@@ -1138,3 +1138,74 @@ pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pr
   grid-template-columns: none;
   color: var(--text-secondary);
 }
+/* Month charts in panels (charts.tsx MonthPanels). */
+.month-panels {
+  position: relative;
+}
+.month-panels svg {
+  touch-action: pan-y;
+  margin-top: 10px;
+}
+.month-panels .gridline {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.month-panels .baseline {
+  stroke: var(--axis);
+  stroke-width: 1;
+}
+.month-panels .panel-title {
+  fill: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.month-panels .chart-hover {
+  fill: var(--wash);
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  z-index: 2;
+}
+.chart-tip-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+.chart-tip-row b {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.flow-summary {
+  margin: 10px 0 6px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.flow-summary b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.data-line {
+  margin: 24px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.data-line a {
+  color: var(--text-secondary);
+}

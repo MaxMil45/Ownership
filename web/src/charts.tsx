@@ -1,11 +1,7 @@
-import { useMemo } from "react";
-import { count, money, monthOf } from "./format";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CountsResponse, FlowResponse } from "./api";
-import { RULES, ruleFamily } from "./format";
-
-const W = 900;
-const H = 240;
-const PAD = { l: 52, r: 8, t: 8, b: 22 };
+import { GROUPS } from "./digestText";
+import { count, money, monthOf, ruleFamily } from "./format";
 
 /** A round number at or above `v`, for the top of an axis. */
 export function niceMax(v: number): number {
@@ -28,7 +24,7 @@ export function monthlyFlow(flow: FlowResponse) {
   return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, v]) => ({ month, ...v }));
 }
 
-/** Events per month by rule family, in the order of `RULES`. */
+/** Events per month by rule family. */
 export function monthlyEvents(c: CountsResponse) {
   const by = new Map<string, Map<string, number>>();
   for (const r of c.counts) {
@@ -50,90 +46,285 @@ export function inRange<T extends { month: string }>(rows: T[], years: number | 
   return rows.filter((r) => r.month > from);
 }
 
-function Axes({ max, fmt, months }: { max: number; fmt: (v: number) => string; months: string[] }) {
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
-  const inner = H - PAD.t - PAD.b;
-  const step = (W - PAD.l - PAD.r) / Math.max(1, months.length);
-  return (
-    <>
-      {ticks.map((t) => {
-        const y = PAD.t + inner * (1 - t);
-        return (
-          <g key={t}>
-            <line x1={PAD.l} x2={W - PAD.r} y1={y} y2={y} stroke="var(--grid)" strokeWidth={1} />
-            <text x={PAD.l - 6} y={y + 4} textAnchor="end">
-              {fmt(max * t)}
-            </text>
-          </g>
-        );
-      })}
-      {months.map((m, i) => {
-        // Years on long ranges; every third month on short ones.
-        const short = months.length <= 30;
-        const show = short ? i % 3 === 0 : m.endsWith("-01");
-        return show ? (
-          <text key={m} x={PAD.l + step * (i + 0.5)} y={H - 6} textAnchor="middle">
-            {short ? m : m.slice(0, 4)}
-          </text>
-        ) : null;
-      })}
-    </>
-  );
+/** `$40B`, `$2.5B`, `$750M`, `$12K`: axis labels, one decimal at most. */
+export function shortMoney(v: number): string {
+  const a = Math.abs(v);
+  const one = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1).replace(/\.0$/, ""));
+  if (a >= 1e12) return `$${one(v / 1e12)}T`;
+  if (a >= 1e9) return `$${one(v / 1e9)}B`;
+  if (a >= 1e6) return `$${one(v / 1e6)}M`;
+  if (a >= 1e3) return `$${one(v / 1e3)}K`;
+  return `$${Math.round(v)}`;
 }
 
-export function BuySellChart({ flow, years = null }: { flow: FlowResponse; years?: number | null }) {
-  const months = useMemo(() => inRange(monthlyFlow(flow), years), [flow, years]);
-  if (months.length === 0) return <div className="empty">No trades in the database yet.</div>;
-  const max = niceMax(Math.max(...months.map((m) => Math.max(m.buy, m.sell))));
-  const inner = H - PAD.t - PAD.b;
-  const step = (W - PAD.l - PAD.r) / months.length;
-  const bw = Math.max(1, step * 0.4);
+/** `5,000` -> `5K`, `12,500` -> `12.5K`, `300` -> `300`: axis labels for counts. */
+export function shortCount(v: number): string {
+  if (Math.abs(v) >= 1e3) return `${(v / 1e3).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(Math.round(v));
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** `2026-11` -> `Nov 2026`. */
+export function monthName(month: string): string {
+  const [y, m] = month.split("-");
+  return `${MONTHS[Number(m) - 1] ?? m} ${y}`;
+}
+
+/** Whether `day` (`YYYY-MM-DD`) is before the last day of its month. */
+export function monthUnfinished(day: string): boolean {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return d < last;
+}
+
+export interface FlowSummary {
+  month: string;
+  buy: number;
+  sell: number;
+  /** Means over the 12 months before `month` (fewer if the data is shorter). */
+  avgBuy: number;
+  avgSell: number;
+}
+
+/**
+ * The last complete month against the 12 before it. `through` is the last day
+ * of data: when its month is unfinished, the month before is the one summed.
+ */
+export function flowSummary(
+  months: { month: string; buy: number; sell: number }[],
+  through: string | null,
+): FlowSummary | null {
+  let i = months.length - 1;
+  if (i >= 0 && through && months[i]!.month === monthOf(through) && monthUnfinished(through)) i--;
+  if (i < 1) return null;
+  const last = months[i]!;
+  const before = months.slice(Math.max(0, i - 12), i);
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  return {
+    month: last.month,
+    buy: last.buy,
+    sell: last.sell,
+    avgBuy: mean(before.map((m) => m.buy)),
+    avgSell: mean(before.map((m) => m.sell)),
+  };
+}
+
+/** Which month labels fit on an axis of this width: years on long ranges, every few months on short ones. */
+export function axisMonths(months: string[], width: number): Set<number> {
+  const out = new Set<number>();
+  if (months.length === 0) return out;
+  const step = width / months.length;
+  const longRange = months.length > 24;
+  const minGap = longRange ? 40 : 56;
+  let lastX = -Infinity;
+  months.forEach((m, i) => {
+    const candidate = longRange ? m.endsWith("-01") : (Number(m.slice(5)) - 1) % 3 === 0;
+    const x = step * (i + 0.5);
+    if (candidate && x - lastX >= minGap) {
+      out.add(i);
+      lastX = x;
+    }
+  });
+  return out;
+}
+
+/** The width of an element, kept up to date, so text in a chart stays its real size. */
+function useWidth<T extends HTMLElement>(fallback = 640) {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(fallback);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setWidth(Math.max(240, Math.round(el.getBoundingClientRect().width)));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+export interface Panel {
+  label: string;
+  color: string;
+  values: number[];
+  /** Axis labels. */
+  axis: (v: number) => string;
+  /** Tooltip and table values. */
+  value: (v: number) => string;
+}
+
+const LEFT = 52;
+const RIGHT = 8;
+const PANEL_TITLE = 30;
+const AXIS_H = 20;
+
+/** A bar with rounded top corners, sitting on the baseline. */
+function barPath(x: number, base: number, w: number, h: number): string {
+  if (h <= 0) return "";
+  const r = Math.min(3, w / 2, h);
+  const y = base - h;
+  return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`;
+}
+
+/**
+ * Bars per month in one or more panels that share the time axis, each panel
+ * on its own scale (two charts, not two axes on one). One hover shows every
+ * panel's value for that month; a table view lists them all.
+ */
+export function MonthPanels({
+  months,
+  panels,
+  panelHeight = 110,
+  unfinished = false,
+  label,
+  tableTitle = "Month",
+}: {
+  months: string[];
+  panels: Panel[];
+  panelHeight?: number;
+  /** The last month is not over yet: drawn lighter and said in the hover. */
+  unfinished?: boolean;
+  label: string;
+  tableTitle?: string;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const plotW = width - LEFT - RIGHT;
+  const step = plotW / Math.max(1, months.length);
+  const bw = Math.max(1, Math.min(step - 2, step * 0.72));
+  const blockH = PANEL_TITLE + panelHeight;
+  const height = panels.length * blockH + AXIS_H;
+  const labels = axisMonths(months, plotW);
+  const maxes = panels.map((p) => niceMax(Math.max(0, ...p.values)));
+  const lastIndex = months.length - 1;
+
+  const pick = (clientX: number, el: SVGSVGElement) => {
+    const x = clientX - el.getBoundingClientRect().left - LEFT;
+    const i = Math.floor(x / step);
+    setHover(i >= 0 && i < months.length ? i : null);
+  };
+
+  let tooltip: ReactNode = null;
+  if (hover !== null) {
+    const left = Math.min(Math.max(LEFT + step * (hover + 0.5), 90), width - 90);
+    tooltip = (
+      <div className="chart-tip" style={{ left }} role="status">
+        <div className="chart-tip-title">
+          {monthName(months[hover]!)}
+          {unfinished && hover === lastIndex ? " (so far)" : ""}
+        </div>
+        {panels.map((p) => (
+          <div key={p.label} className="chart-tip-row">
+            <i className="sw" style={{ background: p.color }} aria-hidden="true" />
+            <span>{p.label}</span>
+            <b>{p.value(p.values[hover] ?? 0)}</b>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Insider open-market buying and selling per month">
-        <Axes max={max} fmt={money} months={months.map((m) => m.month)} />
-        {months.map((m, i) => {
-          const x = PAD.l + step * i + step * 0.1;
-          const hb = (m.buy / max) * inner;
-          const hs = (m.sell / max) * inner;
+    <div className="chart month-panels" ref={ref}>
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label={label}
+        onPointerMove={(e) => pick(e.clientX, e.currentTarget)}
+        onPointerLeave={() => setHover(null)}
+      >
+        {hover !== null && (
+          <rect
+            className="chart-hover"
+            x={LEFT + step * hover}
+            y={0}
+            width={step}
+            height={height - AXIS_H}
+          />
+        )}
+        {panels.map((p, pi) => {
+          const top = pi * blockH;
+          const base = top + blockH;
+          const max = maxes[pi]!;
           return (
-            <g key={m.month}>
-              <rect x={x} y={PAD.t + inner - hb} width={bw} height={hb} fill="var(--buy)">
-                <title>{`${m.month}: bought ${money(m.buy)}`}</title>
-              </rect>
-              <rect x={x + bw} y={PAD.t + inner - hs} width={bw} height={hs} fill="var(--sell)">
-                <title>{`${m.month}: sold ${money(m.sell)}`}</title>
-              </rect>
+            <g key={p.label}>
+              <rect x={0} y={top + 3} width={10} height={10} rx={2} fill={p.color} />
+              <text className="panel-title" x={16} y={top + 12}>
+                {p.label}
+              </text>
+              {[0, 0.5, 1].map((t) => {
+                const y = base - panelHeight * t;
+                return (
+                  <g key={t}>
+                    <line x1={LEFT} x2={width - RIGHT} y1={y} y2={y} className={t === 0 ? "baseline" : "gridline"} />
+                    {t > 0 && (
+                      <text x={LEFT - 6} y={y + 4} textAnchor="end">
+                        {p.axis(max * t)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+              {p.values.map((v, i) => {
+                const h = (v / max) * panelHeight;
+                const faded = unfinished && i === lastIndex;
+                return (
+                  <path
+                    key={months[i]}
+                    d={barPath(LEFT + step * i + (step - bw) / 2, base, bw, h)}
+                    fill={p.color}
+                    opacity={faded ? 0.45 : 1}
+                  />
+                );
+              })}
             </g>
           );
         })}
+        {months.map((m, i) =>
+          labels.has(i) ? (
+            <text key={m} x={LEFT + step * (i + 0.5)} y={height - 5} textAnchor="middle">
+              {months.length > 24 ? m.slice(0, 4) : monthName(m).replace(/ 20(\d\d)$/, " '$1")}
+            </text>
+          ) : null,
+        )}
       </svg>
-      <div className="legend">
-        <span>
-          <i className="sw" style={{ background: "var(--buy)" }} /> Open-market buys
-        </span>
-        <span>
-          <i className="sw" style={{ background: "var(--sell)" }} /> Open-market sales
-        </span>
-      </div>
+      {tooltip}
       <details className="table-view">
         <summary>Table</summary>
         <table>
           <thead>
             <tr>
-              <th>Month</th>
-              <th className="num">Bought</th>
-              <th className="num">Sold</th>
+              <th>{tableTitle}</th>
+              {panels.map((p) => (
+                <th key={p.label} className="num">
+                  {p.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {[...months].reverse().slice(0, 36).map((m) => (
-              <tr key={m.month}>
-                <td>{m.month}</td>
-                <td className="num">{money(m.buy)}</td>
-                <td className="num">{money(m.sell)}</td>
-              </tr>
-            ))}
+            {months
+              .map((m, i) => ({ m, i }))
+              .reverse()
+              .slice(0, 36)
+              .map(({ m, i }) => (
+                <tr key={m}>
+                  <td>
+                    {monthName(m)}
+                    {unfinished && i === lastIndex ? " (so far)" : ""}
+                  </td>
+                  {panels.map((p) => (
+                    <td key={p.label} className="num">
+                      {p.value(p.values[i] ?? 0)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
           </tbody>
         </table>
         <div className="muted">Latest 36 months.</div>
@@ -142,51 +333,76 @@ export function BuySellChart({ flow, years = null }: { flow: FlowResponse; years
   );
 }
 
+/** Open-market buying and selling per month, in two panels so buying stays visible beside selling. */
+export function BuySellChart({
+  flow,
+  years = null,
+  through = null,
+}: {
+  flow: FlowResponse;
+  years?: number | null;
+  /** The last day of data, when the newest month may be unfinished (whole-market chart). */
+  through?: string | null;
+}) {
+  const months = useMemo(() => inRange(monthlyFlow(flow), years), [flow, years]);
+  if (months.length === 0) return <div className="empty">No open-market trades yet.</div>;
+  const last = months[months.length - 1]!.month;
+  const unfinished = through !== null && last === monthOf(through) && monthUnfinished(through);
+  return (
+    <MonthPanels
+      months={months.map((m) => m.month)}
+      unfinished={unfinished}
+      label="Insider open-market buying and selling per month, each on its own scale"
+      panels={[
+        { label: "Bought", color: "var(--buy)", values: months.map((m) => m.buy), axis: shortMoney, value: money },
+        { label: "Sold", color: "var(--sell)", values: months.map((m) => m.sell), axis: shortMoney, value: money },
+      ]}
+    />
+  );
+}
+
+/** "Last full month (Nov 2026): $1.2B bought, 30% above its 12-month average of $900M". */
+export function FlowSummaryLine({ summary }: { summary: FlowSummary }) {
+  const vs = (v: number, avg: number) => {
+    if (!(avg > 0)) return null;
+    const pct = Math.round((v / avg - 1) * 100);
+    if (Math.abs(pct) < 5) return "about its 12-month average";
+    return `${Math.abs(pct)}% ${pct > 0 ? "above" : "below"} its 12-month average of ${money(avg)}`;
+  };
+  return (
+    <p className="flow-summary">
+      <span className="muted">{monthName(summary.month)}, the last full month:</span>{" "}
+      <span>
+        <i className="sw" style={{ background: "var(--buy)" }} aria-hidden="true" /> <b>{money(summary.buy)}</b> bought
+        {vs(summary.buy, summary.avgBuy) ? `, ${vs(summary.buy, summary.avgBuy)}` : ""}
+      </span>
+      {" · "}
+      <span>
+        <i className="sw" style={{ background: "var(--sell)" }} aria-hidden="true" /> <b>{money(summary.sell)}</b> sold
+        {vs(summary.sell, summary.avgSell) ? `, ${vs(summary.sell, summary.avgSell)}` : ""}
+      </span>
+    </p>
+  );
+}
+
+/** Events per month, one panel per kind (the home page's groups and colors), each on its own scale. */
 export function EventsChart({ counts, years = null }: { counts: CountsResponse; years?: number | null }) {
   const months = useMemo(() => inRange(monthlyEvents(counts), years), [counts, years]);
   if (months.length === 0) return <div className="empty">No events yet. Run `oe events-build`.</div>;
-  const totals = months.map((m) => [...m.row.values()].reduce((a, b) => a + b, 0));
-  const max = niceMax(Math.max(...totals));
-  const inner = H - PAD.t - PAD.b;
-  const step = (W - PAD.l - PAD.r) / months.length;
-  const bw = Math.max(1, step * 0.8);
+  const last = counts.counts.reduce((a, r) => (r.day > a ? r.day : a), "");
   return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Events per month by type">
-        <Axes max={max} fmt={count} months={months.map((m) => m.month)} />
-        {months.map((m, i) => {
-          let y = PAD.t + inner;
-          return (
-            <g key={m.month}>
-              {RULES.map((r) => {
-                const n = m.row.get(r.family) ?? 0;
-                if (!n) return null;
-                const h = (n / max) * inner;
-                y -= h;
-                return (
-                  <rect key={r.family} x={PAD.l + step * i + step * 0.1} y={y} width={bw} height={h} fill={r.color}>
-                    <title>{`${m.month}: ${n} ${r.label}`}</title>
-                  </rect>
-                );
-              })}
-            </g>
-          );
-        })}
-      </svg>
-      <div className="legend">
-        {RULES.map((r) => (
-          <span key={r.family}>
-            <i
-              className="sw"
-              style={{
-                background: r.color,
-                borderRadius: r.round ? "50%" : undefined,
-              }}
-            />{" "}
-            {r.label}
-          </span>
-        ))}
-      </div>
-    </div>
+    <MonthPanels
+      months={months.map((m) => m.month)}
+      unfinished={last !== "" && monthUnfinished(last)}
+      panelHeight={56}
+      label="Events per month by kind, each kind on its own scale"
+      panels={GROUPS.map((g) => ({
+        label: g.title,
+        color: g.color,
+        values: months.map((m) => g.families.reduce((s, f) => s + (m.row.get(f) ?? 0), 0)),
+        axis: shortCount,
+        value: count,
+      }))}
+    />
   );
 }
