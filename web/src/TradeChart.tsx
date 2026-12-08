@@ -182,9 +182,9 @@ export function TradeChart({
 
   return (
     <div className="chart trade-chart" ref={box} style={{ position: "relative" }}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Insider trade prices with each buy and sale marked">
+      <svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Insider trade prices with each buy and sale marked. Each marker is a link to its filing.">
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-          <g key={f}>
+          <g key={f} aria-hidden="true">
             <line x1={PAD.l} x2={W - PAD.r} y1={Y(yMax * f)} y2={Y(yMax * f)} stroke="var(--grid)" />
             <text x={PAD.l - 6} y={Y(yMax * f) + 4} textAnchor="end">
               ${(yMax * f).toLocaleString("en-US", { maximumFractionDigits: yMax < 10 ? 2 : 0 })}
@@ -192,15 +192,15 @@ export function TradeChart({
           </g>
         ))}
         {ticks.map((d) => (
-          <text key={d} x={X(d)} y={H - 6} textAnchor="middle">
+          <text key={d} x={X(d)} y={H - 6} textAnchor="middle" aria-hidden="true">
             {spanDays > 3 * 365 ? d.slice(0, 4) : d.slice(0, 7)}
           </text>
         ))}
         {segments.map((seg) =>
           seg.length > 1 ? (
-            <path key={seg[0]!.day} d={path(seg)} fill="none" stroke="var(--text-muted)" strokeWidth={1.2} />
+            <path key={seg[0]!.day} d={path(seg)} fill="none" stroke="var(--text-muted)" strokeWidth={1.2} aria-hidden="true" />
           ) : (
-            <circle key={seg[0]!.day} cx={X(seg[0]!.day)} cy={Y(seg[0]!.price)} r={1.2} fill="var(--text-muted)" />
+            <circle key={seg[0]!.day} cx={X(seg[0]!.day)} cy={Y(seg[0]!.price)} r={1.2} fill="var(--text-muted)" aria-hidden="true" />
           ),
         )}
         {order.map((m) => {
@@ -255,7 +255,13 @@ export function TradeChart({
                   const rr = e.currentTarget.getBoundingClientRect();
                   if (host) setOffTip({ label: o.label, x: rr.left + rr.width / 2 - host.left, y: rr.top - host.top });
                 }}
+                onFocus={(e) => {
+                  const host = box.current?.getBoundingClientRect();
+                  const rr = e.currentTarget.getBoundingClientRect();
+                  if (host) setOffTip({ label: o.label, x: rr.left + rr.width / 2 - host.left, y: rr.top - host.top });
+                }}
                 onMouseLeave={() => setOffTip(null)}
+                onBlur={() => setOffTip(null)}
               >
                 <path
                   d={`M${cx},${cy - r} L${cx + r},${cy} L${cx},${cy + r} L${cx - r},${cy} Z`}
@@ -278,6 +284,7 @@ export function TradeChart({
               y={cy + dy}
               textAnchor={right ? "start" : "end"}
               className="mark-label"
+              aria-hidden="true"
             >
               {surname(m.owner_name)} {m.code === "P" ? "bought" : "sold"} {money(m.value)}
             </text>
@@ -285,13 +292,13 @@ export function TradeChart({
         })}
       </svg>
       {offTip && (
-        <div className="tip" style={{ left: offTip.x, top: offTip.y }} role="status">
+        <div className="tip" style={{ left: offTip.x, top: offTip.y }} aria-hidden="true">
           {offTip.label}
           <div className="muted">click to open the report</div>
         </div>
       )}
       {tip && (
-        <div className="tip" style={{ left: tip.x, top: tip.y }} role="status">
+        <div className="tip" style={{ left: tip.x, top: tip.y }} aria-hidden="true">
           <strong>{tip.m.owner_name}</strong>
           <div>
             {tip.m.code === "P" ? "Bought" : "Sold"} {count(Math.round(tip.m.shares))} shares of{" "}

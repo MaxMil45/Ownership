@@ -294,7 +294,7 @@ export function Review({ route }: { route: Route }) {
               <button type="button" disabled={page === 0} onClick={() => go(rule, page - 1)}>
                 Previous
               </button>
-              <span className="muted">
+              <span className="muted" aria-live="polite">
                 {page * PAGE + 1}–{Math.min(r.total, page * PAGE + r.items.length)} of {count(r.total)}
               </span>
               <button type="button" disabled={(page + 1) * PAGE >= r.total} onClick={() => go(rule, page + 1)}>

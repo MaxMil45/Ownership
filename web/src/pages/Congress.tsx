@@ -206,7 +206,7 @@ export function Congress({ route }: { route: Route }) {
                 <button type="button" disabled={page === 0} onClick={() => go({ page: page > 1 ? String(page - 1) : undefined })}>
                   Newer
                 </button>
-                <span className="muted">
+                <span className="muted" aria-live="polite">
                   {t.total === 0 ? "0" : `${page * PAGE + 1}–${Math.min(t.total, page * PAGE + t.trades.length)}`} of {count(t.total)}
                 </span>
                 <button type="button" disabled={(page + 1) * PAGE >= t.total} onClick={() => go({ page: String(page + 1) })}>

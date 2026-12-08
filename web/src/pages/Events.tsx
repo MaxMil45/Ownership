@@ -123,7 +123,7 @@ export function Events({ route }: { route: Route }) {
               <button type="button" disabled={page === 0} onClick={() => go(applied, page - 1)}>
                 Newer
               </button>
-              <span className="muted">
+              <span className="muted" aria-live="polite">
                 {r.total === 0 ? "0" : `${page * PAGE + 1}–${Math.min(r.total, page * PAGE + r.events.length)}`} of{" "}
                 {count(r.total)}
               </span>

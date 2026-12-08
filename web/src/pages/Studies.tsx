@@ -364,7 +364,7 @@ function Cases({ study }: { study: StudyView }) {
               <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
                 Earlier
               </button>
-              <span className="muted">
+              <span className="muted" aria-live="polite">
                 {r.total === 0 ? "0" : `${page * PAGE + 1}–${page * PAGE + r.cases.length}`} of {count(r.total)}
               </span>
               <button type="button" disabled={(page + 1) * PAGE >= r.total} onClick={() => setPage(page + 1)}>
