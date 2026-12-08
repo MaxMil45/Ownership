@@ -127,7 +127,7 @@ Alerts and reach:
 
 Hardening and release:
 
-- [ ] Security review of `oe serve` and the extension (token handling, origins, cookie, CSP); fuzzing of the parsers on real and broken filings
+- [x] Security review of `oe serve` and the extension (token handling, origins, cookie, CSP); fuzzing of the parsers on real and broken filings (2026-12-08, `docs/security-review.md`: three fixes in `oe serve` (whole-request deadline, cookie refused from other ports by `Sec-Fetch-Site`, repeated security headers refused); seeded mutation tests of every parser in `crates/oe-cli/tests/broken_input.rs` found no panic; coverage-guided fuzzing and an outside audit are not done)
 - [ ] Performance and size: partitions or archiving for the largest tables (13F history, insider transactions), backups and restore tested, a database size budget in the docs
 - [ ] Accessibility check of the web app (keyboard, screen reader, contrast in light and dark)
 - [x] API documented and frozen as `/v1` (2026-12-07): `docs/api-v1.md` documents all 38 `/v1` endpoints, parameters, JSON/CSV fields, auth/CORS rules and error codes; `crates/oe-cli/src/serve/api_docs_tests.rs` checks routes, `405`/`404` dispatch, status codes, serialized JSON keys and study CSV headers against the server on every `cargo test`
