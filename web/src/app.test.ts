@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { eventsQuery } from "./api";
 import {
   axisMonths,
+  stepMonth,
   flowSummary,
   monthlyEvents,
   monthlyFlow,
@@ -186,5 +187,22 @@ describe("chart labels and summaries", () => {
     // On a phone only labels at least 56 px apart stay.
     expect(axisMonths(short, 200).size).toBeLessThan(4);
     expect(axisMonths([], 500).size).toBe(0);
+  });
+});
+
+describe("stepMonth", () => {
+  it("starts at the newest month and steps within the range", () => {
+    expect(stepMonth(null, "ArrowLeft", 12)).toBe(11);
+    expect(stepMonth(null, "ArrowRight", 12)).toBe(11);
+    expect(stepMonth(5, "ArrowLeft", 12)).toBe(4);
+    expect(stepMonth(0, "ArrowLeft", 12)).toBe(0);
+    expect(stepMonth(11, "ArrowRight", 12)).toBe(11);
+  });
+  it("jumps with Home and End, leaves with Escape, ignores other keys", () => {
+    expect(stepMonth(5, "Home", 12)).toBe(0);
+    expect(stepMonth(5, "End", 12)).toBe(11);
+    expect(stepMonth(5, "Escape", 12)).toBeNull();
+    expect(stepMonth(5, "Tab", 12)).toBeUndefined();
+    expect(stepMonth(null, "ArrowLeft", 0)).toBeUndefined();
   });
 });

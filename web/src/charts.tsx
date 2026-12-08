@@ -129,6 +129,28 @@ export function axisMonths(months: string[], width: number): Set<number> {
   return out;
 }
 
+/**
+ * The month a key moves to in a chart: arrows step, Home and End jump, Escape
+ * leaves. `undefined` means the key is not the chart's.
+ */
+export function stepMonth(current: number | null, key: string, n: number): number | null | undefined {
+  if (n === 0) return undefined;
+  switch (key) {
+    case "ArrowRight":
+      return current === null ? n - 1 : Math.min(n - 1, current + 1);
+    case "ArrowLeft":
+      return current === null ? n - 1 : Math.max(0, current - 1);
+    case "Home":
+      return 0;
+    case "End":
+      return n - 1;
+    case "Escape":
+      return null;
+    default:
+      return undefined;
+  }
+}
+
 /** The width of an element, kept up to date, so text in a chart stays its real size. */
 function useWidth<T extends HTMLElement>(fallback = 640) {
   const ref = useRef<T>(null);
@@ -192,6 +214,8 @@ export function MonthPanels({
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  // Keyboard moves are read out; pointer moves are not (they would talk over everything).
+  const [byKey, setByKey] = useState(false);
   const plotW = width - LEFT - RIGHT;
   const step = plotW / Math.max(1, months.length);
   const bw = Math.max(1, Math.min(step - 2, step * 0.72));
@@ -204,14 +228,20 @@ export function MonthPanels({
   const pick = (clientX: number, el: SVGSVGElement) => {
     const x = clientX - el.getBoundingClientRect().left - LEFT;
     const i = Math.floor(x / step);
+    setByKey(false);
     setHover(i >= 0 && i < months.length ? i : null);
   };
+
+  const monthText = (i: number) =>
+    `${monthName(months[i]!)}${unfinished && i === lastIndex ? " (so far)" : ""}: ${panels
+      .map((p) => `${p.label} ${p.value(p.values[i] ?? 0)}`)
+      .join(", ")}`;
 
   let tooltip: ReactNode = null;
   if (hover !== null) {
     const left = Math.min(Math.max(LEFT + step * (hover + 0.5), 90), width - 90);
     tooltip = (
-      <div className="chart-tip" style={{ left }} role="status">
+      <div className="chart-tip" style={{ left }} aria-hidden="true">
         <div className="chart-tip-title">
           {monthName(months[hover]!)}
           {unfinished && hover === lastIndex ? " (so far)" : ""}
@@ -234,9 +264,18 @@ export function MonthPanels({
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={label}
+        aria-label={`${label}. Use the left and right arrow keys to read each month, or open the table below.`}
+        tabIndex={0}
         onPointerMove={(e) => pick(e.clientX, e.currentTarget)}
         onPointerLeave={() => setHover(null)}
+        onKeyDown={(e) => {
+          const next = stepMonth(hover, e.key, months.length);
+          if (next === undefined) return;
+          e.preventDefault();
+          setByKey(true);
+          setHover(next);
+        }}
+        onBlur={() => setHover(null)}
       >
         {hover !== null && (
           <rect
@@ -294,6 +333,9 @@ export function MonthPanels({
         )}
       </svg>
       {tooltip}
+      <div className="sr-only" aria-live="polite">
+        {byKey && hover !== null ? monthText(hover) : ""}
+      </div>
       <details className="table-view">
         <summary>Table</summary>
         <table>
