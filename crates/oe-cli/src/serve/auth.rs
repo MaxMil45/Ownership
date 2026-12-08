@@ -135,7 +135,15 @@ pub fn check(req: &Request, cfg: &Config) -> Decision {
         .is_some_and(|t| same(t.trim(), &cfg.token));
     // The cookie counts only for the app's own pages (SameSite=Strict keeps
     // other sites from sending it; this keeps extensions from using it).
-    let cookie_ok = same_origin && cookie_token(req).is_some_and(|t| same(t, &cfg.session));
+    // A browser says how a request came about: "same-origin" (the app's own
+    // page) or "none" (typed in the address bar). "same-site" is another port
+    // on 127.0.0.1 (a local dev server or page) and "cross-site" another site;
+    // the cookie is not theirs to use even though SameSite=Strict sends it.
+    let fetch_ok = req
+        .header("sec-fetch-site")
+        .is_none_or(|s| s == "same-origin" || s == "none");
+    let cookie_ok =
+        same_origin && fetch_ok && cookie_token(req).is_some_and(|t| same(t, &cfg.session));
     let token_ok = bearer_ok || cookie_ok;
     if !token_ok {
         return Decision::Reject(401, "missing or wrong token (see `oe serve`)");

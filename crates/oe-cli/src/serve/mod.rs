@@ -672,6 +672,82 @@ mod tests {
     }
 
     #[test]
+    fn the_cookie_is_refused_when_the_browser_says_the_request_is_from_another_port_or_site() {
+        let c = cfg();
+        let with = |site: &str| {
+            req(&format!(
+                "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:8730\r\nSec-Fetch-Site: {site}\r\nCookie: oe_session={}",
+                "f".repeat(64)
+            ))
+        };
+        for ok in ["same-origin", "none"] {
+            assert_eq!(check(&with(ok), &c), Decision::Handle(None), "{ok}");
+        }
+        for bad in ["same-site", "cross-site", ""] {
+            assert!(
+                matches!(check(&with(bad), &c), Decision::Reject(401, _)),
+                "{bad}"
+            );
+        }
+        // The bearer token is not a cookie: it never rode along by itself.
+        let bearer = req(&format!(
+            "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:8730\r\nSec-Fetch-Site: same-site\r\n{AUTH}"
+        ));
+        assert_eq!(check(&bearer, &c), Decision::Handle(None));
+    }
+
+    #[test]
+    fn a_repeated_security_header_is_refused_but_other_repeats_are_kept() {
+        for name in [
+            "Host",
+            "Origin",
+            "Authorization",
+            "Cookie",
+            "Content-Length",
+        ] {
+            let head = format!(
+                "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:8730\r\n{name}: a\r\n{name}: b"
+            );
+            let head = if name == "Host" {
+                "GET /v1/status HTTP/1.1\r\nHost: 127.0.0.1:8730\r\nHost: evil.example".to_string()
+            } else {
+                head
+            };
+            assert!(parse_head(&head).is_err(), "{name}");
+        }
+        assert!(
+            parse_head("GET / HTTP/1.1\r\nHost: 127.0.0.1:8730\r\nAccept: a\r\nAccept: b").is_ok()
+        );
+    }
+
+    #[test]
+    fn a_client_that_drips_bytes_cannot_hold_a_worker_past_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let slow = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            // One byte every second, never finishing the head.
+            for _ in 0..40 {
+                if s.write_all(b"G").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let (mut conn, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        let r = http::read_request(&mut conn);
+        assert!(r.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(25),
+            "took {:?}",
+            started.elapsed()
+        );
+        drop(conn);
+        let _ = slow.join();
+    }
+
+    #[test]
     fn the_cookie_counts_only_for_the_apps_own_origin() {
         let c = cfg();
         let with = |origin: &str| {

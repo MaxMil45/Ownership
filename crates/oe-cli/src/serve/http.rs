@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -31,6 +32,17 @@ impl Request {
 pub(crate) fn has_control_byte(s: &str) -> bool {
     s.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
 }
+
+/// Headers the checks and the body reader rely on: each may appear once.
+const SINGLE_HEADERS: [&str; 7] = [
+    "host",
+    "origin",
+    "authorization",
+    "cookie",
+    "content-length",
+    "content-type",
+    "sec-fetch-site",
+];
 
 /// Reads the request line and headers (`head` ends before the blank line).
 pub fn parse_head(head: &str) -> Result<Request, &'static str> {
@@ -63,7 +75,13 @@ pub fn parse_head(head: &str) -> Result<Request, &'static str> {
         if name.is_empty() || name.contains(' ') {
             return Err("malformed header");
         }
-        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        let name = name.to_ascii_lowercase();
+        // A header the checks read must be there once: with two, `header()`
+        // would see one and a proxy-less peer another.
+        if SINGLE_HEADERS.contains(&name.as_str()) && headers.iter().any(|(n, _)| *n == name) {
+            return Err("a header is repeated");
+        }
+        headers.push((name, value.trim().to_string()));
     }
     Ok(Request {
         method: method.to_string(),
@@ -287,7 +305,22 @@ pub(crate) fn write_response(
     stream.flush()
 }
 
+/// The whole request must arrive within this time: the per-read timeout
+/// alone lets a client that sends one byte every few seconds hold a worker.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(15);
+
+/// Sets the read timeout to what is left of the deadline.
+fn read_within(stream: &mut TcpStream, deadline: Instant, chunk: &mut [u8]) -> Result<usize, ()> {
+    let left = deadline.checked_duration_since(Instant::now()).ok_or(())?;
+    if left.is_zero() {
+        return Err(());
+    }
+    stream.set_read_timeout(Some(left)).map_err(|_| ())?;
+    stream.read(chunk).map_err(|_| ())
+}
+
 pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> {
+    let deadline = Instant::now() + REQUEST_DEADLINE;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -297,9 +330,8 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'st
         if buf.len() > MAX_HEAD {
             return Err((400, "headers too large"));
         }
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|_| (400, "could not read the request"))?;
+        let n = read_within(stream, deadline, &mut chunk)
+            .map_err(|_| (400, "could not read the request in time"))?;
         if n == 0 {
             return Err((400, "incomplete request"));
         }
@@ -319,9 +351,8 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'st
     }
     let mut body = buf[head_end + 4..].to_vec();
     while body.len() < length {
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|_| (400, "could not read the body"))?;
+        let n = read_within(stream, deadline, &mut chunk)
+            .map_err(|_| (400, "could not read the body in time"))?;
         if n == 0 {
             return Err((400, "incomplete body"));
         }

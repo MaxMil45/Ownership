@@ -16,7 +16,7 @@ This document specifies every `/v1` endpoint, query parameter, request body, res
   - `OPTIONS /v1/*` from an allowed cross-origin returns `204 No Content` with `Access-Control-Allow-Methods: GET, POST`, `Access-Control-Allow-Headers: Authorization, Content-Type`, and `Access-Control-Max-Age: 600`. `OPTIONS` without an allowed `Origin` returns `400`.
 - **Authentication:** Every `/v1/*` endpoint except `GET /v1/health` requires one of:
   1. `Authorization: Bearer <token>`, where `<token>` is the 64-character hex token in `data/serve/token.txt` (compared in constant time).
-  2. Cookie `oe_session=<64-hex>` set by `GET /login?code=<32-hex>`, accepted **only** on same-origin requests (never from extensions or cross-origin dev servers).
+  2. Cookie `oe_session=<64-hex>` set by `GET /login?code=<32-hex>`, accepted **only** on same-origin requests (never from extensions or cross-origin dev servers; a request whose `Sec-Fetch-Site` is `same-site` or `cross-site` does not count the cookie either). A repeated `Host`, `Origin`, `Authorization`, `Cookie`, `Content-Length`, `Content-Type` or `Sec-Fetch-Site` header is `400`; the whole request must arrive within 15 seconds.
 - **Limits:**
   - Request headers: max `16384` bytes (`400` if exceeded).
   - Request body: max `4096` bytes (`413` if exceeded). Chunked `Transfer-Encoding` is rejected with `400`; send `Content-Length`.
