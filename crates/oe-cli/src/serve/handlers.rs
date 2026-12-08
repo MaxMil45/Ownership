@@ -89,6 +89,13 @@ pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
                     .filter(|n| (0..=1_000_000).contains(n))
                     .ok_or("offset must be 0 to 1000000")?
             }
+            "sort" => {
+                f.largest_first = match v {
+                    "newest" => false,
+                    "largest" => true,
+                    _ => return Err("sort must be newest or largest".into()),
+                }
+            }
             other => return Err(format!("unknown parameter {other:?}")),
         }
     }

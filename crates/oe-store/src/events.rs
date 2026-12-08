@@ -118,11 +118,14 @@ pub struct EventFilter {
     pub min_amount: Option<f64>,
     /// Words that must all appear in the headline or the company name.
     pub text: Option<String>,
+    /// Largest dollar amount first (then newest) instead of newest first.
+    pub largest_first: bool,
     pub limit: i64,
     pub offset: i64,
 }
 
-/// A page of the feed: the matching events' JSON objects, newest first, and
+/// A page of the feed: the matching events' JSON objects (newest first, or
+/// largest first with [`EventFilter::largest_first`]), and
 /// how many match in all.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventPage {
@@ -208,11 +211,16 @@ pub fn query_events(client: &mut Client, f: &EventFilter) -> Result<EventPage, S
     let mut page_refs = refs.clone();
     page_refs.push(&f.limit);
     page_refs.push(&f.offset);
+    let order = if f.largest_first {
+        "amount_usd DESC NULLS LAST, known_on DESC NULLS LAST, alert_key"
+    } else {
+        "known_on DESC NULLS LAST, amount_usd DESC NULLS LAST, alert_key"
+    };
     let events = client
         .query(
             &format!(
                 "SELECT body FROM event_feed {filter}
-                 ORDER BY known_on DESC NULLS LAST, amount_usd DESC NULLS LAST, alert_key
+                 ORDER BY {order}
                  LIMIT ${} OFFSET ${}",
                 n + 1,
                 n + 2

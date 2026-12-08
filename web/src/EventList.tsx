@@ -1,88 +1,150 @@
 import type { EventItem } from "./api";
-import { money, percent, ruleColor, ruleLabel, ruleRound } from "./format";
+import { cleanTicker, groupOf, isRoutine, rowAmount, rowsOf, type EventRow } from "./digestText";
 import { explainRule } from "./explain";
+import { money, percent, ruleColor, ruleLabel } from "./format";
+import { displayName } from "./names";
 import { hashFor } from "./router";
 import { ExternalLink } from "./ui";
 
-/** Events as a list; each opens to its details and SEC receipts. */
+/** A name for display, with the spelling as filed on hover when it differs. */
+export function Name({ name }: { name: string }) {
+  const shown = displayName(name);
+  return shown === name ? <>{name}</> : <span title={`As filed: ${name}`}>{shown}</span>;
+}
+
+/** The kind of event: a colored mark and its label. */
+export function KindBadge({ ruleId }: { ruleId: string }) {
+  const g = groupOf(ruleId);
+  return (
+    <span className="kind">
+      <i className="sw" style={{ background: g?.color ?? ruleColor(ruleId) }} aria-hidden="true" />
+      {ruleLabel(ruleId)}
+    </span>
+  );
+}
+
+/** "Jane Doe", "Jane Doe and 2 more", across every event of a row. */
+function whoText(row: EventRow): { first: string | null; more: number } {
+  const names: string[] = [];
+  for (const e of row.events) for (const p of e.people) if (!names.includes(p.name)) names.push(p.name);
+  return { first: names[0] ?? null, more: Math.max(0, names.length - 1) };
+}
+
+function amountText(row: EventRow): string {
+  const a = rowAmount(row);
+  if (a !== null) return money(a);
+  const p = row.events.find((e) => e.percent !== null)?.percent;
+  return p !== undefined && p !== null ? percent(p) : "";
+}
+
+/** Events as a list, one row per company, day and kind; each opens to its details and SEC receipts. */
 export function EventList({ events }: { events: EventItem[] }) {
   if (events.length === 0) return <div className="empty">No events match.</div>;
   return (
     <div className="events">
-      {events.map((e) => (
-        <details className="ev" key={e.key}>
-          <summary>
-            <span className="muted">{e.known_on ?? "?"}</span>
-            <span className="rule">
-              <i
-                className="sw"
-                style={{
-                  background: ruleColor(e.rule_id),
-                  borderRadius: ruleRound(e.rule_id) ? "50%" : undefined,
-                }}
-              />
-              {ruleLabel(e.rule_id)}
-            </span>
-            <span>{e.headline}</span>
-            <span className="amount">
-              {e.amount_usd !== null ? money(e.amount_usd) : e.percent !== null ? percent(e.percent) : ""}
-            </span>
-          </summary>
-          <div className="body">
-            {e.details.map((d, i) => (
-              <p key={i}>{d}</p>
-            ))}
-            {explainRule(e.rule_id) && (
-              <details className="explain">
-                <summary>What does this mean?</summary>
-                <p>{explainRule(e.rule_id)!.text}</p>
-              </details>
-            )}
-            {e.people.length > 0 && (
-              <p>
-                {e.people.slice(0, 8).map((p, i) => (
-                  <span key={`${p.name}-${i}`}>
-                    {i > 0 ? ", " : "Who: "}
-                    <a
-                      href={
-                        p.investor_id
-                          ? hashFor("/lookup", { id: p.investor_id })
-                          : hashFor("/lookup", { name: p.name })
-                      }
-                    >
-                      {p.name}
-                    </a>
-                  </span>
-                ))}
-                {e.people.length > 8 ? ` and ${e.people.length - 8} more` : ""}
-              </p>
-            )}
-            {e.issuer_cik !== null && (
-              <p>
-                <a href={hashFor("/company", { cik: String(e.issuer_cik) })}>
-                  {e.issuer_name ?? e.ticker ?? `CIK ${e.issuer_cik}`}: company page
-                </a>
-                {e.ticker && (
-                  <>
-                    {" · "}
-                    <a href={hashFor("/events", { ticker: e.ticker })}>all events for {e.ticker}</a>
-                  </>
-                )}
-              </p>
-            )}
-            <p>
-              {e.receipts.map((r) => (
-                <span key={r.accession} style={{ marginRight: 12 }}>
-                  <ExternalLink url={r.url}>
-                    {r.form ? `Form ${r.form} ` : ""}
-                    {r.accession}
-                  </ExternalLink>
-                </span>
-              ))}
-            </p>
-          </div>
-        </details>
+      {rowsOf(events).map((row) => (
+        <Row key={row.key} row={row} />
       ))}
+    </div>
+  );
+}
+
+function Row({ row }: { row: EventRow }) {
+  const e = row.events[0]!;
+  const who = whoText(row);
+  const routine = row.events.every(isRoutine);
+  const ticker = cleanTicker(e.ticker);
+  const company =
+    e.issuer_name ?? (ticker ? null : e.issuer_cik !== null ? `SEC company ${e.issuer_cik}` : e.headline);
+  return (
+    <details className="ev">
+      <summary>
+        <span className="date">{e.known_on ?? "?"}</span>
+        <KindBadge ruleId={e.rule_id} />
+        <span className="what">
+          {ticker && <span className="ticker">{ticker}</span>}
+          {company && (
+            <span className="company">
+              <Name name={company} />
+            </span>
+          )}
+          {who.first && (
+            <span className="who">
+              <Name name={who.first} />
+              {who.more > 0 ? ` and ${who.more} more` : ""}
+            </span>
+          )}
+          {routine && (
+            <span className="tag" title="This seller has filed planned sales for six months or more">
+              routine seller
+            </span>
+          )}
+          {row.events.length > 1 && <span className="tag">{row.events.length} filings</span>}
+        </span>
+        <span className="amount">{amountText(row)}</span>
+      </summary>
+      <div className="body">
+        {row.events.map((ev) => (
+          <EventBody key={ev.key} e={ev} />
+        ))}
+        {explainRule(e.rule_id) && (
+          <details className="explain">
+            <summary>What does this mean?</summary>
+            <p>{explainRule(e.rule_id)!.text}</p>
+          </details>
+        )}
+        {e.issuer_cik !== null && (
+          <p>
+            <a href={hashFor("/company", { cik: String(e.issuer_cik) })}>
+              {company ? displayName(company) : e.ticker}: company page
+            </a>
+            {e.ticker && (
+              <>
+                {" · "}
+                <a href={hashFor("/events", { ticker: e.ticker })}>all events for {e.ticker}</a>
+              </>
+            )}
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function EventBody({ e }: { e: EventItem }) {
+  return (
+    <div className="ev-one">
+      <p className="headline">{e.headline}</p>
+      {e.details.map((d, i) => (
+        <p key={i}>{d}</p>
+      ))}
+      {e.people.length > 0 && (
+        <p>
+          {e.people.slice(0, 8).map((p, i) => (
+            <span key={`${p.name}-${i}`}>
+              {i > 0 ? ", " : "Who: "}
+              <a
+                href={
+                  p.investor_id ? hashFor("/lookup", { id: p.investor_id }) : hashFor("/lookup", { name: p.name })
+                }
+              >
+                <Name name={p.name} />
+              </a>
+            </span>
+          ))}
+          {e.people.length > 8 ? ` and ${e.people.length - 8} more` : ""}
+        </p>
+      )}
+      <p>
+        {e.receipts.map((r) => (
+          <span key={r.accession} style={{ marginRight: 12 }}>
+            <ExternalLink url={r.url}>
+              {r.form ? `Form ${r.form} ` : ""}
+              {r.accession}
+            </ExternalLink>
+          </span>
+        ))}
+      </p>
     </div>
   );
 }
