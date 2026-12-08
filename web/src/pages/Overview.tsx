@@ -2,7 +2,7 @@ import { useState } from "react";
 import { RangeSwitch } from "../RangeSwitch";
 import { getCounts, getEvents, getFlow, getStatus } from "../api";
 import { Digest, longDay } from "../Digest";
-import { GROUPS, lastDay, topItems } from "../digestText";
+import { GROUPS, lastDay, rowsOf, topItems } from "../digestText";
 import { BuySellChart, flowSummary, FlowSummaryLine, monthlyFlow } from "../charts";
 import { EventList } from "../EventList";
 import { count } from "../format";
@@ -123,6 +123,11 @@ export function Overview() {
           row. Click one for what it means and the filings behind it. <a href="#/guide">New here? Read the guide.</a>
         </div>
         <Loaded state={latest}>{(l) => <EventList events={l} />}</Loaded>
+        <p className="sr-only" aria-live="polite">
+          {latest.data
+            ? `Showing ${rowsOf(latest.data).length} rows: ${GROUPS.find((g) => g.id === kind)?.title ?? "all kinds"}`
+            : ""}
+        </p>
         <p>
           <a href="#/events">All events, with filters →</a>
         </p>

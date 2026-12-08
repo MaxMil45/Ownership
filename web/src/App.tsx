@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getStatus, loadSettings, SERVED } from "./api";
 import { Company } from "./pages/Company";
 import { Fund } from "./pages/Fund";
@@ -113,13 +113,35 @@ export function App() {
   useEffect(() => {
     document.title = head ? `${head.title} · Ownership Engine` : "Ownership Engine";
   }, [head]);
+  // A new page: move focus to its content, so keyboard and screen-reader users start there
+  // (not on the first load, and not on the home page, whose search box takes focus itself).
+  const main = useRef<HTMLElement>(null);
+  const firstPath = useRef(true);
+  useEffect(() => {
+    if (firstPath.current) {
+      firstPath.current = false;
+      return;
+    }
+    if (path !== "/") main.current?.focus();
+  }, [path]);
   return (
     <div className="app">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          // The address holds the route, so focus the content instead of following the link.
+          e.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <header className="topbar">
         <a className="brand" href="#/">
           Ownership Engine
         </a>
-        <nav>
+        <nav aria-label="Main">
           {NAV.map((n) => (
             <a key={n.path} href={`#${n.path}`} aria-current={path === n.path ? "page" : undefined}>
               {n.label}
@@ -133,31 +155,34 @@ export function App() {
             className="status"
             title="The data this app shows stays on this computer. Click for settings."
           >
+            <span aria-hidden="true">{status.data ? "● " : status.error ? "○ " : ""}</span>
             {status.data
-              ? `● Data to ${status.data.latest_accepted?.slice(0, 10) ?? "?"}`
+              ? `Data to ${status.data.latest_accepted?.slice(0, 10) ?? "?"}`
               : status.error
-                ? "○ Not connected"
+                ? "Not connected"
                 : "Connecting…"}
           </a>
         </span>
       </header>
-      {status.error && path !== "/settings" && <div className="error">{status.error}</div>}
-      {needsToken && <div className="notice">Paste your token below to start.</div>}
-      {head && <PageHead title={head.title} intro={head.intro} terms={head.terms} />}
-      {path === "/" && <Overview />}
-      {path === "/search" && <Search route={route} />}
-      {path === "/events" && <Events route={route} />}
-      {path === "/company" && <Company route={route} />}
-      {path === "/fund" && <Fund route={route} />}
-      {path === "/congress" && <Congress route={route} />}
-      {path === "/lookup" && <Lookup route={route} />}
-      {path === "/history" && <History />}
-      {path === "/studies" && <Studies route={route} />}
-      {path === "/models" && <Models />}
-      {path === "/review" && <Review route={route} />}
-      {path === "/guide" && <Guide route={route} />}
-      {path === "/settings" && <Settings />}
-      {!known && <div className="notice">No such page.</div>}
+      <main id="main" ref={main} tabIndex={-1}>
+        {status.error && path !== "/settings" && <div className="error">{status.error}</div>}
+        {needsToken && <div className="notice">Paste your token below to start.</div>}
+        {head && <PageHead title={head.title} intro={head.intro} terms={head.terms} />}
+        {path === "/" && <Overview />}
+        {path === "/search" && <Search route={route} />}
+        {path === "/events" && <Events route={route} />}
+        {path === "/company" && <Company route={route} />}
+        {path === "/fund" && <Fund route={route} />}
+        {path === "/congress" && <Congress route={route} />}
+        {path === "/lookup" && <Lookup route={route} />}
+        {path === "/history" && <History />}
+        {path === "/studies" && <Studies route={route} />}
+        {path === "/models" && <Models />}
+        {path === "/review" && <Review route={route} />}
+        {path === "/guide" && <Guide route={route} />}
+        {path === "/settings" && <Settings />}
+        {!known && <div className="notice">No such page.</div>}
+      </main>
       <footer className="footer">
         From public SEC and House filings, read on this computer. Facts, not advice. <a href="#/guide">Guide</a>
       </footer>
