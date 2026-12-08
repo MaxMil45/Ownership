@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { eventsQuery } from "./api";
-import { niceMax, monthlyEvents, monthlyFlow } from "./charts";
+import {
+  axisMonths,
+  flowSummary,
+  monthlyEvents,
+  monthlyFlow,
+  monthName,
+  monthUnfinished,
+  niceMax,
+  shortCount,
+  shortMoney,
+} from "./charts";
 import { daysBefore, money, percent, ruleFamily, ruleLabel, safeUrl } from "./format";
 import { hashFor, parseHash } from "./router";
 
@@ -116,5 +126,65 @@ describe("chart ranges", () => {
     expect(inRange(rows, 1).map((r) => r.month)).toEqual(["2025-12", "2026-11"]);
     expect(inRange(rows, 5).map((r) => r.month)).toEqual(["2021-12", "2025-12", "2026-11"]);
     expect(inRange([], 1)).toEqual([]);
+  });
+});
+
+describe("chart labels and summaries", () => {
+  it("writes short axis labels", () => {
+    expect(shortMoney(40e9)).toBe("$40B");
+    expect(shortMoney(2.5e9)).toBe("$2.5B");
+    expect(shortMoney(750e6)).toBe("$750M");
+    expect(shortMoney(12_000)).toBe("$12K");
+    expect(shortMoney(0)).toBe("$0");
+    expect(shortCount(12_500)).toBe("12.5K");
+    expect(shortCount(5_000)).toBe("5K");
+    expect(shortCount(300)).toBe("300");
+    expect(monthName("2026-11")).toBe("Nov 2026");
+  });
+
+  it("knows when a month is not over", () => {
+    expect(monthUnfinished("2026-12-05")).toBe(true);
+    expect(monthUnfinished("2026-11-30")).toBe(false);
+    expect(monthUnfinished("2024-02-28")).toBe(true); // leap year
+    expect(monthUnfinished("2026-02-28")).toBe(false);
+  });
+
+  it("compares the last full month with the 12 before it", () => {
+    const months = [
+      { month: "2026-09", buy: 10, sell: 100 },
+      { month: "2026-10", buy: 30, sell: 300 },
+      { month: "2026-11", buy: 40, sell: 50 },
+      { month: "2026-12", buy: 1, sell: 1 },
+    ];
+    // December is unfinished on the 5th: November is the last full month.
+    expect(flowSummary(months, "2026-12-05")).toEqual({
+      month: "2026-11",
+      buy: 40,
+      sell: 50,
+      avgBuy: 20,
+      avgSell: 200,
+    });
+    // On the 31st December counts.
+    expect(flowSummary(months, "2026-12-31")?.month).toBe("2026-12");
+    expect(flowSummary(months.slice(0, 1), null)).toBeNull();
+  });
+
+  it("labels years on long ranges and every third month on short ones, never crowded", () => {
+    const long = Array.from({ length: 60 }, (_, i) => {
+      const y = 2022 + Math.floor(i / 12);
+      return `${y}-${String((i % 12) + 1).padStart(2, "0")}`;
+    });
+    expect([...axisMonths(long, 900)].map((i) => long[i])).toEqual([
+      "2022-01",
+      "2023-01",
+      "2024-01",
+      "2025-01",
+      "2026-01",
+    ]);
+    const short = long.slice(48); // 2026-01 .. 2026-12
+    expect([...axisMonths(short, 900)].map((i) => short[i])).toEqual(["2026-01", "2026-04", "2026-07", "2026-10"]);
+    // On a phone only labels at least 56 px apart stay.
+    expect(axisMonths(short, 200).size).toBeLessThan(4);
+    expect(axisMonths([], 500).size).toBe(0);
   });
 });

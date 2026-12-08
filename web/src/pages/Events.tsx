@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { getEvents, type EventFilter } from "../api";
+import { getCounts, getEvents, type EventFilter } from "../api";
+import { EventsChart } from "../charts";
+import { RangeSwitch } from "../RangeSwitch";
 import { EventList } from "../EventList";
 import { count, RULES } from "../format";
 import { hashFor, type Route } from "../router";
@@ -136,6 +138,27 @@ export function Events({ route }: { route: Route }) {
           </div>
         )}
       </Loaded>
+
+      {page === 0 && FIELDS.every((f) => !applied[f]) && <EventsPerMonth />}
     </>
+  );
+}
+
+/** How many events of each kind became public each month (shown with no filter set). */
+function EventsPerMonth() {
+  const [years, setYears] = useState<number | null>(5);
+  const counts = useAsync((s) => getCounts(s), []);
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h2>Events per month, by kind</h2>
+        <RangeSwitch years={years} set={setYears} />
+      </div>
+      <div className="sub">
+        By the day each filing became public. Each kind has its own scale: planned sales are far more common than the
+        others. Fund moves come in bursts after each quarter's 13F deadline.
+      </div>
+      <Loaded state={counts}>{(c) => <EventsChart counts={c} years={years} />}</Loaded>
+    </div>
   );
 }
