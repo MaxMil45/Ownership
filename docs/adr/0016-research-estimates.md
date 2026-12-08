@@ -44,3 +44,24 @@ The second Track 1 model asks what a Form 144 notice is followed by in Form 4s (
 ## Addendum 3 (2026-12-06): written results of Track 1 models
 
 §11 ties publishing Track 1 reports to ADR 0003's licence, while Gate 4b asks for a written result in `models/`. The maintainer asked Claude to decide, and the decision is: written results with aggregate figures only (cases, positives, log loss, skill and its range, AUC, ECE, verdict, what it means) are committed under `models/results/`. They are derived only from SEC filings, which carry no third-party licence (ADR 0003's constraints are CUSIP data, prices and congressional disclosures), and they hold no per-case score, company or person. Per-case scores (`model_score`), fitted weights of Track 2 and anything priced stay local as before. ADR 0003's choice of licence for published data sets still applies to data releases and is still open. First results: `insider.next_buyer.v1.md` (killed, Gate 4b) and `insider.sale_follows_notice.v2.md` (`not_shown`).
+
+## Addendum 4 (2026-12-08): the next slice is a filings-only distress target
+
+**Question.** The maintainer asked for "the best stock recommendation right now", then asked Claude to research which next step is the highest-value and most scientifically honest one, and to build it.
+
+**Options compared** (scored 1-5 on resistance to survivorship and look-ahead bias, upside given the eight `method@4` studies and the two Track 1 models, fit with ADRs 0001/0002/0003/0016, and effort with reuse):
+
+| Option | Bias | Upside | ADRs | Effort |
+|---|---|---|---|---|
+| Ranked signal board on Stooq returns | 1 | 1 | breaks §7 (no lists ranked across companies) and §9 (survivors only is never a finding) | - |
+| (a) `companyfacts` financials alone | 4 | 2 (inputs without a question) | 5 | 4 |
+| **(b) Filings-only distress target** | **5** (label is a filing; deregistered companies stay `y = 0`) | **4** (well-studied target; the one model with skill so far is also filings-to-filings) | **5** (Track 1, Phase 3) | 3 |
+| (c) 8-K context alone | 4 | 2 (descriptive) | 5 | 3 |
+| (d) SEC fails-to-deliver | 3 (keyed by CUSIP) | 1-2 (its natural target is a return: Track 2 again) | 4 | 3 |
+| (e) Estimating delisted returns | 2 (assumptions in place of data) | 1 (no study survived even the `method@4` bounds) | 5 | 3 (13F covers only 2025+) |
+
+**Decision.** (b), with (a) as its baseline and (c) as its label source: `company.bankruptcy@1` (spec `models/specs/company.bankruptcy.v1.md`, committed first on its branch). It asks whether ownership filings add anything to an accounting-and-filing-behaviour baseline in estimating an 8-K Item 1.03 within 365 days. (b) beats (a) because (a) only produces inputs, while in (b) the same financials become the §5 baseline that the ownership features must beat. A ranked board stays out of scope: §7 is unchanged, and this model's per-case estimates stay local like every Track 1 score.
+
+**Data.** The SEC's bulk `submissions.zip` (8-K items, late-filing notices) and `companyfacts.zip` (financials at their earliest `filed` date). Both are public SEC data under the same fair-access rules; no new terms, no paid source.
+
+**Lockbox.** The walk-forward run is made with the lockbox closed; opening it stays the maintainer's decision (addendum 1).
