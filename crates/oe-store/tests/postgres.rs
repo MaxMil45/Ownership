@@ -97,7 +97,8 @@ fn migrate_is_idempotent() {
             "0032_price_status_adjusted",
             "0033_study_scenario",
             "0034_outcome_build",
-            "0035_link_override"
+            "0035_link_override",
+            "0036_distress_inputs"
         ]
     );
     assert!(
@@ -4573,5 +4574,147 @@ fn a_lockbox_window_looked_at_by_any_version_is_spent_for_later_versions() {
     assert!(err.contains("insider.sale_follows_notice@1"), "{err}");
     // Without asking for the lockbox, walk-forward still runs.
     assert!(oe_store::run_model(&mut s.client, v2, false).is_ok());
+    s.finish();
+}
+
+/// `company.bankruptcy@1` (ADR 0016 addendum 4): 8-K items and financials load once (the
+/// earliest filing wins), and the real SQL reads only what was public by each quarter end:
+/// a database cut at an earlier day leaves every earlier case's features unchanged.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn bankruptcy_inputs_load_once_and_read_only_what_was_public() {
+    let mut s = Scratch::new("bankruptcy");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+
+    let form4 = |c: &mut Client, acc: &str, at: &str, code: &str| {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+             VALUES ($1, '4', 7, $2::text::timestamptz, 'https://www.sec.gov/test', $1)",
+            &[&acc, &at],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+             VALUES ($1, 100, 'Test Co', 'TST')",
+            &[&acc],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+                                              transaction_date, known_at, code, shares, price_per_share,
+                                              acquired_disposed)
+             VALUES ($1, 0, 100, 7, false, ($2::text::timestamptz)::date, $2::text::timestamptz, $3, 100, 10, 'D')",
+            &[&acc, &at, &code],
+        )
+        .unwrap();
+    };
+    form4(c, "f1", "2020-02-03T15:00:00-05:00", "S");
+    form4(c, "f2", "2020-11-02T15:00:00-05:00", "S");
+    form4(c, "f3", "2021-02-01T15:00:00-05:00", "P");
+    // A later filing ends the ledger.
+    form4(c, "end", "2023-01-03T15:00:00-05:00", "S");
+
+    let item = |day: &str, form: &str, acc: &str, it: &str| oe_store::FilingItemRow {
+        issuer_cik: 100,
+        known_on: day.into(),
+        form: form.into(),
+        accession: acc.into(),
+        item: it.into(),
+    };
+    let items = vec![
+        item("2020-10-01", "NT 10-K", "nt1", ""),
+        item("2021-05-10", "8-K", "bk1", "1.03"),
+        item("2021-05-10", "8-K", "bk1", "9.01"),
+    ];
+    assert_eq!(oe_store::load_filing_items(c, &items).unwrap(), 3);
+    assert_eq!(
+        oe_store::load_filing_items(c, &items).unwrap(),
+        0,
+        "a repeat adds nothing"
+    );
+    let in_delisting: i64 = c
+        .query_one("SELECT count(*) FROM delisting WHERE item = '1.03'", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        in_delisting, 1,
+        "Item 1.03 also goes to the delisting table"
+    );
+
+    let fact = |concept: &str, start: &str, end: &str, filed: &str, value: f64| {
+        (
+            100_i64,
+            oe_edgar::CompanyFinancialFact {
+                concept: concept.into(),
+                start: start.into(),
+                end: end.into(),
+                filed: filed.into(),
+                value,
+                accession: format!("x-{filed}"),
+            },
+        )
+    };
+    let facts = vec![
+        fact("Assets", "", "2020-09-30", "2020-11-05", 900e6),
+        fact("Liabilities", "", "2020-09-30", "2020-11-05", 990e6),
+        fact(
+            "NetIncomeLoss",
+            "2019-01-01",
+            "2019-12-31",
+            "2020-03-01",
+            -50e6,
+        ),
+        // A quarterly duration is not kept.
+        fact(
+            "NetIncomeLoss",
+            "2020-07-01",
+            "2020-09-30",
+            "2020-11-05",
+            -20e6,
+        ),
+        // Restated in a later filing: the first report stays.
+        fact("Assets", "", "2020-09-30", "2021-11-05", 1.0),
+    ];
+    assert_eq!(oe_store::load_financial_facts(c, &facts).unwrap(), 3);
+    let assets: f64 = c
+        .query_one(
+            "SELECT value FROM financial_fact WHERE concept = 'Assets' AND period_end = '2020-09-30'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(assets, 900e6);
+
+    let full = oe_store::extract_distress_dataset(c, None, false).unwrap();
+    let case = full
+        .samples
+        .iter()
+        .find(|x| x.known_on == "2020-12-31")
+        .expect("the 2020-12-31 quarter end is a case");
+    assert!(case.y, "the bankruptcy of 2021-05-10 is within 365 days");
+    assert!(
+        (case.base_features[1] - 1.1).abs() < 1e-9,
+        "leverage 990 / 900"
+    );
+    assert!(
+        (case.base_features[7] - 1.0_f64.ln_1p()).abs() < 1e-9,
+        "one late notice"
+    );
+
+    let cut = oe_store::extract_distress_dataset(c, Some("2020-12-31"), true).unwrap();
+    assert!(!cut.samples.is_empty());
+    for early in &cut.samples {
+        let later = full
+            .samples
+            .iter()
+            .find(|x| x.case_ref == early.case_ref)
+            .expect("every early case is still a case");
+        assert_eq!(
+            early.full_features, later.full_features,
+            "{}",
+            early.case_ref
+        );
+    }
     s.finish();
 }

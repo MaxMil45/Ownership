@@ -121,6 +121,108 @@ pub fn parse_companyfacts_shares(text: &str) -> Result<(u64, Vec<CompanySharesFa
     Ok((cik, out))
 }
 
+/// The `us-gaap` concepts (in USD) the distress model reads
+/// (`models/specs/company.bankruptcy.v1.md`).
+pub const FINANCIAL_CONCEPTS: &[&str] = &[
+    "Assets",
+    "Liabilities",
+    "LiabilitiesAndStockholdersEquity",
+    "StockholdersEquity",
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    "NetIncomeLoss",
+    "ProfitLoss",
+    "CashAndCashEquivalentsAtCarryingValue",
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+];
+
+/// Facts with an `end` before this are left out (XBRL starts 2009-2011).
+pub const FINANCIALS_FROM: &str = "2009-01-01";
+
+/// One point-in-time USD fact from `companyfacts`, as first reported.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompanyFinancialFact {
+    /// Bare `us-gaap` tag, e.g. `"Assets"`.
+    pub concept: String,
+    /// Start of a duration (income statement); empty for an instant (balance sheet).
+    pub start: String,
+    pub end: String,
+    /// Earliest filing date on which this `(concept, start, end)` was reported.
+    pub filed: String,
+    pub value: f64,
+    pub accession: String,
+}
+
+/// Reads one company's `companyfacts` JSON for [`FINANCIAL_CONCEPTS`], keeping each
+/// `(concept, start, end)` at its **earliest `filed`** date, so a later restatement or
+/// comparative never changes what was known earlier. Values may be negative.
+pub fn parse_companyfacts_financials(
+    text: &str,
+) -> Result<(u64, Vec<CompanyFinancialFact>), String> {
+    let root = parse(text).map_err(|e| format!("invalid companyfacts JSON: {e}"))?;
+    let cik = match root.get("cik") {
+        Some(Json::Number(n)) => *n as u64,
+        Some(Json::String(s)) => s
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| format!("invalid cik {s:?}"))?,
+        _ => return Err("companyfacts JSON missing cik".into()),
+    };
+    let Some(gaap) = root.get("facts").and_then(|f| f.get("us-gaap")) else {
+        return Ok((cik, Vec::new()));
+    };
+    let mut earliest: BTreeMap<(String, String, String), (String, String, f64)> = BTreeMap::new();
+    for &tag in FINANCIAL_CONCEPTS {
+        let Some(units) = gaap
+            .get(tag)
+            .and_then(|c| c.get("units"))
+            .and_then(|u| u.get("USD"))
+            .and_then(Json::as_array)
+        else {
+            continue;
+        };
+        for item in units {
+            let (Some(end), Some(filed), Some(val)) = (
+                item.get("end").and_then(Json::as_str),
+                item.get("filed").and_then(Json::as_str),
+                item.get("val").and_then(Json::as_f64),
+            ) else {
+                continue;
+            };
+            let start = item.get("start").and_then(Json::as_str).unwrap_or("");
+            if end < FINANCIALS_FROM
+                || !val.is_finite()
+                || end.parse::<oe_core::Date>().is_err()
+                || filed.parse::<oe_core::Date>().is_err()
+                || (!start.is_empty() && start.parse::<oe_core::Date>().is_err())
+            {
+                continue;
+            }
+            let accn = item.get("accn").and_then(Json::as_str).unwrap_or("");
+            let key = (tag.to_string(), start.to_string(), end.to_string());
+            match earliest.get(&key) {
+                Some(prev) if prev.0.as_str() <= filed => {}
+                _ => {
+                    earliest.insert(key, (filed.to_string(), accn.to_string(), val));
+                }
+            }
+        }
+    }
+    let out = earliest
+        .into_iter()
+        .map(
+            |((concept, start, end), (filed, accession, value))| CompanyFinancialFact {
+                concept,
+                start,
+                end,
+                filed,
+                value,
+                accession,
+            },
+        )
+        .collect();
+    Ok((cik, out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +265,39 @@ mod tests {
         assert_eq!(facts[1].concept, "us-gaap:CommonStockSharesOutstanding");
         assert_eq!(facts[1].filed, "2015-10-28");
         assert_eq!(facts[1].shares, 5578753000.0);
+    }
+
+    #[test]
+    fn financials_keep_the_first_report_of_each_period() {
+        let sample = r#"{
+            "cik": "0000000042",
+            "facts": {"us-gaap": {
+                "Assets": {"units": {"USD": [
+                    {"end": "2020-12-31", "val": 1000, "accn": "a1", "filed": "2021-03-01"},
+                    {"end": "2020-12-31", "val": 1200, "accn": "a2", "filed": "2022-03-01"},
+                    {"end": "2008-12-31", "val": 5, "accn": "old", "filed": "2009-03-01"}
+                ]}},
+                "NetIncomeLoss": {"units": {"USD": [
+                    {"start": "2020-01-01", "end": "2020-12-31", "val": -300, "accn": "a1", "filed": "2021-03-01"},
+                    {"start": "2020-10-01", "end": "2020-12-31", "val": -90, "accn": "a1", "filed": "2021-03-01"}
+                ]}},
+                "Revenues": {"units": {"USD": [{"end": "2020-12-31", "val": 1, "filed": "2021-03-01"}]}}
+            }}
+        }"#;
+        let (cik, facts) = parse_companyfacts_financials(sample).unwrap();
+        assert_eq!(cik, 42);
+        assert_eq!(facts.len(), 3, "{facts:?}");
+        let assets = facts.iter().find(|f| f.concept == "Assets").unwrap();
+        assert_eq!(
+            (assets.value, assets.filed.as_str()),
+            (1000.0, "2021-03-01")
+        );
+        assert!(assets.start.is_empty());
+        let years: Vec<_> = facts
+            .iter()
+            .filter(|f| f.concept == "NetIncomeLoss")
+            .map(|f| (f.start.as_str(), f.value))
+            .collect();
+        assert_eq!(years, vec![("2020-01-01", -300.0), ("2020-10-01", -90.0)]);
     }
 }

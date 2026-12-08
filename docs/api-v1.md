@@ -370,7 +370,7 @@ Fields:
 ### `GET /v1/models`
 
 - **Auth:** Required.
-- **Response (`200`):** `{method, caveat, models: {model_id, name, version, track, method, spec_sha256, lockbox_start, lockbox_end, survivors_only, spec, latest_run: null | ModelRun}[]}`.
+- **Response (`200`):** `{method, caveat, models: {model_id, name, version, track, method, spec_sha256, lockbox_start, lockbox_end, horizon_days, survivors_only, spec, latest_run: null | ModelRun}[]}`. `horizon_days` is the label window in calendar days (added 2026-12-08). A run's `metrics` may carry `counts` (named diagnostic counts such as exclusions and cases per year); `metrics.deregistered_30d` counts Form 15/25 filings inside the label window, whatever its length.
 
 ### `GET /v1/models/run`
 

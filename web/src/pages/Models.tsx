@@ -135,7 +135,11 @@ function ModelCard({ m }: { m: ModelSpecView }) {
               {run.metrics.positive_folds}/{run.metrics.total_folds}
             </strong>
             {m.track === 1 && (
-              <> · Form 15/25 deregistrations in 30d window (kept as y=0): {count(run.metrics.deregistered_30d)}</>
+              <>
+                {" "}
+                · Form 15/25 deregistrations in the {m.horizon_days}-day window (kept as y=0):{" "}
+                {count(run.metrics.deregistered_30d)}
+              </>
             )}
           </p>
 

@@ -51,6 +51,9 @@ pub struct FilingRef {
     /// When the SEC accepted the filing, e.g. `2026-11-18T16:05:12.000Z`.
     pub acceptance_date_time: String,
     pub primary_document: String,
+    /// Form 8-K item numbers as the SEC lists them (`"1.03,9.01"`); empty for
+    /// other forms or when the table has no `items` column.
+    pub items: String,
 }
 
 impl FilingRef {
@@ -83,6 +86,15 @@ impl FilingRef {
     /// an Eastern date) if the timestamp is missing.
     pub fn known_on(&self) -> Option<Date> {
         us_eastern_date(&self.acceptance_date_time).or_else(|| self.filing_date.parse().ok())
+    }
+
+    /// The 8-K item numbers, trimmed (`["1.03", "9.01"]`).
+    pub fn item_list(&self) -> Vec<&str> {
+        self.items
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     pub fn is_insider_form(&self) -> bool {
@@ -202,6 +214,8 @@ fn parse_filing_table(table: &Json, place: &str) -> Result<Vec<FilingRef>, Submi
     let report_date = column("reportDate")?;
     let acceptance = column("acceptanceDateTime")?;
     let primary = column("primaryDocument")?;
+    // Optional: older pages and stand-ins may lack it.
+    let items = table.get("items").and_then(Json::as_str_vec);
 
     let n = accession.len();
     for (name, len) in [
@@ -226,6 +240,10 @@ fn parse_filing_table(table: &Json, place: &str) -> Result<Vec<FilingRef>, Submi
             report_date: report_date[i].to_string(),
             acceptance_date_time: acceptance[i].to_string(),
             primary_document: primary[i].to_string(),
+            items: items
+                .as_ref()
+                .and_then(|v| v.get(i))
+                .map_or_else(String::new, |s| s.to_string()),
         })
         .collect())
 }
@@ -243,6 +261,11 @@ pub fn parse_history_page(text: &str) -> Result<Vec<FilingRef>, SubmissionsError
 pub fn history_page_url(name: &str) -> String {
     format!("https://data.sec.gov/submissions/{name}")
 }
+
+/// The SEC's nightly bulk copy of every company's submissions list (`filings.recent`
+/// and the older history pages), one JSON file per CIK and page.
+pub const SUBMISSIONS_ZIP_URL: &str =
+    "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip";
 
 /// URL of the SEC's ticker-to-CIK list.
 pub const COMPANY_TICKERS_URL: &str = "https://www.sec.gov/files/company_tickers.json";
@@ -389,6 +412,7 @@ mod tests {
             report_date: String::new(),
             acceptance_date_time: "2025-01-01T02:09:16.000Z".into(),
             primary_document: "x.xml".into(),
+            items: String::new(),
         };
         assert_eq!(late.known_on(), Date::from_ymd(2024, 12, 31));
         // A bad timestamp falls back to the filing date.
@@ -397,6 +421,20 @@ mod tests {
             ..late
         };
         assert_eq!(broken.known_on(), Date::from_ymd(2024, 12, 31));
+    }
+
+    #[test]
+    fn reads_8k_items_when_the_table_has_them() {
+        let page = r#"{"accessionNumber":["0009999901-24-000010","0009999901-24-000011"],
+            "form":["8-K","10-Q"],"filingDate":["2024-05-01","2024-05-02"],
+            "reportDate":["",""],"acceptanceDateTime":["2024-05-01T20:01:00.000Z","2024-05-02T12:00:00.000Z"],
+            "primaryDocument":["a.htm","b.htm"],"items":["1.03, 9.01",""]}"#;
+        let rows = parse_history_page(page).unwrap();
+        assert_eq!(rows[0].item_list(), vec!["1.03", "9.01"]);
+        assert!(rows[1].item_list().is_empty());
+        // A table without the column still parses, with no items.
+        let rows = parse_history_page(&fixture("history_page_synthetic.json")).unwrap();
+        assert!(rows.iter().all(|r| r.items.is_empty()));
     }
 
     #[test]
@@ -424,6 +462,7 @@ mod tests {
             report_date: String::new(),
             acceptance_date_time: String::new(),
             primary_document: "report/main.htm".into(),
+            items: String::new(),
         };
         assert_eq!(f.raw_document(), "report/main.htm");
         assert_eq!(f.known_on(), Date::from_ymd(2026, 2, 1));

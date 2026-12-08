@@ -16,6 +16,7 @@ pub mod changes;
 pub mod company;
 pub mod db;
 pub mod delisting;
+pub mod distress_inputs;
 pub mod events;
 pub mod f13;
 pub mod f13_events;
@@ -24,6 +25,7 @@ pub mod holders;
 pub mod house;
 pub mod members;
 pub mod mentions;
+pub mod model_distress;
 pub mod model_notice;
 pub mod models;
 pub mod notices;
@@ -58,6 +60,10 @@ pub use db::{
 pub use delisting::{
     delisting_count, load_delistings, DelistingRow, DELISTING_8K_ITEMS, DELISTING_FORMS,
 };
+pub use distress_inputs::{
+    filing_item_rows, keep_financial_fact, load_filing_items, load_financial_facts, log_bulk_load,
+    FilingItemRow,
+};
 pub use events::{
     event_counts, latest_tickers, ledger_purchases, query_events, replace_event_feed, EventFilter,
     EventPage, EventRow, LedgerPurchase, PurchasesLeftOut,
@@ -81,6 +87,10 @@ pub use house::{
 };
 pub use members::{
     family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
+};
+pub use model_distress::{
+    build_distress_samples, extract_distress_dataset, DistressDataset, DistressDiagnostics,
+    DistressInputs,
 };
 pub use model_notice::{
     build_notice_samples, extract_notice_dataset, NoticeDataset, RawNotice, SellerRows,
