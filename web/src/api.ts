@@ -242,6 +242,8 @@ export interface EventFilter {
   q?: string;
   limit?: number;
   offset?: number;
+  /** `largest`: largest dollar amount first; default newest first. */
+  sort?: "newest" | "largest";
 }
 
 // ---- requests -------------------------------------------------------------

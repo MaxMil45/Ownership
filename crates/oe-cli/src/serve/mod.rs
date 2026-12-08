@@ -394,6 +394,10 @@ mod tests {
         assert_eq!(f.text.as_deref(), Some("elliott mgmt"));
         assert_eq!((f.limit, f.offset), (10, 20));
         assert_eq!(event_filter("").unwrap().limit, 50);
+        assert!(event_filter("sort=largest").unwrap().largest_first);
+        assert!(!event_filter("sort=newest").unwrap().largest_first);
+        assert!(!event_filter("").unwrap().largest_first);
+        assert!(event_filter("sort=biggest").is_err());
         assert_eq!(event_filter("since=").unwrap().since, None);
         for bad in [
             "since=2026-13-01",

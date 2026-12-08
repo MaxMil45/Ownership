@@ -140,6 +140,7 @@ Fields:
   - `q`: text search over headline/company name, max 100 chars.
   - `limit`: integer `1..=500` (default `50`).
   - `offset`: integer `0..=1000000` (default `0`).
+  - `sort`: `newest` (default: newest first, then largest) or `largest` (largest dollar amount first, events without an amount last, then newest); `400` otherwise.
 - **Response (`200`):** `{"total": integer, "limit": integer, "offset": integer, "built_at": string|null, "events": Alert[]}`.
 
 ### `GET /v1/events/counts`

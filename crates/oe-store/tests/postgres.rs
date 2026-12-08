@@ -1275,6 +1275,22 @@ fn the_event_feed_is_replaced_whole_and_filtered() {
         ),
         "newest first"
     );
+    assert_eq!(
+        keys(
+            &mut s.client,
+            oe_store::EventFilter {
+                largest_first: true,
+                ..all.clone()
+            }
+        )
+        .1,
+        vec![
+            r#"{"key":"a"}"#.to_string(),
+            r#"{"key":"b"}"#.into(),
+            r#"{"key":"c"}"#.into()
+        ],
+        "largest first, events without an amount last"
+    );
     let f = |g: fn(&mut oe_store::EventFilter)| {
         let mut x = all.clone();
         g(&mut x);

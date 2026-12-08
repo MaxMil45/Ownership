@@ -1,13 +1,18 @@
 import { useState } from "react";
 import { RangeSwitch } from "../RangeSwitch";
 import { getCounts, getEvents, getFlow, getStatus } from "../api";
+import { Digest, longDay } from "../Digest";
+import { GROUPS, lastDay, topItems } from "../digestText";
 import { BuySellChart, EventsChart } from "../charts";
 import { EventList } from "../EventList";
-import { count, daysBefore, today } from "../format";
+import { count, daysBefore } from "../format";
 import { hashFor } from "../router";
 import { SearchBox } from "../SearchBox";
 import { Loaded, Term } from "../ui";
 import { useAsync } from "../useAsync";
+
+/** Events in the latest-events list. */
+const LATEST = 12;
 
 const EXAMPLES = ["Elon Musk", "NVDA", "Nancy Pelosi", "Elliott Investment Management", "Meta"];
 
@@ -62,17 +67,28 @@ export function Overview() {
   const status = useAsync((s) => getStatus(s), []);
   const flow = useAsync((s) => getFlow(s), []);
   const counts = useAsync((s) => getCounts(s), []);
-  const latest = useAsync((s) => getEvents({ limit: 8 }, s), []);
-  const recent = useAsync((s) => getEvents({ since: daysBefore(today(), 30), limit: 1 }, s), []);
+  const [kind, setKind] = useState<string>("all");
+  const latest = useAsync(async (s) => {
+    const group = GROUPS.find((g) => g.id === kind);
+    if (!group) return getEvents({ limit: LATEST }, s).then((r) => r.events);
+    const lists = await Promise.all(
+      group.families.map((rule) => getEvents({ rule, limit: LATEST }, s).then((r) => r.events)),
+    );
+    return topItems(lists, "newest", LATEST);
+  }, [kind]);
+  const through = counts.data ? lastDay(counts.data) : null;
+  const recent = useAsync(
+    (s) => (through ? getEvents({ since: daysBefore(through, 29), limit: 1 }, s) : Promise.resolve(null)),
+    [through],
+  );
 
   return (
     <>
       <section className="hero">
         <h1>Who owns, buys and sells what: from the public filings</h1>
         <p className="intro">
-          Look up a person, a fund or a company to see what they have filed with the SEC (or, for members of
-          Congress, with the House), what they bought and sold, and when it became public. Every fact links to
-          its <Term id="receipt">source filing</Term>.
+          Look up a person, a fund or a company: what they filed with the SEC (or the House), what they bought and
+          sold, and when it became public. Every fact links to its <Term id="receipt">source filing</Term>.
         </p>
         <SearchBox big />
         <p className="examples">
@@ -84,26 +100,33 @@ export function Overview() {
             </span>
           ))}
         </p>
+        {through && (
+          <p className="freshness">
+            <span className="dot" aria-hidden="true" /> Newest event on this computer: <b>{longDay(through)}</b>
+          </p>
+        )}
       </section>
 
-      <section className="sections">
-        {SECTIONS.map((s) => (
-          <a key={s.title} className="section-card" href={s.href}>
-            <span className="section-title">{s.title}</span>
-            <span className="section-q">{s.question}</span>
-            <span className="section-text">{s.text}</span>
-            <span className="section-link">{s.link} →</span>
-          </a>
-        ))}
-      </section>
+      <Loaded state={counts}>
+        {(c) => (through ? <Digest counts={c} through={through} /> : <div className="empty">No events yet.</div>)}
+      </Loaded>
 
       <div className="card">
-        <h2>Latest events</h2>
-        <div className="sub">
-          Filings that matched one of the rules, newest first. Click one for what it means and the filings behind
-          it. <a href="#/guide">New here? Read the guide.</a>
+        <div className="card-head">
+          <h2>Latest events</h2>
+          <div className="seg" role="group" aria-label="Kind of event">
+            {[{ id: "all", title: "All" }, ...GROUPS].map((g) => (
+              <button key={g.id} type="button" aria-pressed={kind === g.id} onClick={() => setKind(g.id)}>
+                {g.id === "all" ? "All" : g.title}
+              </button>
+            ))}
+          </div>
         </div>
-        <Loaded state={latest}>{(l) => <EventList events={l.events} />}</Loaded>
+        <div className="sub">
+          Filings that matched one of the rules, newest first; filings of the same day, kind and company share a
+          row. Click one for what it means and the filings behind it. <a href="#/guide">New here? Read the guide.</a>
+        </div>
+        <Loaded state={latest}>{(l) => <EventList events={l} />}</Loaded>
         <p>
           <a href="#/events">All events, with filters →</a>
         </p>
@@ -138,7 +161,7 @@ export function Overview() {
             <div className="tile">
               <div className="label">Events, last 30 days</div>
               <div className="value">{recent.data ? count(recent.data.total) : "…"}</div>
-              <div className="note">{latest.data ? `${count(latest.data.total)} in all` : ""}</div>
+              <div className="note">{through ? `30 days to ${through}` : ""}</div>
             </div>
           </div>
         )}
@@ -173,6 +196,18 @@ export function Overview() {
           <Loaded state={counts}>{(c) => <EventsChart counts={c} years={years} />}</Loaded>
         </div>
       </div>
+
+      <h2 className="section-heading">Explore</h2>
+      <section className="sections">
+        {SECTIONS.map((s) => (
+          <a key={s.title} className="section-card" href={s.href}>
+            <span className="section-title">{s.title}</span>
+            <span className="section-q">{s.question}</span>
+            <span className="section-text">{s.text}</span>
+            <span className="section-link">{s.link} →</span>
+          </a>
+        ))}
+      </section>
     </>
   );
 }
