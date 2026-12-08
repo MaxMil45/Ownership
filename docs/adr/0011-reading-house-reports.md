@@ -23,3 +23,20 @@ Reading past the no-copying permission was left to the maintainer. On 2026-11-25
 - Measured on all 6,003 typed reports (2026-11-25): every report opened and gave transactions, 57,806 transactions in 15 seconds (release build), 2 without a readable amount; 38,037 linked to a company. Types: 29,032 purchases, 21,031 sales, 7,168 partial sales, 575 exchanges. Owners: 28,074 the member, 15,370 joint, 12,255 spouse, 2,107 child.
 - Known limits: 67 transactions are dated after their report and 729 more than two years before it (typed that way, or misread; shown as filed); an amended report repeats the original's transactions, so a trade can appear twice; asset names from older small-caps fonts come out in mixed case ("apple Inc."), tickers are upper-cased.
 - Senators' reports (eFD, HTML) and executive-branch reports are still out of scope (ADR 0010).
+
+## Addendum 1: reading the scanned reports (2026-12-08, pre-registered before any page is read)
+
+**Status:** accepted by the maintainer 2026-12-08. This replaces "scanned reports are not read" above.
+
+The 2,462 scanned reports (7-digit ids starting 8 or 9; 2013-2026, most from 2014-2018) are 9,220 page images. The cover form is typed but printed sideways; buy/sell and the amount band are X marks in grid boxes, and many covers say "see schedules attached" followed by brokerage statements of every layout. Text OCR alone cannot tell which box is marked. The maintainer chose (2026-12-08) to have **Claude Haiku 5.5 helpers read the page images**, with Claude Opus planning, validating and checking.
+
+Method `house.scan@1`, fixed before the first page is read:
+
+- **Pages.** `scripts/house-scan-pages.py` (needs the maintainer's local PyMuPDF; not a project dependency) renders every page of every scanned report to PNG at 150 dpi in `data/officials/house-scans/pages/<doc_id>/p<n>.png`. Nothing under `data/` is committed.
+- **Readers.** Helpers get batches of reports and write one JSON file per report to `data/officials/house-scans/rows/<doc_id>.json`: `doc_id`, `reader` (`house.scan@1/claude-haiku-5-5`), `pages`, `transactions` (page, owner `SP`/`JT`/`DC`/null, asset as written, ticker if written, `tx_type` `P`/`S`/`S (partial)`/`E`, `tx_date` and `notified_on` as `YYYY-MM-DD` or null, `amount` as one of the eleven standard bands, `comments`, `unsure`: the fields the reader is not sure of) and `problems` (pages it could not read, and why). Never copied: names of family members, account numbers, addresses, signatures, phone numbers. Example rows printed on the form ("Mega Corp. Common Stock", 8/14/12) are not transactions.
+- **Checks by program** (`oe ptr-load`): a band not among the eleven, an impossible date, a transaction date after the filing date or more than two years before it, or a missing type flags the report for review.
+- **Review.** Claude Opus looks at the pages of every flagged report and of every report with `unsure` fields or `problems`, and corrects the JSON, recording `checked_by`.
+- **Pilot.** 20 reports, drawn apart from the gate sample, are used to tune the helpers' instructions. Tuning stops before the gate sample is scored; any later change to the instructions is `house.scan@2` with a new sample.
+- **Gate (before anything is shown).** 50 reports drawn at random (seed: FNV-1a of `house.scan@1`), read by the helpers like the rest, then checked against the page images by Claude Opus, field by field; the maintainer may spot-check. A transaction counts as right when owner, asset (same security), type, transaction date and amount band all match. Shown only if, on the sample, **precision >= 95% and recall >= 95%** of transactions. If the gate fails, the readings stay in `data/` unloaded and the reports stay links.
+- **Stored** like the typed reports (same columns, location still not stored), with `house_transaction.source` = `scan` and the reader version in `house_report_read`; the app marks these trades "read from a scanned report".
+- **Use limits unchanged** (5 U.S.C. 13107): non-commercial, nothing from the reports committed or published. The page images go to the model provider already used for this project's work, for reading only.
