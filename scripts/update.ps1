@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Brings everything up to date: downloads every SEC filing since the last
   time this script finished, loads them into the database, and rebuilds the
@@ -197,6 +197,14 @@ try {
     # Rebuild the event feed AFTER 13F, shares-outstanding and registry-build so
     # fund-position events and canonical investor_ids in event_feed stay current.
     Say "rebuilding the events"
+    # 8-K items (company.leadership_change@1) come from the SEC's 1.6 GB bulk
+    # submissions.zip: download it again once it is a week old.
+    $subs = Join-Path $repo "data\sec\submissions.zip"
+    if (-not (Test-Path $subs) -or (Get-Item $subs).LastWriteTime -lt (Get-Date).AddDays(-7)) {
+        Say "8-K items (weekly: the SEC's bulk submissions file, 1.6 GB)"
+        & $oe sec-filing-items --refresh | Select-Object -Last 2
+        Check-DbStep "sec-filing-items"
+    }
     & $oe events-build | Select-Object -Last 1
     Check-DbStep "events-build"
     Say "measuring what happened after events and trades (when prices are imported)"

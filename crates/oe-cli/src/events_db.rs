@@ -276,6 +276,16 @@ pub fn events_build(argv: &[String]) -> Result<(), String> {
         );
         alerts.extend(fund_ev.iter().map(oe_alerts::convert::fund_position));
     }
+    let changes = oe_store::leadership_changes(&mut client).map_err(|e| e.to_string())?;
+    println!(
+        "8-K Item 5.02: {} leadership change(s) at companies with insider filings",
+        changes.len()
+    );
+    alerts.extend(
+        changes
+            .iter()
+            .map(|c| leadership_alert(c, tickers.get(&(c.issuer_cik as u64)).cloned())),
+    );
     let linked = super::fund_events::enrich_alert_investors(&mut client, &mut alerts)?;
     println!("investors: {linked} person mention(s) matched to a canonical registry investor id");
     let mut filled = 0usize;
@@ -311,9 +321,100 @@ pub fn events_build(argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) const LEADERSHIP_RULE: &str = "company.leadership_change@1";
+
+/// One 8-K with Item 5.02 as an event (events/specs/company.leadership_change.v1.md).
+fn leadership_alert(c: &oe_store::LeadershipChange, ticker: Option<String>) -> Alert {
+    let cik = c.issuer_cik as u64;
+    let who = ticker
+        .clone()
+        .or_else(|| c.issuer_name.clone())
+        .unwrap_or_else(|| format!("CIK {cik}"));
+    let mut details = vec![
+        "Item 5.02: directors or officers leaving, elected or appointed, or their pay arrangements; the filing says which"
+            .to_string(),
+    ];
+    if !c.other_items.is_empty() {
+        let items: Vec<String> = c
+            .other_items
+            .iter()
+            .map(|i| match oe_store::item_words(i) {
+                Some(w) => format!("{i} {w}"),
+                None => i.clone(),
+            })
+            .collect();
+        details.push(format!("Same 8-K also reports: {}", items.join(", ")));
+    }
+    let compact = c.accession.replace('-', "");
+    Alert {
+        key: format!("{LEADERSHIP_RULE}|{cik}|{}", c.accession),
+        rule_id: LEADERSHIP_RULE,
+        amount_usd: None,
+        percent: None,
+        known_on: c.known_on.parse::<oe_core::Date>().ok(),
+        fresh_on: None,
+        issuer_cik: Some(oe_core::Cik(cik)),
+        issuer_name: c.issuer_name.clone(),
+        ticker,
+        headline: format!("{who}: officers or directors (8-K Item 5.02)"),
+        details,
+        people: Vec::new(),
+        receipts: vec![oe_alerts::Receipt {
+            accession: c.accession.clone(),
+            form: Some("8-K".into()),
+            url: format!(
+                "{}{}-index.htm",
+                oe_edgar::filing_folder_url(cik, &compact),
+                c.accession
+            ),
+        }],
+        buyers_by_day: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_item_502_filing_becomes_one_event_with_its_index_page() {
+        let c = oe_store::LeadershipChange {
+            issuer_cik: 320193,
+            issuer_name: Some("Apple Inc.".into()),
+            accession: "0001140361-26-012345".into(),
+            known_on: "2026-11-30".into(),
+            other_items: vec!["5.07".into(), "9.01".into(), "6.99".into()],
+        };
+        let a = leadership_alert(&c, Some("AAPL".into()));
+        assert_eq!(
+            a.key,
+            "company.leadership_change@1|320193|0001140361-26-012345"
+        );
+        assert_eq!(a.headline, "AAPL: officers or directors (8-K Item 5.02)");
+        assert_eq!(
+            a.known_on.map(|d| d.to_string()).as_deref(),
+            Some("2026-11-30")
+        );
+        assert_eq!(
+            a.details[1],
+            "Same 8-K also reports: 5.07 shareholder vote, 9.01 exhibits, 6.99"
+        );
+        assert_eq!(
+            a.receipts[0].url,
+            "https://www.sec.gov/Archives/edgar/data/320193/000114036126012345/0001140361-26-012345-index.htm"
+        );
+        let unnamed = oe_store::LeadershipChange {
+            issuer_name: None,
+            other_items: vec![],
+            ..c
+        };
+        let b = leadership_alert(&unnamed, None);
+        assert_eq!(
+            b.headline,
+            "CIK 320193: officers or directors (8-K Item 5.02)"
+        );
+        assert_eq!(b.details.len(), 1);
+    }
 
     #[test]
     fn an_impossible_dollar_total_is_hidden_but_the_event_stays() {

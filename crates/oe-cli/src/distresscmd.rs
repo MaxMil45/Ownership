@@ -7,24 +7,31 @@ use std::path::{Path, PathBuf};
 const SUBMISSIONS_ZIP: &str = "data/sec/submissions.zip";
 const COMPANYFACTS_ZIP: &str = "data/sec/companyfacts.zip";
 
-/// `--zip <file>` and `--offline`; anything else is an error.
-fn zip_args(argv: &[String], default: &str) -> Result<(PathBuf, bool), String> {
+/// `--zip <file>`, `--offline` and `--refresh`; anything else is an error.
+fn zip_args(argv: &[String], default: &str) -> Result<(PathBuf, bool, bool), String> {
     let mut path = PathBuf::from(default);
     let mut offline = false;
+    let mut refresh = false;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--zip" => path = PathBuf::from(it.next().ok_or("--zip needs a file")?),
             "--offline" => offline = true,
+            "--refresh" => refresh = true,
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
-    Ok((path, offline))
+    if offline && refresh {
+        return Err("--offline and --refresh do not go together".into());
+    }
+    Ok((path, offline, refresh))
 }
 
-/// Downloads `url` to `path` (through a `.part` file) unless it is already there.
-fn ensure_zip(path: &Path, url: &str, offline: bool) -> Result<(), String> {
-    if path.exists() {
+/// Downloads `url` to `path` (through a `.part` file) unless it is already
+/// there; `refresh` downloads it again (the old file stays until the new one
+/// is complete).
+fn ensure_zip(path: &Path, url: &str, offline: bool, refresh: bool) -> Result<(), String> {
+    if path.exists() && !refresh {
         return Ok(());
     }
     if offline {
@@ -65,8 +72,8 @@ fn cik_of(name: &str) -> Option<i64> {
 
 /// `oe sec-filing-items [--zip data/sec/submissions.zip] [--offline]`.
 pub fn sec_filing_items(argv: &[String]) -> Result<(), String> {
-    let (path, offline) = zip_args(argv, SUBMISSIONS_ZIP)?;
-    ensure_zip(&path, oe_edgar::SUBMISSIONS_ZIP_URL, offline)?;
+    let (path, offline, refresh) = zip_args(argv, SUBMISSIONS_ZIP)?;
+    ensure_zip(&path, oe_edgar::SUBMISSIONS_ZIP_URL, offline, refresh)?;
     let mut client = connect()?;
     let started = std::time::Instant::now();
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -129,8 +136,8 @@ pub fn sec_filing_items(argv: &[String]) -> Result<(), String> {
 
 /// `oe companyfacts-financials [--zip data/sec/companyfacts.zip] [--offline]`.
 pub fn companyfacts_financials(argv: &[String]) -> Result<(), String> {
-    let (path, offline) = zip_args(argv, COMPANYFACTS_ZIP)?;
-    ensure_zip(&path, oe_edgar::COMPANYFACTS_ZIP_URL, offline)?;
+    let (path, offline, refresh) = zip_args(argv, COMPANYFACTS_ZIP)?;
+    ensure_zip(&path, oe_edgar::COMPANYFACTS_ZIP_URL, offline, refresh)?;
     let mut client = connect()?;
     let started = std::time::Instant::now();
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -198,8 +205,14 @@ mod tests {
 
     #[test]
     fn zip_arguments() {
-        let (p, off) = zip_args(&["--offline".into()], SUBMISSIONS_ZIP).unwrap();
-        assert_eq!((p, off), (PathBuf::from(SUBMISSIONS_ZIP), true));
+        let (p, off, refresh) = zip_args(&["--offline".into()], SUBMISSIONS_ZIP).unwrap();
+        assert_eq!(
+            (p, off, refresh),
+            (PathBuf::from(SUBMISSIONS_ZIP), true, false)
+        );
+        let (_, off, refresh) = zip_args(&["--refresh".into()], SUBMISSIONS_ZIP).unwrap();
+        assert_eq!((off, refresh), (false, true));
+        assert!(zip_args(&["--offline".into(), "--refresh".into()], SUBMISSIONS_ZIP).is_err());
         assert!(zip_args(&["--bogus".into()], SUBMISSIONS_ZIP).is_err());
     }
 }

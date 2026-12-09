@@ -84,6 +84,14 @@ export const EXPLAIN: Record<string, { title: string; text: string }> = {
       "An institutional manager increased an existing equity stake by at least 50% or cut it by at least 50% " +
       "quarter over quarter (split-adjusted, at least $25M estimated change at quarter-end price).",
   },
+  leadership_change: {
+    title: "Officers or directors (8-K Item 5.02)",
+    text:
+      "The company told the SEC, on Form 8-K, about a change among its directors or senior officers: someone " +
+      "leaving, elected or appointed, or a change in their pay arrangements. The item covers all four, and many " +
+      "are pay changes or annual-meeting elections; open the filing to see which. Only companies whose insiders " +
+      "file Forms 3/4/5 are shown.",
+  },
   price_line: {
     title: "The price line",
     text:
@@ -113,6 +121,7 @@ export function explainRule(ruleId: string): { title: string; text: string } | u
     "fund.new_position": "fund_new_position",
     "fund.exit": "fund_exit",
     "fund.big_change": "fund_big_change",
+    "company.leadership_change": "leadership_change",
   };
   const k = family ? key[family] : undefined;
   return k ? EXPLAIN[k] : undefined;

@@ -23,6 +23,7 @@ pub mod f13_events;
 pub mod gate3;
 pub mod holders;
 pub mod house;
+pub mod leadership;
 pub mod members;
 pub mod mentions;
 pub mod model_distress;
@@ -85,6 +86,7 @@ pub use house::{
     house_reports_to_read, member_activity, official_trades, replace_house_transactions,
     HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
 };
+pub use leadership::{item_words, leadership_changes, LeadershipChange};
 pub use members::{
     family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
 };

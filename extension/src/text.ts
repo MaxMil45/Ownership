@@ -230,6 +230,7 @@ export function ruleLabel(ruleId: string): string {
       "fund.new_position": "New 13F position",
       "fund.exit": "13F exit",
       "fund.big_change": "13F big change",
+      "company.leadership_change": "Officers or directors (8-K)",
     }[f] ?? f
   );
 }

@@ -49,6 +49,7 @@ describe("format", () => {
     expect(ruleLabel("fund.new_position@1")).toBe("New 13F position");
     expect(ruleLabel("fund.exit@1")).toBe("13F exit");
     expect(ruleLabel("fund.big_change@1")).toBe("13F big change");
+    expect(ruleLabel("company.leadership_change@1")).toBe("Officers or directors (8-K)");
     expect(ruleLabel("something.new@1")).toBe("something.new");
   });
 

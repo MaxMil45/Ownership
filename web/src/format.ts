@@ -52,6 +52,7 @@ export const RULES: { family: string; label: string; color: string; round?: bool
   { family: "fund.new_position", label: "New 13F position", color: "var(--buy)", round: true },
   { family: "fund.exit", label: "13F exit", color: "var(--sell)", round: true },
   { family: "fund.big_change", label: "13F big change", color: "var(--s4)", round: true },
+  { family: "company.leadership_change", label: "Officers or directors (8-K)", color: "var(--axis)" },
 ];
 
 export function ruleLabel(ruleId: string): string {

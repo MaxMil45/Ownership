@@ -223,12 +223,13 @@ USAGE:
         Load point-in-time shares-outstanding facts (with exact filing dates) from the SEC's
         companyfacts API or bulk zip into PostgreSQL.
 
-    oe sec-filing-items [--zip data/sec/submissions.zip] [--offline]
-        Read the SEC's bulk submissions.zip (downloaded once if missing) for Form 8-K items
-        and late-filing notices (NT 10-K/10-Q/20-F) since 2012 into PostgreSQL; Items 1.03
-        and 3.01 also go to the delisting table. Input of company.bankruptcy@1.
+    oe sec-filing-items [--zip data/sec/submissions.zip] [--offline | --refresh]
+        Read the SEC's bulk submissions.zip (downloaded once if missing; --refresh downloads it
+        again) for Form 8-K items and late-filing notices (NT 10-K/10-Q/20-F) since 2012 into
+        PostgreSQL; Items 1.03 and 3.01 also go to the delisting table. Input of
+        company.bankruptcy@1 and company.leadership_change@1 (8-K Item 5.02).
 
-    oe companyfacts-financials [--zip data/sec/companyfacts.zip] [--offline]
+    oe companyfacts-financials [--zip data/sec/companyfacts.zip] [--offline | --refresh]
         Load US-GAAP assets, liabilities, equity, net income and cash, each period at its
         earliest filing date, from the SEC's bulk companyfacts.zip into PostgreSQL.
 
