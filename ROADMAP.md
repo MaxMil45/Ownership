@@ -109,7 +109,7 @@ Add-on sources (each needs its own decision and ADR first):
 
 - [ ] Senators' trade reports (eFD): only after the maintainer reads and accepts the site's terms personally and decides whether a program may fetch after acceptance (ADR 0010); electronically filed reports only
 - [ ] Scanned House reports (2,462 PDFs): OCR or leave as links; accuracy measured on a hand-checked sample before anything is shown. `house.scan@1` FAILED its 50-report gate on 2026-12-08 (ADR 0011 addendum 1: precision 96.44%, recall 74.18% vs 95%/95% — one 397-row report skipped, handwritten 81.7%, sideways-rotated tables misread); readings stay unloaded in `data/` pending a decision on `house.scan@2`
-- [ ] Amended House reports: de-duplicate transactions repeated by amendments
+- [x] Amended House reports: measured 2026-12-09 (ADR 0011 addendum 2): 32 extra rows of 57,806 (0.06%), mostly real repeated lots, so no de-duplication
 - [ ] Form 8-K item 5.02 (directors and officers leaving or joining) as events next to the insiders' trades
 - [ ] Executive branch reports (OGE 278-T): only if OGE publishes them in bulk; today they are per request with the requester's name (not planned)
 
