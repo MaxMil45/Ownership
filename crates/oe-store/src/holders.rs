@@ -17,7 +17,7 @@
 
 use crate::db::{check_schema, StoreError};
 use crate::f13::{company_holders, Outstanding};
-use oe_core::text::identity_tokens;
+use oe_core::text::{identity_tokens, name_tokens};
 use postgres::Client;
 use std::collections::HashMap;
 
@@ -84,8 +84,21 @@ fn name_key(name: &str) -> String {
     t.join(" ")
 }
 
+/// The name without its legal form ("Vanguard Capital Management LLC" and
+/// "Vanguard Capital Management" share it); empty when under two words.
+fn loose_key(name: &str) -> String {
+    let mut t = name_tokens(name);
+    if t.len() < 2 {
+        return String::new();
+    }
+    t.sort();
+    t.join(" ")
+}
+
 /// Joins raw rows into lines: same SEC number first, then a CIK-less row
-/// joins the single line whose name matches exactly. Lines are ranked by
+/// joins the single line whose name matches exactly, else (when the row's
+/// own name has no legal form, as 13Gs often write it) the single line whose
+/// name matches once legal forms are left out. Lines are ranked by
 /// their largest share count; sources inside a line, newest first.
 pub fn join_holders(raw: Vec<RawHolder>) -> Vec<HolderLine> {
     let mut lines: Vec<HolderLine> = Vec::new();
@@ -118,13 +131,34 @@ pub fn join_holders(raw: Vec<RawHolder>) -> Vec<HolderLine> {
             .and_modify(|v| *v = None)
             .or_insert(Some(i));
     }
+    let mut by_loose: HashMap<String, Option<usize>> = HashMap::new();
+    for (i, l) in lines.iter().enumerate() {
+        let k = loose_key(&l.name);
+        if !k.is_empty() {
+            by_loose
+                .entry(k)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(i));
+        }
+    }
     let mut nameless: HashMap<String, usize> = HashMap::new();
     for r in pending {
         let key = name_key(&r.name);
         if key.is_empty() {
             continue;
         }
-        let at = match by_name.get(&key).copied().flatten() {
+        let loose = loose_key(&r.name);
+        // Only a name with no legal form of its own may match loosely: "X LP"
+        // never joins "X LLC".
+        let without_form = !loose.is_empty() && loose == key;
+        let found = by_name.get(&key).copied().flatten().or_else(|| {
+            if without_form {
+                by_loose.get(&loose).copied().flatten()
+            } else {
+                None
+            }
+        });
+        let at = match found {
             Some(i) => {
                 if lines[i].linked_by == "cik" {
                     lines[i].linked_by = "cik+name".into();
@@ -422,6 +456,56 @@ mod tests {
             "the 13G stays alone: two investors have its name; Fund II is another holder"
         );
         assert_eq!(lines.iter().filter(|l| l.linked_by == "alone").count(), 2);
+    }
+
+    #[test]
+    fn a_13g_name_without_its_legal_form_joins_the_one_line_that_has_it() {
+        let lines = join_holders(vec![
+            raw(
+                "13f",
+                Some(2100119),
+                "VANGUARD CAPITAL MANAGEMENT LLC",
+                1540.0,
+                "2026-06-30",
+            ),
+            raw(
+                "13f",
+                Some(2100121),
+                "VANGUARD PORTFOLIO MANAGEMENT LLC",
+                500.0,
+                "2026-06-30",
+            ),
+            raw(
+                "13g",
+                None,
+                "Vanguard Capital Management",
+                1777.0,
+                "2026-03-31",
+            ),
+        ]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].ciks, [2100119]);
+        assert_eq!(lines[0].linked_by, "cik+name");
+        assert_eq!(lines[0].sources.len(), 2);
+        assert_eq!(lines[0].shares, 1777.0);
+    }
+
+    #[test]
+    fn a_loose_name_never_joins_another_legal_form_or_two_lines() {
+        let lines = join_holders(vec![
+            raw("13f", Some(1), "Acme Capital LLC", 10.0, "2026-06-30"),
+            raw("13g", None, "Acme Capital LP", 20.0, "2026-01-01"),
+            raw("13f", Some(3), "Birch Partners LLC", 10.0, "2026-06-30"),
+            raw("13f", Some(4), "Birch Partners Inc", 10.0, "2026-06-30"),
+            raw("13g", None, "Birch Partners", 30.0, "2026-01-01"),
+            raw("13f", Some(5), "Cedar LLC", 10.0, "2026-06-30"),
+            raw("13g", None, "Cedar", 30.0, "2026-01-01"),
+        ]);
+        assert_eq!(
+            lines.iter().filter(|l| l.linked_by == "alone").count(),
+            3,
+            "LP is not LLC; two Birch lines; one word is too little"
+        );
     }
 
     #[test]
