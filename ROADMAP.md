@@ -30,7 +30,7 @@ The full plan lives in the "Ownership Event Intelligence Engine — Master Plan"
 - [x] `insider.planned_sale@2`: each sale says whether it is the seller's first Form 144 for the company in a year or routine (6+ months of notices), from the ledger (`--db`); notices with impossible amounts (12 typos) are left out
 - [x] `insider.plan_terminated@2`: the plan's adoption (tagged in the report, or an earlier report in the ledger) and length; flags plans ended within the 90-day cooling-off (102 of 1,886 terminations since late 2023)
 - [x] Keep 10-Q/10-Ks that disclose only adoptions too, as small excerpts (ADR 0009): saved reports 3.4 GB to 17 MB; on 2026-11-05, 104 adoption-only reports against 18 with terminations
-- [ ] Recheck the 10-Q/10-K history for adoption-only reports (`--recheck-none`, about 57,000 reports, 7 to 8 hours), locally or with the GitHub workflow `recheck-periodic.yml` (ready; checked end to end on this machine for one day: 406 reports, 73 kept, 167 s, imported with `scripts/import-periodic-recheck.ps1`)
+- [x] Recheck the 10-Q/10-K history for adoption-only reports (`--recheck-none`, about 57,000 reports, 7 to 8 hours), locally or with the GitHub workflow `recheck-periodic.yml` (ready; checked end to end on this machine for one day: 406 reports, 73 kept, 167 s, imported with `scripts/import-periodic-recheck.ps1`) DONE by 2026-12-05: `data/periodic/checked.tsv` has 50,286 reports rechecked (`no_change`), 8,344 kept, 532 still `none`.
 - [ ] Alerts: email, webhook, Discord; watchlists by ticker and insider
   - [x] `oe alerts` and `oe follow --alert` (crate `oe-alerts`, ADR 0006): every rule's events become alerts with receipts, filtered by watchlist (ticker, issuer, insider, name, rule) and age, delivered once per destination to Discord and JSON webhooks, logged in `data/alerts/sent.tsv`. Checked on real data: 51 alerts delivered to a local stand-in for Discord and a webhook, a second run sent none; one live cluster buy alerted from the feed (alert pass 44 ms). Not yet tried against a real Discord channel.
   - [x] Feed delay measured once (2026-11-20, 10:21–10:28 am Eastern, 4 filings): 34 to 66 s from acceptance, with 30 s polling.
@@ -108,7 +108,7 @@ More sources where the terms allow, a way in for people without a Rust toolchain
 Add-on sources (each needs its own decision and ADR first):
 
 - [ ] Senators' trade reports (eFD): only after the maintainer reads and accepts the site's terms personally and decides whether a program may fetch after acceptance (ADR 0010); electronically filed reports only
-- [ ] Scanned House reports (2,462 PDFs): OCR or leave as links; accuracy measured on a hand-checked sample before anything is shown
+- [ ] Scanned House reports (2,462 PDFs): OCR or leave as links; accuracy measured on a hand-checked sample before anything is shown. `house.scan@1` FAILED its 50-report gate on 2026-12-08 (ADR 0011 addendum 1: precision 96.44%, recall 74.18% vs 95%/95% — one 397-row report skipped, handwritten 81.7%, sideways-rotated tables misread); readings stay unloaded in `data/` pending a decision on `house.scan@2`
 - [ ] Amended House reports: de-duplicate transactions repeated by amendments
 - [ ] Form 8-K item 5.02 (directors and officers leaving or joining) as events next to the insiders' trades
 - [ ] Executive branch reports (OGE 278-T): only if OGE publishes them in bulk; today they are per request with the requester's name (not planned)
