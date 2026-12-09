@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Brings everything up to date: downloads every SEC filing since the last
   time this script finished, loads them into the database, and rebuilds the
@@ -107,9 +107,15 @@ try {
         @{ Name = "contested proxies"; Args = @("daily-proxy", $a, "--to", $b, "--all") },
         @{ Name = "10-Q/10-K";        Args = @("daily-periodic", $a, "--to", $b, "--all") }
     )
+    # Days with no daily index: holidays, or days the SEC has not published yet.
+    $noIndex = @{}
     foreach ($s in $steps) {
         Say "downloading $($s.Name)"
-        & $oe @($s.Args) | Select-Object -Last 3
+        $out = & $oe @($s.Args)
+        $code = $LASTEXITCODE
+        $out | Select-Object -Last 3
+        foreach ($l in $out) { if ("$l" -match '^(\d{4}-\d{2}-\d{2}): skipped, no daily index') { $noIndex[$Matches[1]] = $true } }
+        $LASTEXITCODE = $code
         if ($LASTEXITCODE -ne 0) { $failed += $s.Name; Say "$($s.Name): some days failed (listed above); run again to retry them" }
     }
 
@@ -212,6 +218,16 @@ try {
         Say "done, but not marked up to date: $($failed -join ', ') had failed days. Run .\scripts\update.ps1 again."
         exit 2
     }
+    # Not-yet-published days at the end of the range are not done: step back
+    # over them (and weekends) so the next run fetches them. A holiday at the
+    # end is simply checked again next time.
+    $last = $to
+    while ($last -ge $start -and ($last.DayOfWeek -in 'Saturday', 'Sunday' -or $noIndex.ContainsKey($last.ToString("yyyy-MM-dd")))) {
+        $last = $last.AddDays(-1)
+    }
+    if ($last -lt $start) { Say "done: no new daily index yet after $($start.AddDays(-1).ToString('yyyy-MM-dd'))"; exit 0 }
+    $b = $last.ToString("yyyy-MM-dd")
+    if ($last -lt $to) { Say "the SEC has not published $($last.AddDays(1).ToString('yyyy-MM-dd')) to $($to.ToString('yyyy-MM-dd')) yet: the next run starts there" }
     Set-Content $stateFile $b
     Say "done: up to date through $b"
 }
