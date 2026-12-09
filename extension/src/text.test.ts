@@ -10,6 +10,8 @@ import {
   officialTradeLine,
   ruleLabel,
   safeUrl,
+  stakeLine,
+  stakeWho,
   whoLine,
   type Candidate,
 } from "./text.js";
@@ -151,5 +153,46 @@ describe("members' trades", () => {
         report_url: "",
       }),
     ).toBe("Spouse bought NVDA, $1.00M–$5.00M, 2026-01-14");
+  });
+});
+
+describe("who has a stake", () => {
+  const src = (kind: string, percent: number | null, as_of = "2026-09-30") => ({
+    kind,
+    as_of,
+    filed_on: "2026-11-14",
+    shares: 100,
+    percent,
+    detail: "",
+    receipt: "https://www.sec.gov/x",
+  });
+  const row = (sources: ReturnType<typeof src>[], shares = 1_330_000_000, roles: string | null = null) => ({
+    name: "Vanguard Group Inc",
+    ciks: [102909],
+    linked_by: "cik",
+    roles,
+    shares,
+    sources,
+  });
+
+  it("uses the filing's own percent and says where it is from", () => {
+    expect(stakeLine(row([src("13f", 8.94)]), null)).toBe("8.9% · 1.33B shares · fund (13F), 2026-09-30");
+  });
+
+  it("falls back to shares over shares outstanding", () => {
+    const out = { shares: 10_000_000, as_of: "2026-09-30" };
+    expect(stakeLine(row([src("form4", null, "2026-10-02")], 250_000), out)).toBe(
+      "2.5% · 250,000 shares · insider (Form 4), 2026-10-02",
+    );
+  });
+
+  it("leaves the percent out when there is nothing to compute it from", () => {
+    expect(stakeLine(row([src("13g", null)], 2_500_000), null)).toBe("2.5M shares · 5%+ passive (13G), 2026-09-30");
+  });
+
+  it("names the roles, or the kinds of filings that show the stake", () => {
+    expect(stakeWho(row([src("form4", null)], 1, "Director, CEO"))).toBe("Director, CEO");
+    expect(stakeWho(row([src("13f", 1), src("13g", 5)]))).toBe("seen in fund (13F), 5%+ passive (13G)");
+    expect(stakeWho(row([src("13f", 1)]))).toBeNull();
   });
 });

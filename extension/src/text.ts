@@ -131,6 +131,7 @@ export interface Candidate {
 }
 
 export interface OfficialTrade {
+  member?: string;
   owner: string | null;
   asset: string;
   ticker: string | null;
@@ -293,4 +294,82 @@ export function officialTradeLine(t: OfficialTrade): string {
         : `${money(t.amount_min)}–${money(t.amount_max)}`;
   const asset = t.ticker ?? (t.asset.length > 40 ? `${t.asset.slice(0, 40)}…` : t.asset);
   return `${who} ${what} ${asset}, ${range}${t.tx_date ? `, ${t.tx_date}` : ""}`;
+}
+
+// ---- who has a stake in a company (GET /v1/holders) -------------------------
+
+export interface HolderSource {
+  kind: string; // 13f, 13d, 13g, form4
+  as_of: string;
+  filed_on: string;
+  shares: number | null;
+  percent: number | null;
+  detail: string;
+  receipt: string;
+}
+
+export interface HolderRow {
+  name: string;
+  ciks: number[];
+  linked_by: string;
+  roles: string | null;
+  shares: number;
+  sources: HolderSource[];
+}
+
+export interface HolderView {
+  cik: number;
+  period: string | null;
+  outstanding: { shares: number; as_of: string } | null;
+  total_lines: number;
+  managers_13f: number;
+  stakes_listed: number;
+  stakes_exited: number;
+  insiders_listed: number;
+  rows: HolderRow[];
+}
+
+/** What kind of filing a stake comes from, in a few words. */
+export function stakeSource(kind: string): string {
+  return (
+    {
+      "13f": "fund (13F)",
+      "13g": "5%+ passive (13G)",
+      "13d": "5%+ may seek change (13D)",
+      form4: "insider (Form 4)",
+    }[kind] ?? kind
+  );
+}
+
+/** Share counts in a few characters: 1.2B, 34.5M, 12,300. */
+export function shareCount(n: number): string {
+  const a = Math.abs(n);
+  if (a >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  return count(Math.round(n));
+}
+
+/** One holder: its share of the company, how much, from which filing and when.
+ *  "8.9% · 1.33B shares · fund (13F), 2026-09-30". The percent is the newest
+ *  source's own figure, else shares / shares outstanding. */
+export function stakeLine(row: HolderRow, outstanding: HolderView["outstanding"]): string {
+  const src = row.sources[0];
+  const withPct = row.sources.find((s) => s.percent !== null);
+  let pct: number | null = withPct?.percent ?? null;
+  if (pct === null && outstanding && outstanding.shares > 0 && row.shares > 0) {
+    pct = (row.shares / outstanding.shares) * 100;
+  }
+  const parts: string[] = [];
+  if (pct !== null && Number.isFinite(pct)) parts.push(`${pct < 0.1 ? pct.toFixed(2) : pct.toFixed(1)}%`);
+  if (row.shares > 0) parts.push(`${shareCount(row.shares)} shares`);
+  if (src) parts.push(`${stakeSource(src.kind)}, ${src.as_of || src.filed_on}`);
+  return parts.join(" · ");
+}
+
+/** Who a holder is at the company: the roles filed on Forms 3/4/5, or how many
+ *  kinds of filings show the stake. */
+export function stakeWho(row: HolderRow): string | null {
+  if (row.roles) return row.roles;
+  const kinds = [...new Set(row.sources.map((s) => s.kind))];
+  return kinds.length > 1 ? `seen in ${kinds.map(stakeSource).join(", ")}` : null;
 }

@@ -1,7 +1,7 @@
 // Builds the results into the page with DOM calls and textContent only:
 // text from filings is never parsed as HTML.
 
-import { appLogin, companyEvents, findCompanies, lookup, memberTrades } from "./api.js";
+import { appLogin, companyEvents, companyOfficialTrades, findCompanies, holders, lookup, memberTrades } from "./api.js";
 import {
   appPath,
   asTicker,
@@ -12,6 +12,8 @@ import {
   officialTradeLine,
   ruleLabel,
   safeUrl,
+  stakeLine,
+  stakeWho,
   whoLine,
   type Candidate,
   type Company,
@@ -93,7 +95,61 @@ function personRow(c: Candidate, q: string, onError: (m: string) => void): HTMLE
   );
 }
 
-function companyRow(c: Company, onError: (m: string) => void): HTMLElement {
+const STAKES = 8;
+
+/** Who has a stake in the company: the largest holders from 13F, 13D/G and
+ *  Forms 3/4/5, then the members of Congress who traded it. Facts as filed,
+ *  each with its filing; nothing here says whether to buy or sell. */
+function stakeSection(cik: number): HTMLElement {
+  const box = h("div", { class: "stakes" }, h("div", { class: "muted" }, "Loading who has a stake…"));
+  Promise.allSettled([holders(cik, STAKES), companyOfficialTrades(cik, 5)]).then(([hv, ot]) => {
+    const parts: Child[] = [h("h3", {}, "Who has a stake")];
+    const v = hv.status === "fulfilled" ? hv.value.holders : null;
+    if (hv.status === "rejected") parts.push(h("div", { class: "muted" }, "Could not load the holders."));
+    else if (!v || v.rows.length === 0) parts.push(h("div", { class: "muted" }, "No holders on file."));
+    else {
+      parts.push(
+        h(
+          "ul",
+          { class: "events" },
+          ...v.rows.map((r) => {
+            const who = stakeWho(r);
+            return h(
+              "li",
+              {},
+              h("strong", {}, r.name),
+              who ? h("span", { class: "muted" }, ` (${who})`) : null,
+              h("div", {}, stakeLine(r, v.outstanding), " ", sourceLink(r.sources[0]?.receipt, "filing")),
+            );
+          }),
+        ),
+        h(
+          "div",
+          { class: "muted" },
+          `${count(v.total_lines)} holders in all: ${count(v.managers_13f)} funds (13F), ${count(v.stakes_listed)} 5%+ stakes, ${count(v.insiders_listed)} insiders` +
+            (v.period ? `; 13F as of ${v.period}` : ""),
+        ),
+      );
+    }
+    if (ot.status === "fulfilled" && ot.value.trades.length > 0) {
+      parts.push(
+        h("h3", {}, "Members of Congress who traded it"),
+        h(
+          "ul",
+          { class: "events" },
+          ...ot.value.trades.map((t) =>
+            h("li", {}, t.member ? h("strong", {}, `${t.member}: `) : null, officialTradeLine(t), " ", sourceLink(t.report_url, "report")),
+          ),
+          ...(ot.value.total > 5 ? [h("li", { class: "muted" }, `${count(ot.value.total)} trades in all`)] : []),
+        ),
+      );
+    }
+    box.replaceChildren(...parts.filter((p): p is Node | string => !!p));
+  });
+  return box;
+}
+
+function companyRow(c: Company, first: boolean, onError: (m: string) => void): HTMLElement {
   const events = h("ul", { class: "events" }, h("li", { class: "muted" }, "Loading events…"));
   companyEvents(c.cik, 3).then(
     (r) => {
@@ -119,8 +175,16 @@ function companyRow(c: Company, onError: (m: string) => void): HTMLElement {
     { class: "row" },
     h("div", { class: "name" }, c.name, c.ticker ? ` (${c.ticker})` : ""),
     events,
+    first ? stakeSection(c.cik) : stakeButton(c.cik),
     openButton("Open company", { cik: c.cik }, onError),
   );
+}
+
+/** For the other companies: load who has a stake only when asked. */
+function stakeButton(cik: number): HTMLElement {
+  const b = h("button", { type: "button", class: "link" }, "Who has a stake");
+  b.addEventListener("click", () => b.replaceWith(stakeSection(cik)));
+  return b;
 }
 
 /** Searches people and companies at once and fills `out`. */
@@ -150,7 +214,7 @@ export async function search(q: string, out: HTMLElement): Promise<void> {
     parts.push(h("div", { class: "notice" }, people.value.message));
   }
   if (list.length > 0) {
-    parts.push(h("h2", {}, "Companies"), h("ul", { class: "list" }, ...list.slice(0, 4).map((c) => companyRow(c, onError))));
+    parts.push(h("h2", {}, "Companies"), h("ul", { class: "list" }, ...list.slice(0, 4).map((c, i) => companyRow(c, i === 0, onError))));
   }
   if (found.length > 0) {
     parts.push(

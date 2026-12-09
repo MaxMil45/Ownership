@@ -219,3 +219,14 @@ code {
   color: #eb6834;
   border-color: #eb6834;
 }
+.stakes {
+  margin-top: 6px;
+}
+.stakes h3 {
+  font-size: 12px;
+  margin: 8px 0 2px;
+  color: var(--text);
+}
+.stakes li {
+  margin-top: 4px;
+}

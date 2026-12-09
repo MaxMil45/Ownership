@@ -7,6 +7,7 @@ import {
   DEFAULT_BASE_URL,
   type Company,
   type EventItem,
+  type HolderView,
   type LookupResponse,
   type OfficialTrade,
 } from "./text.js";
@@ -80,6 +81,12 @@ export const findCompanies = (q: string) =>
 
 export const companyEvents = (cik: number, limit: number) =>
   request<{ total: number; events: EventItem[] }>(`/events?cik=${cik}&limit=${limit}`);
+
+export const holders = (cik: number, limit: number) =>
+  request<{ holders: HolderView | null }>(`/holders?cik=${cik}&limit=${limit}`);
+
+export const companyOfficialTrades = (cik: number, limit: number) =>
+  request<{ total: number; trades: OfficialTrade[] }>(`/officials/trades?cik=${cik}&limit=${limit}`);
 
 export const memberTrades = (bioguide: string, limit: number) =>
   request<{ total: number; trades: OfficialTrade[] }>(
