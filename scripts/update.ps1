@@ -19,9 +19,10 @@
     SEC's request limit). Safe to stop and run again: saved filings are skipped,
     and the "last finished day" moves forward only when every download worked.
   - On an empty database with no -From it takes the last weekday only. A run
-    without -Quick also downloads the quarterly 13F and N-PORT data sets that
-    are missing (on the first run about 1 GB and most of an hour); -Quick
-    leaves them for a later run.
+    without -Quick also downloads what is missing of the quarterly 13F and
+    N-PORT data sets and of each company's SEC filing list (former names):
+    on the first run about 2 GB and most of an hour. -Quick leaves them for
+    a later run.
   - Does not download House reports (they need your own OE_OFFICIALS_ACK) or the
     SEC's quarterly Form 3/4/5 data sets (`oe bulk-insider` when a new quarter appears).
 #>
@@ -103,9 +104,19 @@ try {
             $start = [DateTime]::ParseExact($Matches[1], "yyyy-MM-dd", $null).AddDays(-3)
             Say "first run: starting 3 days before the newest filing in the database ($($Matches[1]))"
         } else {
-            # An empty database: one day to start with (the last weekday).
+            # An empty database: one day to start with, the newest the SEC has
+            # published (its daily index can be days late). The contested-proxy
+            # download is the cheap probe: one index and a few 1 KB headers.
             $start = $to
-            while ($start.DayOfWeek -in 'Saturday', 'Sunday') { $start = $start.AddDays(-1) }
+            for ($tries = 0; $tries -lt 15; $tries++) {
+                while ($start.DayOfWeek -in 'Saturday', 'Sunday') { $start = $start.AddDays(-1) }
+                $probe = & $oe daily-proxy $start.ToString('yyyy-MM-dd') --all 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0 -and $probe -notmatch 'no daily index') { break }
+                Say "no SEC daily index for $($start.ToString('yyyy-MM-dd')) yet; trying the day before"
+                $start = $start.AddDays(-1)
+            }
+            if ($tries -ge 15) { throw 'found no published SEC daily index in the last three weeks; use -From YYYY-MM-DD' }
+            $to = $start
             Say "empty database: starting with $($start.ToString('yyyy-MM-dd')) only (use -From for more)"
         }
     }
@@ -164,7 +175,7 @@ try {
     Say "refreshing the SEC's company list"
     & $oe sec-companies | Select-Object -Last 1
     Check-DbStep "sec-companies"
-    if ($Quick) { Say "-Quick: fund data sets (13F, N-PORT, shares outstanding, industry codes) left for a run without -Quick" }
+    if ($Quick) { Say "-Quick: fund data sets (13F, N-PORT, shares outstanding, industry codes) and former company names left for a run without -Quick" }
     else {
     Say "checking for a new Form 13F data set"
     & $oe bulk-13f | Select-Object -Last 2
@@ -188,9 +199,12 @@ try {
     & $oe sic-codes | Select-Object -Last 1
     Check-DbStep "sic-codes"
     }
-    Say "former company names (search and company pages)"
-    & $oe aliases | Select-Object -Last 1
-    Check-DbStep "aliases"
+    if (-not $Quick) {
+        # One SEC request per known company (about 8,000; about 1 GB, kept a year).
+        Say "former company names (search and company pages)"
+        & $oe aliases | Select-Object -Last 1
+        Check-DbStep "aliases"
+    }
     Say "company directory (search and pages for every issuer)"
     & $oe company-directory
     Check-DbStep "company-directory"

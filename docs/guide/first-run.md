@@ -15,12 +15,12 @@ It does, in order:
 1. starts Docker Desktop and the database (PostgreSQL 16, reachable from this computer only);
 2. builds `oe` (the first build takes several minutes);
 3. creates the tables;
-4. downloads the **last weekday's** filings from the SEC: Forms 3/4/5, Form 144, Schedule 13D/G, contested-proxy filings and 10-Q/10-K insider-plan pages, at most 8 requests a second;
+4. downloads the filings of the **newest day the SEC has published** (its daily index can be a few days late): Forms 3/4/5, Form 144, Schedule 13D/G, contested-proxy filings and 10-Q/10-K insider-plan pages, at most 8 requests a second;
 5. loads them, builds the name index, the investor registry and the events;
 6. installs and builds the web app and the browser extension (once);
 7. starts the app at <http://127.0.0.1:8730> and opens your browser, already signed in.
 
-`-Quick` leaves out the quarterly fund data sets (13F and N-PORT, about 1 GB) so the first run stays short; the next run without `-Quick` adds them.
+`-Quick` leaves out the quarterly fund data sets (13F and N-PORT) and the companies' former names (about 2 GB together) so the first run stays short; the next run without `-Quick` adds them.
 
 Keep the window open while you use the app; **Ctrl+C** stops it. Next time, `.\scripts\start.ps1` alone starts it again in seconds.
 
