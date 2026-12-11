@@ -14,8 +14,12 @@
       <input id="q" type="search" maxlength="200" placeholder="Name or ticker: Elon Musk, NVDA…" autofocus aria-label="Name or ticker" />
       <button class="primary" type="submit">Look up</button>
     </form>
+    <div class="find">
+      <button id="find" type="button" class="primary">Find people and companies on this page</button>
+      <div id="findmsg" class="muted" aria-live="polite"></div>
+    </div>
     <main id="out">
-      <div class="muted">Tip: select a name on any page, right-click, and choose “Look up”. Or type <b>oe</b> and a space in the address bar.</div>
+      <div class="muted">Or select a name on any page, right-click, and choose “Look up”. Or type <b>oe</b> and a space in the address bar.</div>
     </main>
     <script type="module" src="popup.js"></script>
   </body>

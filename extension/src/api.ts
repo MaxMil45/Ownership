@@ -9,6 +9,7 @@ import {
   type EventItem,
   type HolderView,
   type LookupResponse,
+  type MatchResponse,
   type OfficialTrade,
 } from "./text.js";
 
@@ -102,3 +103,11 @@ export async function appLogin(): Promise<string> {
   const r = await request<{ login: string }>("/app-link", {}, s);
   return `${s.baseUrl}${r.login}`;
 }
+
+/** Names and tickers found on a page: only the clear matches come back. */
+export const match = (names: string[], tickers: string[]) =>
+  request<MatchResponse>("/match", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ names, tickers }),
+  });

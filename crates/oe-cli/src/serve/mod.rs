@@ -43,6 +43,8 @@ const TOKEN_FILE: &str = "data/serve/token.txt";
 const WORKERS: usize = 8;
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 4 * 1024;
+/// `POST /v1/match` carries the names found on a page.
+const MAX_MATCH_BODY: usize = 64 * 1024;
 const MAX_NAME: usize = 200;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Whole-ledger answers (status, daily flow) take seconds; they are kept

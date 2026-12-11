@@ -350,7 +350,8 @@ Read the History table against its first row, "any company, any month": every co
 & $oe study verify         # recompute and compare with the stored runs (Gate 4; docs/gate4-review.md)
 ```
 
-Each run writes `datastudies<name>eport.md` (every group with its counts, the cases that had no price or ended, 95% and adjusted ranges, a concentration check), `figures.csv` and `cases.csv` (receipts and statuses, no prices), and is kept in the database (`study_run`, `study_figure`). Read only the adjusted ranges as findings. A run takes 5 to 35 s per study and gives the same figures on the same ledger and price file.
+Each run writes `datastudies<name>
+eport.md` (every group with its counts, the cases that had no price or ended, 95% and adjusted ranges, a concentration check), `figures.csv` and `cases.csv` (receipts and statuses, no prices), and is kept in the database (`study_run`, `study_figure`). Read only the adjusted ranges as findings. A run takes 5 to 35 s per study and gives the same figures on the same ledger and price file.
 
 How it is measured: from the first close **after** the day a filing became public (what a reader of the filing could have done, never the insider's own trade date), to the close 21, 63, 126 and 252 trading days later; "vs market" subtracts SPY's change over the same days. History, not advice: past results say nothing certain about the future, and companies that went bankrupt or were taken over often have no prices in the file, which makes the results look better than they were.
 
@@ -394,11 +395,12 @@ It reads a name index built from the ledger by `& $oe people-index` (about a min
 & $oe serve
 ```
 
-serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), for the browser extension and the local app. The complete, frozen `/v1` specification (all 38 endpoints, fields, auth/CORS rules and errors, checked against the server by `cargo test`) is in [`docs/api-v1.md`](api-v1.md). It prints a token (kept in `data\serve\token.txt`, the same every time; `--new-token` replaces it). Every call except `GET /v1/health` needs it as `Authorization: Bearer <token>`:
+serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), for the browser extension and the local app. The complete, frozen `/v1` specification (all 39 endpoints, fields, auth/CORS rules and errors, checked against the server by `cargo test`) is in [`docs/api-v1.md`](api-v1.md). It prints a token (kept in `data\serve\token.txt`, the same every time; `--new-token` replaces it). Every call except `GET /v1/health` needs it as `Authorization: Bearer <token>`:
 
 | Call | Answer |
 | --- | --- |
 | `GET /v1/health` | `{"ok":true,...}`, no token needed |
+| `POST /v1/match` | `{"names":[...],"tickers":[...]}` found on a web page: `{"people":[{text, card}],"companies":[...]}` for the ones with exactly one clear match (the extension's "find on this page"; body up to 64 KB, never logged) |
 | `GET /v1/app-link` | `{"login":"/login?code=..."}`: this run's login link, for the browser extension to open the app signed in (404 with `--no-app`) |
 | `POST /v1/lookup` with `{"name": "elon musk"}` (`Content-Type: application/json`) | what `oe lookup` shows, as JSON: candidates with roles, trades, holdings, contest filings, House reports and every receipt (about 0.05 to 0.1 s) |
 | `GET /v1/status` | what `oe db-status` counts (kept 10 minutes; about 3 s the first time) |
@@ -435,7 +437,7 @@ After upgrading to migration `0002_amendments`, load your folders once more (for
 
 Three ways in: the toolbar popup (type a name or ticker), selecting a name on any page and right-clicking "Look up ... in Ownership Engine", or typing `oe`, a space and a name in the address bar. Results show companies with their latest events, people and funds with who they are and their latest trade, and members of Congress with their latest three trades, each with a link to the source filing. "Open profile", "Open company" and "Search in the app" open the web app at that page, signed in (through `GET /v1/app-link`).
 
-It reads no page you visit (no content scripts; the right-click menu only receives the text you selected), stores the token in the browser's local extension storage (not synced), and sends it only to `127.0.0.1` or `localhost`: other addresses are refused in the options. Firefox is not supported yet (it runs Manifest V3 background scripts differently). See `extension/README.md`.
+It reads a page only when you ask: the popup's **Find people and companies on this page** button underlines names and tickers that have one clear match (hover or Tab to one for a card with who they are, and a button that opens the profile in the app), and a second click removes the marks. In the options you can add sites where this runs by itself; the browser asks you to allow each site, and none is allowed at install. The page's text stays in the browser: only candidate names and tickers (at most 300 of each) go to `oe serve` on this computer, through the extension's background worker, which alone holds the token. A name needs two full words and exactly one matching person or fund in your data; many ordinary names have exactly one filer, so the card says to check it is the same person. It stores the token in the browser's local extension storage (not synced), and sends it only to `127.0.0.1` or `localhost`: other addresses are refused in the options. Firefox is not supported yet (it runs Manifest V3 background scripts differently). See `extension/README.md`.
 
 ### Keeping the database fast
 

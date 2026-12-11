@@ -108,6 +108,7 @@ pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
 pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/health"),
     ("POST", "/v1/lookup"),
+    ("POST", "/v1/match"),
     ("GET", "/v1/app-link"),
     ("GET", "/v1/status"),
     ("GET", "/v1/flow"),
@@ -231,6 +232,7 @@ impl Worker {
                 ),
             ),
             ("POST", "/v1/lookup") => self.lookup(req),
+            ("POST", "/v1/match") => self.match_page(req),
             ("GET", "/v1/app-link") => app_link(&self.shared),
             ("GET", "/v1/status") => {
                 self.cached("status", |c| oe_store::status(c).map(status_json))
@@ -1091,6 +1093,62 @@ impl Worker {
         };
         match oe_store::lookup(client, name, LOOKUP_LIMIT) {
             Ok(l) => Response::json(200, lookup_json(&l)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// The names and tickers found on a page; only clear matches come back.
+    fn match_page(&mut self, req: &Request) -> Response {
+        let json_type = req
+            .header("content-type")
+            .is_some_and(|t| t.split(';').next().unwrap_or("").trim() == "application/json");
+        if !json_type {
+            return Response::error(415, "send Content-Type: application/json");
+        }
+        let Ok(text) = std::str::from_utf8(&req.body) else {
+            return Response::error(400, "body not UTF-8");
+        };
+        let Ok(body) = oe_edgar::json::parse(text) else {
+            return Response::error(400, "body is not JSON");
+        };
+        let list = |key: &str| -> Result<Vec<String>, Response> {
+            let Some(v) = body.get(key) else {
+                return Ok(Vec::new());
+            };
+            let Some(items) = v.as_str_vec() else {
+                return Err(Response::error(
+                    400,
+                    "names and tickers must be lists of text",
+                ));
+            };
+            if items.len() > oe_store::MAX_CANDIDATES {
+                return Err(Response::error(400, "at most 300 names and 300 tickers"));
+            }
+            if items.iter().any(|s| s.chars().count() > MAX_NAME) {
+                return Err(Response::error(
+                    400,
+                    "each name must be at most 200 characters",
+                ));
+            }
+            Ok(items.into_iter().map(str::to_string).collect())
+        };
+        let names = match list("names") {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let tickers = match list("tickers") {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if names.is_empty() && tickers.is_empty() {
+            return Response::error(400, "expected {\"names\": [...], \"tickers\": [...]}");
+        }
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::match_page(client, &names, &tickers) {
+            Ok(m) => Response::json(200, match_json(&m)),
             Err(e) => self.store_error(e),
         }
     }

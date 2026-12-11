@@ -2,7 +2,7 @@
 
 Looks up people, funds, companies and tickers in your own Ownership Engine:
 `oe serve` running on this computer. Chrome and Edge (Manifest V3). First
-version: lookups only.
+version: lookups, and marking names on a page when you ask.
 
 ## Install (once)
 
@@ -26,6 +26,8 @@ After a rebuild, click the reload arrow on the extension's card.
 - **Right-click:** select a name on any page, then "Look up ... in
   Ownership Engine". Opens a results tab.
 - **Address bar:** type `oe`, a space, then a name or ticker, and press Enter.
+- **Find on this page:** the popup's **Find people and companies on this page** button underlines the names and tickers on the page that have exactly one clear match in your data. Hover over one, or Tab to it, for a card (who they are, their last trade, **Open profile**); Escape closes it. Click the button again to remove the marks. A name needs two full words; many ordinary names have exactly one filer, so the card asks you to check it is the same person. Tickers are recognised only as `$TSLA` or `(NASDAQ: TSLA)`.
+- **Always on for a site:** in the options, **Mark names on a page**, add a site such as `reuters.com`. The browser asks you to allow that site; remove it there at any time.
 
 Results list companies (with their latest events), people and funds (who
 they are in the filings, their latest trade) and members of Congress (their
@@ -35,10 +37,16 @@ signed in for the current run of `oe serve` (`GET /v1/app-link`).
 
 ## What it can see and send
 
-- No content scripts: it does not read the pages you visit. The right-click
-  menu gets only the text you selected, when you choose it.
-- Permissions: `storage` (the token and address), `contextMenus`, and
-  `http://127.0.0.1/*` and `http://localhost/*` (to reach `oe serve`).
+- It reads a page only when you click the popup button, or on sites you added.
+  The text stays in the browser: only candidate names and tickers (at most 300
+  of each) go to `oe serve` on this computer, sent by the background worker,
+  which alone holds the token. The right-click menu gets only the text you
+  selected.
+- Permissions: `storage` (the token and address), `contextMenus`, `activeTab`
+  and `scripting` (to run the scanner on the page you clicked), and
+  `http://127.0.0.1/*` and `http://localhost/*` (to reach `oe serve`). Other
+  sites are an optional permission (`https://*/*`) that the browser asks for
+  one site at a time; none is granted at install.
 - The token is kept in the browser's local extension storage (never synced)
   and sent only to 127.0.0.1 or localhost; the options refuse any other
   address. Text from filings is put on the page as text, never as HTML, and
@@ -53,6 +61,20 @@ npm run build      # tsc into dist/, then build.mjs copies static/ and draws the
 ```
 
 `src/chrome.d.ts` declares the few extension APIs used, by hand, so the build
-needs only TypeScript and Vitest. Not yet: Firefox, and marking names or
-tickers on the pages you read (that would need content scripts and a broader
-permission, a decision to make first).
+needs only TypeScript and Vitest. Not yet: Firefox, and pages that add text after they load (the scan
+reads the page as it is when you click).
+
+`src/find.ts` finds candidates and `src/scan.ts` is the content script; `build.mjs`
+joins them into one classic `dist/scan.js`. To try the scanner without loading the
+extension: `python -m http.server 8750 --bind 127.0.0.1` in `extension/`, start
+`oe serve --allow-origin http://127.0.0.1:8750`, and open
+`http://127.0.0.1:8750/test-pages/news.html#token=<token>&api=http://127.0.0.1:8730`,
+then run `__runScan()` in the page's console.
+
+## Checklist for loading it in Chrome or Edge (maintainer)
+
+1. Load `extension\dist`, paste the token in the options, **Check and save**.
+2. Popup: type `Elon Musk`, see a result. Right-click a selected name: a results tab opens. Address bar: `oe Nancy Pelosi`.
+3. Open any news page that names public figures, click the toolbar icon, then **Find people and companies on this page**: marks appear and a message shows how many. Tab to a mark: the card shows; Escape closes it; **Open profile** opens the app signed in.
+4. Click the button again: the marks go. A page like `chrome://extensions` says it cannot be scanned.
+5. Options, add a site (for example `reuters.com`): Chrome asks for permission; reload a page of that site: marks appear by themselves. Remove the site: the permission and the automatic run are gone.

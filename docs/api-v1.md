@@ -26,7 +26,7 @@ This document specifies every `/v1` endpoint, query parameter, request body, res
   - `Cache-Control: no-store` (except immutable `/assets/*` static web-app files)
   - `Content-Encoding: gzip` and `Vary: Accept-Encoding` on `200` JSON, CSV, HTML, JS, CSS, or SVG responses of at least `1024` bytes when `Accept-Encoding` permits `gzip` (respecting `q=0`).
 - **In-memory cache:** Whole-ledger and slow endpoints noted below are cached in memory for 10 minutes (up to 64 entries).
-- **Privacy:** Server logs record only UTC timestamp, HTTP method, path (truncated to 40 chars), status code, and elapsed milliseconds. Query strings, headers, tokens, and `POST /v1/lookup` bodies are never logged.
+- **Privacy:** Server logs record only UTC timestamp, HTTP method, path (truncated to 40 chars), status code, and elapsed milliseconds. Query strings, headers, tokens, and `POST /v1/lookup` and `POST /v1/match` bodies are never logged.
 
 ## Errors and Status Codes
 
@@ -46,8 +46,8 @@ Every `/v1/*` error returns JSON with `Content-Type: application/json; charset=u
 | `403` | Forbidden | Disallowed `Host` header, disallowed `Origin` header, or invalid/used `/login` code. |
 | `404` | Not Found | Unknown `/v1/*` path (`"no such endpoint"`), missing resource on `/v1/company`, `/v1/app-link` (when `--no-app`), `/v1/studies/*.csv` (unrun study), `/v1/models/run`, or missing static file. |
 | `405` | Method Not Allowed | Known `/v1/*` path called with the wrong HTTP method (or non-`GET` on web-app paths). |
-| `413` | Payload Too Large | Request body exceeds `4096` bytes. |
-| `415` | Unsupported Media Type | `POST /v1/lookup` without `Content-Type: application/json`. |
+| `413` | Payload Too Large | Request body exceeds `4096` bytes (`65536` for `POST /v1/match`). |
+| `415` | Unsupported Media Type | `POST /v1/lookup` or `POST /v1/match` without `Content-Type: application/json`. |
 | `500` | Internal Server Error | Database query failure (`"database error (see the oe serve window)"`) or recovered worker panic (`"internal server error"`). |
 | `503` | Service Unavailable | `DATABASE_URL` not set or PostgreSQL unreachable. |
 
@@ -126,6 +126,15 @@ Fields:
 - **Response (`200`):**
   - When the input has no full word: `{"result": "needs_a_name", "message": "...", "candidates": []}`.
   - Otherwise: `{"result": "found", "count": integer, "message": string, "candidates": PersonCard[]}` (at most 10 candidates returned; `count` may exceed `candidates.length` for broad single-word matches).
+
+### `POST /v1/match`
+
+Used by the browser extension's "find on this page". Names and tickers found on a web page are matched against the people index and the company directory. Only clear matches come back: a name that fits several investors, or none, and a ticker that belongs to two companies, are left out. A name needs at least two full words (one word or initials never label a stranger). The page itself never reaches the server, only the candidate words; the body is never logged.
+
+- **Auth:** Required.
+- **Headers:** `Content-Type: application/json` required (`415` otherwise).
+- **Request body:** `{"names": string[], "tickers": string[]}` (max 64 KB; each list at most 300 entries, each name at most 200 characters; at least one entry in all; `400` otherwise).
+- **Response (`200`):** `{"people": {"text": string, "card": PersonCard}[], "companies": {"ticker": string, "cik": integer, "name": string}[]}`. `text` is the name exactly as sent.
 
 ### `GET /v1/events`
 

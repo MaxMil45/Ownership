@@ -24,6 +24,7 @@ pub mod gate3;
 pub mod holders;
 pub mod house;
 pub mod leadership;
+pub mod matching;
 pub mod members;
 pub mod mentions;
 pub mod model_distress;
@@ -87,6 +88,7 @@ pub use house::{
     HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
 };
 pub use leadership::{item_words, leadership_changes, LeadershipChange};
+pub use matching::{match_page, CompanyMatch, PageMatches, MAX_CANDIDATES};
 pub use members::{
     family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
 };

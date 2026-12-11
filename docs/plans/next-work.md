@@ -41,7 +41,7 @@ says so.
 
 ---
 
-## 1. Extension: recognise names and tickers on the page you are reading  (highest)
+## 1. Extension: recognise names and tickers on the page you are reading  (highest) - CODE DONE 2026-12-11, waiting for M2 (real Chrome/Edge check)
 
 **Today:** the extension does **not** spot names on its own. You have to select a name, right-click
 and choose the lookup (or type `oe <name>` in the address bar, or use the popup). It has no content

@@ -1,6 +1,6 @@
 //! HTTP/1.1 request parsing, response writing, and static web-app file serving.
 
-use super::{MAX_BODY, MAX_HEAD};
+use super::{MAX_BODY, MAX_HEAD, MAX_MATCH_BODY};
 use oe_alerts::render::json_string;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -346,7 +346,12 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'st
     if req.header("transfer-encoding").is_some() {
         return Err((400, "send a Content-Length, not chunked"));
     }
-    if length > MAX_BODY {
+    let limit = if req.method == "POST" && req.path == "/v1/match" {
+        MAX_MATCH_BODY
+    } else {
+        MAX_BODY
+    };
+    if length > limit {
         return Err((413, "body too large"));
     }
     let mut body = buf[head_end + 4..].to_vec();

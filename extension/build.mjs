@@ -1,6 +1,6 @@
 // Copies the static files next to tsc's output in dist/ and draws the
 // icons (no image files in the repository, no extra packages).
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
 const out = new URL("./dist/", import.meta.url);
@@ -67,4 +67,18 @@ function icon(size) {
 }
 
 for (const s of [16, 32, 48, 128]) writeFileSync(new URL(`./icons/${s}.png`, out), icon(s));
+// A content script is a classic script: it cannot `import`. Join scan.js and
+// the one module it uses (find.js) into one file inside a function, dropping
+// the module syntax tsc left in them. Fails loudly if any is left over.
+function stripModuleSyntax(code) {
+  return code
+    .replace(/^import .*?from\s+["'][^"']+["'];?\s*$/gm, "")
+    .replace(/^export (?=(?:function|const|let|class|async function)\b)/gm, "");
+}
+const scanParts = ["find.js", "scan.js"].map((f) => stripModuleSyntax(readFileSync(new URL(`./${f}`, out), "utf8")));
+const bundle = `(() => {\n${scanParts.join("\n")}\n})();\n`;
+if (/^\s*(?:import|export)\b/m.test(bundle)) {
+  throw new Error("scan.js still has import or export lines: the bundling step must handle them");
+}
+writeFileSync(new URL("./scan.js", out), bundle);
 console.log("extension built in extension/dist (load it unpacked)");

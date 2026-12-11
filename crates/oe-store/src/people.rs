@@ -526,7 +526,7 @@ pub enum Lookup {
 
 /// Candidates whose names hold every word of `q` (a nickname counts as its
 /// first name, a single letter as an initial), unsorted and without details.
-fn candidates(client: &mut Client, q: &[String]) -> Result<Vec<PersonCard>, StoreError> {
+pub(crate) fn candidates(client: &mut Client, q: &[String]) -> Result<Vec<PersonCard>, StoreError> {
     let words: Vec<&String> = q.iter().filter(|t| t.chars().count() > 1).collect();
     if words.is_empty() {
         return Ok(Vec::new());
@@ -650,7 +650,7 @@ fn is_searchable_kind(k: &str) -> bool {
 /// to a searchable matched key, uses `investor.filings` (never double-counting
 /// merged identities), and falls back unchanged when the registry is empty or
 /// stale.
-fn group_by_investor(
+pub(crate) fn group_by_investor(
     client: &mut Client,
     raw: Vec<PersonCard>,
 ) -> Result<Vec<PersonCard>, StoreError> {
@@ -746,7 +746,10 @@ fn group_by_investor(
 /// Loads all searchable identities (`cik:`, `bioguide:`, `holder:`), unioned
 /// `kinds`, and compact relationship summaries for the final page of cards in
 /// two batch queries.
-fn hydrate_investors(client: &mut Client, cards: &mut [PersonCard]) -> Result<(), StoreError> {
+pub(crate) fn hydrate_investors(
+    client: &mut Client,
+    cards: &mut [PersonCard],
+) -> Result<(), StoreError> {
     let inv_ids: Vec<String> = cards.iter().filter_map(|c| c.investor_id.clone()).collect();
     if inv_ids.is_empty() {
         return Ok(());
@@ -1022,7 +1025,7 @@ fn receipt(accession: String, filer_cik: i64, known_on: String, source: &str) ->
     }
 }
 
-fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
+pub(crate) fn fill(client: &mut Client, card: &mut PersonCard) -> Result<(), StoreError> {
     let keys = card_keys(card);
     card.other_names = client
         .query(

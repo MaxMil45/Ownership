@@ -6,10 +6,12 @@ import {
   checkToken,
   cleanQuery,
   investorNote,
+  hitsFromMatch,
   lastLine,
   officialTradeLine,
   ruleLabel,
   safeUrl,
+  siteToPattern,
   stakeLine,
   stakeWho,
   whoLine,
@@ -194,5 +196,33 @@ describe("who has a stake", () => {
     expect(stakeWho(row([src("form4", null)], 1, "Director, CEO"))).toBe("Director, CEO");
     expect(stakeWho(row([src("13f", 1), src("13g", 5)]))).toBe("seen in fund (13F), 5%+ passive (13G)");
     expect(stakeWho(row([src("13f", 1)]))).toBeNull();
+  });
+});
+
+describe("siteToPattern", () => {
+  it("makes one https pattern for the site and its subdomains", () => {
+    expect(siteToPattern("reuters.com")).toEqual({ host: "reuters.com", pattern: "https://*.reuters.com/*" });
+    expect(siteToPattern("https://www.reuters.com/markets/x?y=1")).toEqual({
+      host: "reuters.com",
+      pattern: "https://*.reuters.com/*",
+    });
+    expect(siteToPattern("  WWW.Bloomberg.com ")).toEqual({ host: "bloomberg.com", pattern: "https://*.bloomberg.com/*" });
+  });
+  it("refuses http, this computer, bare words and empty input", () => {
+    for (const bad of ["", "http://example.com", "localhost", "127.0.0.1", "news", "ftp://a.com", "a b.com"]) {
+      expect("error" in siteToPattern(bad)).toBe(true);
+    }
+  });
+});
+
+describe("hitsFromMatch", () => {
+  it("turns a match answer into what the page shows", () => {
+    const hits = hitsFromMatch({
+      people: [{ text: "Jane Doe", card: { ...base, investor_id: "inv:1", roles: [role({ director: true })] } }],
+      companies: [{ ticker: "ACME", cik: 9, name: "Acme Corp" }],
+    });
+    expect(hits[0]).toMatchObject({ text: "Jane Doe", kind: "person", open: { id: "inv:1" } });
+    expect(hits[0]!.line).toContain("director");
+    expect(hits[1]).toMatchObject({ text: "ACME", kind: "company", open: { cik: 9 }, name: "Acme Corp" });
   });
 });

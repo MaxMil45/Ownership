@@ -396,6 +396,39 @@ pub(crate) fn card_json(c: &PersonCard) -> String {
     )
 }
 
+/// The answer of `POST /v1/match`: one entry per name or ticker that has
+/// exactly one clear match.
+pub fn match_json(m: &oe_store::PageMatches) -> String {
+    let people: Vec<String> = m
+        .people
+        .iter()
+        .map(|(text, card)| {
+            format!(
+                "{{\"text\":{},\"card\":{}}}",
+                json_string(text),
+                card_json(card)
+            )
+        })
+        .collect();
+    let companies: Vec<String> = m
+        .companies
+        .iter()
+        .map(|c| {
+            format!(
+                "{{\"ticker\":{},\"cik\":{},\"name\":{}}}",
+                json_string(&c.ticker),
+                c.cik,
+                json_string(&c.name)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"people\":[{}],\"companies\":[{}]}}",
+        people.join(","),
+        companies.join(",")
+    )
+}
+
 pub fn lookup_json(l: &Lookup) -> String {
     match l {
         Lookup::NeedsAName => {

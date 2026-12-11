@@ -1,5 +1,7 @@
 // Pure helpers: no browser APIs, so they are tested on their own.
 
+import type { PageHit } from "./messages.js";
+
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8730";
 export const MAX_QUERY = 200;
 
@@ -373,4 +375,61 @@ export function stakeWho(row: HolderRow): string | null {
   if (row.roles) return row.roles;
   const kinds = [...new Set(row.sources.map((s) => s.kind))];
   return kinds.length > 1 ? `seen in ${kinds.map(stakeSource).join(", ")}` : null;
+}
+
+// ---- names and tickers found on a page ------------------------------------
+
+export interface MatchResponse {
+  people: { text: string; card: Candidate }[];
+  companies: { ticker: string; cik: number; name: string }[];
+}
+
+/** What the page scanner shows for each match of `POST /v1/match`. */
+export function hitsFromMatch(r: MatchResponse): PageHit[] {
+  const hits: PageHit[] = [];
+  for (const p of r.people) {
+    const c = p.card;
+    hits.push({
+      text: p.text,
+      kind: "person",
+      name: c.display_name,
+      line: whoLine(c),
+      last: lastLine(c),
+      note: investorNote(c),
+      open: c.investor_id ? { id: c.investor_id, name: c.display_name } : { name: c.display_name, key: c.key },
+    });
+  }
+  for (const c of r.companies) {
+    hits.push({
+      text: c.ticker,
+      kind: "company",
+      name: c.name,
+      line: `Company, ticker ${c.ticker}`,
+      last: null,
+      note: null,
+      open: { cik: c.cik },
+    });
+  }
+  return hits;
+}
+
+/**
+ * A site the person typed ("reuters.com", "www.reuters.com/markets",
+ * "https://www.reuters.com/x") as a host and the permission pattern for it
+ * and its subdomains. Only https sites, never this computer.
+ */
+export function siteToPattern(raw: string): { host: string; pattern: string } | { error: string } {
+  let t = raw.trim().toLowerCase();
+  if (!t) return { error: "Type a site, for example reuters.com" };
+  if (!/^[a-z][a-z0-9+.-]*:\/\//.test(t)) t = `https://${t}`;
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return { error: "Not a site address." };
+  }
+  if (u.protocol !== "https:") return { error: "Only https sites." };
+  const host = u.hostname.replace(/^www\./, "");
+  if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(host)) return { error: "Use a site name like reuters.com." };
+  return { host, pattern: `https://*.${host}/*` };
 }

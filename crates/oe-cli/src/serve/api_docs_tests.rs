@@ -427,6 +427,17 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
     check_payload("/v1/lookup", &lookup_json(&oe_store::Lookup::NeedsAName));
     check_payload(
+        "/v1/match",
+        &match_json(&oe_store::PageMatches {
+            people: vec![("Jane Q. Doe".into(), sample_card())],
+            companies: vec![oe_store::CompanyMatch {
+                ticker: "ACME".into(),
+                cik: 1,
+                name: "Acme Corp".into(),
+            }],
+        }),
+    );
+    check_payload(
         "/v1/investor/card",
         &format!("{{\"card\":{}}}", card_json(&sample_card())),
     );
