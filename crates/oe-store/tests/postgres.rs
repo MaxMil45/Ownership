@@ -2113,6 +2113,27 @@ fn holdings_13f_link_amend_and_answer_both_ways() {
             .is_empty(),
         "quarters with too few managers are left out"
     );
+    // Fund families: 1002's 13F is reported by 1001, so they count as one holder.
+    s.client
+        .batch_execute(
+            "INSERT INTO identity (identity_key, investor_id, kinds) VALUES
+                ('cik:1001', 'inv:t1001', 'fund'), ('cik:1002', 'inv:t1002', 'fund');
+             INSERT INTO investor_relationship (from_investor, to_investor, kind, rule_id, tier, evidence_accession, filings, parent)
+                VALUES ('inv:t1001', 'inv:t1002', 'reports_for', 'registry.f13_notice@1', 'B', 'x', 1, 'inv:t1001');",
+        )
+        .unwrap();
+    let fam = oe_store::company_changes_with(&mut s.client, cik, 1, 5, true).unwrap();
+    let f2 = &fam[1];
+    assert_eq!((f2.holders, f2.shares), (1, 200.0));
+    assert_eq!(f2.top_buyers[0].filer_cik, 1001);
+    assert_eq!(f2.top_buyers[0].family_size, 2);
+    assert_eq!(ch[1].top_buyers[0].family_size, 1);
+    s.client
+        .batch_execute(
+            "DELETE FROM investor_relationship WHERE from_investor = 'inv:t1001';
+             DELETE FROM identity WHERE investor_id IN ('inv:t1001', 'inv:t1002');",
+        )
+        .unwrap();
     // A quarter still being filed (far fewer managers than the best one)
     // would make every manager that has not reported look like a seller.
     s.client

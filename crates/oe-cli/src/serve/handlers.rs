@@ -699,11 +699,19 @@ impl Worker {
             Ok(a) => a,
             Err(r) => return r,
         };
+        let families = match query_params(&req.query) {
+            Ok(p) => match p.get("families").map(|v| v.trim()) {
+                None | Some("") | Some("0") => false,
+                Some("1") => true,
+                Some(_) => return Response::error(400, "families must be 0 or 1"),
+            },
+            Err(m) => return Response::error(400, m),
+        };
         let client = match self.db() {
             Ok(c) => c,
             Err(r) => return r,
         };
-        match oe_store::company_changes(client, cik, 500, oe_store::TOP_MOVERS) {
+        match oe_store::company_changes_with(client, cik, 500, oe_store::TOP_MOVERS, families) {
             Ok(q) if q.is_empty() => Response::json(200, "{\"changes\":null}".into()),
             Ok(q) => Response::json(200, changes_json(cik, &q)),
             Err(e) => self.store_error(e),

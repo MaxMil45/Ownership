@@ -255,9 +255,9 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 ### `GET /v1/holdings/changes`
 
 - **Auth:** Required.
-- **Query parameters:** `cik` (required, positive integer company CIK).
+- **Query parameters:** `cik` (required, positive integer company CIK), optional `families` (`0` default, or `1`: managers whose 13F reports include or are reported by each other, from the registry's `reports_for` relationships, are added together under the top manager; `400` otherwise).
 - **Response (`200`):**
-  - `{"changes": {cik, quarters: {period, holders, shares, outstanding, prev_period, new_holders, closed_holders, increased, decreased, bought_shares, sold_shares, top_buyers: {cik, name, before, after}[], top_sellers: {cik, name, before, after}[]}[]}}`
+  - `{"changes": {cik, quarters: {period, holders, shares, outstanding, prev_period, new_holders, closed_holders, increased, decreased, bought_shares, sold_shares, top_buyers: {cik, name, before, after, family_size}[], top_sellers: {cik, name, before, after, family_size}[]}[]}}` (`family_size` is 1 unless `families=1` added several managers together; `holders` and the counts then count families)
   - Or `{"changes": null}` if none.
 
 ### `GET /v1/holders`

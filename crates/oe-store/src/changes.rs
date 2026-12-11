@@ -21,6 +21,9 @@ pub struct Mover {
     pub name: String,
     pub shares_before: f64,
     pub shares_after: f64,
+    /// Managers added together under this name: 1 for a single manager,
+    /// more for a fund family (see [`company_changes_with`]).
+    pub family_size: usize,
 }
 
 impl Mover {
@@ -111,6 +114,7 @@ pub fn changes_from_rows(
                     name: String::new(),
                     shares_before: b,
                     shares_after: *s,
+                    family_size: 1,
                 });
             }
             for (f, b) in before {
@@ -121,6 +125,7 @@ pub fn changes_from_rows(
                         name: String::new(),
                         shares_before: *b,
                         shares_after: 0.0,
+                        family_size: 1,
                     });
                 }
             }
@@ -152,6 +157,85 @@ pub fn changes_from_rows(
     out
 }
 
+/// Each child's top parent from `(parent, child)` investor pairs (a 13F
+/// "reports for" relationship): follow the parents up to the top. A child with
+/// several parents takes the smallest id; a loop stops where it closes.
+pub fn family_roots(edges: &[(String, String)]) -> HashMap<String, String> {
+    let mut parent_of: HashMap<&str, &str> = HashMap::new();
+    for (p, c) in edges {
+        if p == c {
+            continue;
+        }
+        parent_of
+            .entry(c.as_str())
+            .and_modify(|cur| {
+                if p.as_str() < *cur {
+                    *cur = p.as_str();
+                }
+            })
+            .or_insert(p.as_str());
+    }
+    let mut roots = HashMap::new();
+    for child in parent_of.keys() {
+        let mut at: &str = child;
+        let mut seen = vec![at];
+        while let Some(next) = parent_of.get(at) {
+            if seen.contains(next) {
+                break;
+            }
+            seen.push(next);
+            at = next;
+        }
+        roots.insert((*child).to_string(), at.to_string());
+    }
+    roots
+}
+
+/// (period, filer CIK, shares)
+pub type PositionRow = (String, i64, f64);
+
+/// Add each fund family's managers together: `rows` are (period, filer,
+/// shares), `investor_of` gives a filer's investor, `roots` the family top of
+/// an investor. Returns the rows with every filer replaced by its family's
+/// representative (the top's own filer when it files, else the lowest CIK) and
+/// how many filers each representative stands for.
+pub fn group_families(
+    rows: &[(String, i64, f64)],
+    investor_of: &HashMap<i64, String>,
+    roots: &HashMap<String, String>,
+) -> (Vec<PositionRow>, HashMap<i64, usize>) {
+    // family key -> filers in it
+    let mut members: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut filers: Vec<i64> = rows.iter().map(|r| r.1).collect();
+    filers.sort_unstable();
+    filers.dedup();
+    for f in &filers {
+        let key = match investor_of.get(f) {
+            Some(inv) => roots.get(inv).unwrap_or(inv).clone(),
+            None => format!("cik:{f}"),
+        };
+        members.entry(key).or_default().push(*f);
+    }
+    let mut rep_of: HashMap<i64, i64> = HashMap::new();
+    let mut sizes: HashMap<i64, usize> = HashMap::new();
+    for (key, list) in &members {
+        let own = list
+            .iter()
+            .copied()
+            .find(|f| investor_of.get(f).is_some_and(|i| i == key));
+        let rep = own.unwrap_or(list[0]);
+        for f in list {
+            rep_of.insert(*f, rep);
+        }
+        sizes.insert(rep, list.len());
+    }
+    let grouped = rows
+        .iter()
+        .map(|(p, f, s)| (p.clone(), rep_of[f], *s))
+        .collect();
+    (grouped, sizes)
+}
+
 /// A company's quarter-to-quarter ownership changes, oldest first, for the
 /// quarters at least `min_managers` managers reported, up to the newest
 /// complete quarter.
@@ -160,6 +244,19 @@ pub fn company_changes(
     issuer_cik: i64,
     min_managers: i32,
     top: usize,
+) -> Result<Vec<QuarterChange>, StoreError> {
+    company_changes_with(client, issuer_cik, min_managers, top, false)
+}
+
+/// Like [`company_changes`]; with `families` a manager and the managers its
+/// 13F reports include or are reported by (`investor_relationship` kind
+/// `reports_for`) are added together as one holder, named after the top one.
+pub fn company_changes_with(
+    client: &mut Client,
+    issuer_cik: i64,
+    min_managers: i32,
+    top: usize,
+    families: bool,
 ) -> Result<Vec<QuarterChange>, StoreError> {
     check_schema(client)?;
     // A quarter still being filed would make every manager that has not
@@ -190,6 +287,37 @@ pub fn company_changes(
         .iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
+    let (rows, sizes) = if families {
+        let mut filers: Vec<i64> = rows.iter().map(|r| r.1).collect();
+        filers.sort_unstable();
+        filers.dedup();
+        let keys: Vec<String> = filers.iter().map(|f| format!("cik:{f}")).collect();
+        let investor_of: HashMap<i64, String> = client
+            .query(
+                "SELECT identity_key, investor_id FROM identity WHERE identity_key = ANY($1)",
+                &[&keys],
+            )?
+            .iter()
+            .filter_map(|r| {
+                let key: String = r.get(0);
+                key.strip_prefix("cik:")
+                    .and_then(|n| n.parse::<i64>().ok())
+                    .map(|n| (n, r.get::<_, String>(1)))
+            })
+            .collect();
+        let edges: Vec<(String, String)> = client
+            .query(
+                "SELECT parent, CASE WHEN parent = from_investor THEN to_investor ELSE from_investor END
+                 FROM investor_relationship WHERE kind = 'reports_for' AND parent IS NOT NULL",
+                &[],
+            )?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        group_families(&rows, &investor_of, &family_roots(&edges))
+    } else {
+        (rows, HashMap::new())
+    };
     let mut quarters = changes_from_rows(&rows, &outstanding, top);
     let ciks: Vec<i64> = quarters
         .iter()
@@ -212,6 +340,7 @@ pub fn company_changes(
                 .get(&m.filer_cik)
                 .cloned()
                 .unwrap_or_else(|| format!("CIK {}", m.filer_cik));
+            m.family_size = sizes.get(&m.filer_cik).copied().unwrap_or(1);
         }
     }
     Ok(quarters)
@@ -262,6 +391,52 @@ mod tests {
             [2, 3]
         );
         assert_eq!(c.top_sellers[1].shares_after, 0.0);
+    }
+
+    #[test]
+    fn families_add_up_under_the_top_manager() {
+        let edges = vec![
+            ("inv:top".to_string(), "inv:mid".to_string()),
+            ("inv:mid".to_string(), "inv:leaf".to_string()),
+            ("inv:loop2".to_string(), "inv:loop1".to_string()),
+            ("inv:loop1".to_string(), "inv:loop2".to_string()),
+        ];
+        let roots = family_roots(&edges);
+        assert_eq!(roots["inv:leaf"], "inv:top");
+        assert_eq!(roots["inv:mid"], "inv:top");
+        assert!(roots.contains_key("inv:loop1")); // a loop ends, no hang
+        let investor_of: HashMap<i64, String> = [
+            (10, "inv:top"),
+            (20, "inv:mid"),
+            (30, "inv:leaf"),
+            (40, "inv:alone"),
+        ]
+        .into_iter()
+        .map(|(c, i)| (c, i.to_string()))
+        .collect();
+        let rows = vec![
+            r("2026-03-31", 20, 5.0),
+            r("2026-03-31", 30, 7.0),
+            r("2026-03-31", 40, 1.0),
+            r("2026-03-31", 10, 100.0),
+            r("2026-06-30", 30, 9.0),
+            r("2026-06-30", 99, 2.0), // no investor: itself
+        ];
+        let (g, sizes) = group_families(&rows, &investor_of, &roots);
+        let q = changes_from_rows(&g, &HashMap::new(), 5);
+        assert_eq!((q[0].holders, q[0].shares), (2, 113.0));
+        // the family is represented by the top's own filer
+        assert!(g.iter().filter(|r| r.1 == 10).count() >= 4);
+        assert_eq!(sizes[&10], 3);
+        assert_eq!(sizes[&40], 1);
+        // without the top's filer in the rows, the lowest CIK stands in
+        let (g2, s2) = group_families(
+            &[r("2026-06-30", 30, 9.0), r("2026-06-30", 20, 1.0)],
+            &investor_of,
+            &roots,
+        );
+        assert!(g2.iter().all(|x| x.1 == 20));
+        assert_eq!(s2[&20], 2);
     }
 
     #[test]

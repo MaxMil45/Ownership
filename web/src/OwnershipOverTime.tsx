@@ -18,6 +18,7 @@ function Movers({ list, sign }: { list: QuarterMover[]; sign: 1 | -1 }) {
             {sign > 0 ? "+" : "-"}
             {compact(Math.abs(m.after - m.before))}
           </span>
+          {m.family_size > 1 && <span className="muted">{count(m.family_size)} related managers</span>}
           <span className="muted">
             {m.before === 0 ? "new" : m.after === 0 ? "closed" : `${compact(m.before)} to ${compact(m.after)}`}
           </span>
@@ -82,7 +83,8 @@ function Row({ q, open, onToggle }: { q: QuarterChange; open: boolean; onToggle:
 
 /** How the funds' ownership of a company changed, quarter by quarter. */
 export function OwnershipOverTime({ cik }: { cik: number }) {
-  const r = useAsync((s) => getOwnershipChanges(cik, s), [cik]);
+  const [families, setFamilies] = useState(false);
+  const r = useAsync((s) => getOwnershipChanges(cik, families, s), [cik, families]);
   const [all, setAll] = useState(false);
   const [openAt, setOpenAt] = useState<string | null>(null);
   if (r.error) return <div className="card"><div className="error">{r.error}</div></div>;
@@ -99,11 +101,15 @@ export function OwnershipOverTime({ cik }: { cik: number }) {
         Quarter by quarter, from the 13F reports: how many managers held it, how many shares, how many opened or closed
         a position, and the net shares bought (+) or sold (-). Click a quarter for the biggest buyers and sellers.
       </div>
+      <label>
+        <input type="checkbox" checked={families} onChange={(e) => setFamilies(e.target.checked)} /> Add fund families
+        together (managers whose 13F reports include each other's holdings)
+      </label>
       <table>
         <thead>
           <tr>
             <th>Quarter end</th>
-            <th className="num">Managers</th>
+            <th className="num">{families ? "Holders" : "Managers"}</th>
             <th className="num">Shares held</th>
             <th className="num">Of the company</th>
             <th className="num">Opened</th>

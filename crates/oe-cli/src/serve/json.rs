@@ -727,11 +727,12 @@ pub(crate) fn changes_json(cik: i64, quarters: &[oe_store::QuarterChange]) -> St
             .iter()
             .map(|m| {
                 format!(
-                    "{{\"cik\":{},\"name\":{},\"before\":{},\"after\":{}}}",
+                    "{{\"cik\":{},\"name\":{},\"before\":{},\"after\":{},\"family_size\":{}}}",
                     m.filer_cik,
                     json_string(&m.name),
                     json_number(Some(m.shares_before)),
-                    json_number(Some(m.shares_after))
+                    json_number(Some(m.shares_after)),
+                    m.family_size
                 )
             })
             .collect();

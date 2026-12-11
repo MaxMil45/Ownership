@@ -47,7 +47,10 @@ pub mod study;
 pub mod study_read;
 
 pub use amend::{compare, RowShape, Verdict};
-pub use changes::{changes_from_rows, company_changes, Mover, QuarterChange, TOP_MOVERS};
+pub use changes::{
+    changes_from_rows, company_changes, company_changes_with, family_roots, group_families, Mover,
+    QuarterChange, TOP_MOVERS,
+};
 pub use company::{
     company, find_companies, find_companies_by_former_name, former_names, issuers_for_aliases,
     replace_fund_trusts, replace_issuer_aliases, replace_issuer_directory, replace_sec_companies,

@@ -156,7 +156,7 @@ Do one at a time; each is small.
 2. **Registry P1: renamed companies.** CODE DONE 2026-12-11 (former names now link in `issuer_name_index`; the relink and the before/after measurement are the maintainer's, see CHANGELOG). Use `issuer_alias` (former names) and the submissions names
    so a search for an old name finds the company, and 13F rows filed under the old name link.
    Measure linked 13F value before and after.
-3. **Fund-family totals** in ownership over time (group by `investor_relationship.parent`).
+3. **Fund-family totals** DONE 2026-12-11 (`families=1`, checkbox on the company page) in ownership over time (group by `investor_relationship.parent`).
 4. **8-K Item 5.02: who joined or left.** Pre-register `company.leadership_change@2` first. Read the
    8-K's main document (cached, rate-limited), keep only the person's name and role words, link to
    the insider by name within that company. Measure on a hand-checked sample of 50 before showing.
