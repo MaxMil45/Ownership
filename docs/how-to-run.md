@@ -461,6 +461,29 @@ Get-Content docker\bench.sql | docker exec -i oe-postgres psql -U oe -d ownershi
 
 Measured 2026-11-25 on the full ledger, before and after: lookups 35-43 ms to 3-4 ms, a 13D/G holder by name 41 to 0.4 ms, event word search 128 to 1.4 ms, the joint-filing count in `/v1/status` 4.1 s to 0.06 s, the daily flow 2.2 to 1.3 s.
 
+### Size and backups
+
+The database is about **43 GB** (2026-12-11, 81 tables). Where it goes:
+
+| Group | Size | Can it be rebuilt? |
+| --- | --- | --- |
+| Form 13F holdings: `f13_holding` 12 GB, `f13_holding_member` 5.4 GB, `f13_link_override` 0.7 GB | 18 GB | Yes, from the kept zips in `data/13f` (`oe bulk-13f`, about 6 minutes a quarter) |
+| `f13_position` (derived from the holdings) | 12 GB | Yes: `oe bulk-13f --rebuild` (about 3 minutes for 5 data sets) |
+| Form N-PORT: `nport_holding` | 3.4 GB | Yes: `oe bulk-nport` |
+| Prices and what happened after: `price_daily` 1.5 GB, `outcome` 0.4 GB | 1.9 GB | Yes, from your Stooq file: `oe prices-import`, `oe outcomes-build` |
+| The ledger: `insider_transaction` 1.3 GB, `filing` 0.9 GB, `filing_owner`, `ownership_issuer`, `ownership_filing`, Form 144, 13D/G and the rest | about 4 GB | Reloadable from the SEC, but it is the record: back it up |
+| Evidence and models: `study_case` 0.5 GB, `model_score` 0.7 GB, runs and figures | 1.4 GB | Studies yes (`oe study all`); a model's **spent lockbox window cannot be rebuilt**, so back it up |
+| Names and events: `event_feed` 0.6 GB, `people_*` 0.12 GB, registry tables | 0.9 GB | Yes: `oe events-build`, `oe people-index`, `oe registry-build` (the registry's decisions are in `registry/corrections.tsv`) |
+| SEC facts: `financial_fact` 0.4 GB, `issuer_filing_item` 0.5 GB, `shares_outstanding_fact` 0.3 GB | 1.2 GB | Yes: `oe companyfacts-financials`, `oe sec-filing-items`, `oe shares-outstanding` |
+
+**Budget:** keep 100 GB free on the drive that holds Docker's disk (the 43 GB database, the same again for a rebuild or restore, and the `data/` folder, 25 GB of downloads at the last check) and a further 5 GB per backup copy. When space runs low, drop or rebuild derived tables first (the ones marked "Yes" above); never delete `filing`, `insider_transaction` or the model tables.
+
+**Backup.** `.\scriptsackup.ps1` writes `dataackup\ownership-core-<date>.dump` (PostgreSQL's compressed dump format), reads it back to check it, and keeps the newest 3. The default **core** backup leaves out the *data* of the large derived tables above (the tables themselves stay), so it is a small fraction of the database; `-Mode full` includes everything. It reads a consistent snapshot while the app runs, **but it holds a read lock on every table**, so do not run it during `update.ps1`, a load or a rebuild (a `TRUNCATE` would wait for it). Files under `data\` are not in it: the SEC downloads can be fetched again, but the House reports (`data\officials`) and your Stooq price file are yours to copy.
+
+**Restore.** `.\scriptsestore.ps1 -From dataackup\<file>.dump -Compare` restores into a scratch database `ownership_restore_test` (never the live one unless you add `-ReplaceLive`), analyzes it, prints which derived tables are empty and the command that rebuilds each, and compares every table's row count with the live database. The restore script was checked on a small database (62 s for 29,000 schema objects); **the full-size timing has not been measured yet**, because a backup must not run beside an update. Run `backup.ps1` once when nothing else is running, then `restore.ps1 -Compare`, and write the times here.
+
+**Partitions.** Not built: no query measured slow enough to need them (`dockerench.sql`: lookups 3-4 ms, company pages well under a second), and partitioning the three largest tables would be a rewrite of them. Revisit when `dockerench.sql` shows a regression after a new quarter of 13F data.
+
 ## 5. Checks
 
 ```powershell
