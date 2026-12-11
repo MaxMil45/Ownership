@@ -111,6 +111,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/match"),
     ("GET", "/v1/app-link"),
     ("GET", "/v1/status"),
+    ("GET", "/v1/sources"),
     ("GET", "/v1/flow"),
     ("GET", "/v1/events"),
     ("GET", "/v1/events/counts"),
@@ -237,6 +238,9 @@ impl Worker {
             ("GET", "/v1/status") => {
                 self.cached("status", |c| oe_store::status(c).map(status_json))
             }
+            ("GET", "/v1/sources") => self.cached("sources", |c| {
+                oe_store::data_health(c).map(|h| data_health_json(&h))
+            }),
             ("GET", "/v1/flow") => self.cached("flow", |c| {
                 oe_store::flow_by_day(c).map(|(days, left)| flow_json(&days, left))
             }),

@@ -43,6 +43,7 @@ pub mod relationships;
 pub mod review;
 pub mod rows;
 pub mod shares;
+pub mod sources;
 pub mod study;
 pub mod study_read;
 
@@ -164,6 +165,9 @@ pub use shares::{
     build_issuer_shares, companyfacts_loaded_ciks, missing_share_counts, periods_for_shares,
     replace_shares_frame, store_companyfacts_shares, store_cover_counts, CoverCount, COVER_CONCEPT,
     SHARES_CONCEPTS,
+};
+pub use sources::{
+    data_health, freshness, outdated, BuildHealth, DataHealth, Freshness, SourceHealth,
 };
 pub use study::{
     compute_figures, compute_figures_at, compute_sensitivity, find_study, load_yardstick,

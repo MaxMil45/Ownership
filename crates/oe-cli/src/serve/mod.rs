@@ -72,7 +72,7 @@ use http::{app_file, parse_head, percent_decode, Request};
 use http::{compress_for, read_request, write_response, Response};
 #[cfg(test)]
 use json::lookup_json;
-use json::{flow_json, status_json};
+use json::{data_health_json, flow_json, status_json};
 
 const COOKIE: &str = "oe_session";
 const MAX_FILE: u64 = 25 * 1024 * 1024;
@@ -308,7 +308,7 @@ fn in_container() -> bool {
         || std::path::Path::new("/run/.containerenv").exists()
 }
 
-/// Works out the two whole-ledger answers (status, daily flow) once in the
+/// Works out the whole-ledger answers (status, daily flow, data health) once in the
 /// background, so the app's first page does not wait seconds for them.
 fn warm_up(shared: Arc<Shared>) {
     std::thread::spawn(move || {
@@ -321,9 +321,12 @@ fn warm_up(shared: Arc<Shared>) {
         let b = w.cached("flow", |c| {
             oe_store::flow_by_day(c).map(|(days, left)| flow_json(&days, left))
         });
-        if a.status == 200 && b.status == 200 {
+        let c = w.cached("sources", |c| {
+            oe_store::data_health(c).map(|h| data_health_json(&h))
+        });
+        if a.status == 200 && b.status == 200 && c.status == 200 {
             eprintln!(
-                "ready: status and flow worked out in {:.1} s",
+                "ready: status, flow and data health worked out in {:.1} s",
                 started.elapsed().as_secs_f64()
             );
         }

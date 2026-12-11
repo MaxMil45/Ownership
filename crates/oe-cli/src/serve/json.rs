@@ -922,6 +922,52 @@ pub(crate) fn status_json(s: oe_store::Status) -> String {
     )
 }
 
+pub(crate) fn data_health_json(h: &oe_store::DataHealth) -> String {
+    let sources: Vec<String> = h
+        .sources
+        .iter()
+        .map(|s| {
+            format!(
+                "{{\"key\":{},\"label\":{},\"rows\":{},\"earliest\":{},\"latest\":{},\"loaded_at\":{},\"expect_days\":{},\"state\":{},\"days_behind\":{},\"detail\":{},\"lag\":{},\"coverage\":{}}}",
+                json_string(s.key),
+                json_string(s.label),
+                s.rows,
+                opt_str(s.earliest.as_deref()),
+                opt_str(s.latest.as_deref()),
+                opt_str(s.loaded_at.as_deref()),
+                s.expect_days,
+                json_string(s.state.as_str()),
+                s.days_behind.map_or("null".into(), |d| d.to_string()),
+                opt_str(s.detail.as_deref()),
+                json_string(s.lag),
+                json_string(s.coverage)
+            )
+        })
+        .collect();
+    let builds: Vec<String> = h
+        .builds
+        .iter()
+        .map(|b| {
+            format!(
+                "{{\"key\":{},\"label\":{},\"built_at\":{},\"newest_input\":{},\"outdated\":{},\"command\":{}}}",
+                json_string(b.key),
+                json_string(b.label),
+                opt_str(b.built_at.as_deref()),
+                opt_str(b.newest_input.as_deref()),
+                b.outdated,
+                json_string(b.command)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"today\":{},\"checked_at\":{},\"sources\":[{}],\"builds\":[{}]}}",
+        json_string(&h.today),
+        json_string(&h.checked_at),
+        sources.join(","),
+        builds.join(",")
+    )
+}
+
 pub(crate) fn official_trades_json(
     total: i64,
     f: &oe_store::OfficialTradeFilter,

@@ -1247,3 +1247,37 @@ main:focus {
   outline-offset: 4px;
   border-radius: 4px;
 }
+
+/* Data health */
+.topbar .status.attention {
+  color: var(--sell);
+}
+table.health tbody th {
+  color: var(--text-primary);
+  font-weight: 600;
+  max-width: 34em;
+}
+table.health tbody th .small {
+  font-weight: 400;
+}
+.small {
+  font-size: 12px;
+}
+.warn-text {
+  color: var(--sell);
+}
+@media (max-width: 720px) {
+  table.health thead {
+    display: none;
+  }
+  table.health tr,
+  table.health th,
+  table.health td {
+    display: block;
+    border-bottom: none;
+  }
+  table.health tr {
+    border-bottom: 1px solid var(--grid);
+    padding: 6px 0;
+  }
+}

@@ -394,6 +394,12 @@ USAGE:
     oe db-status
         Counts what the ledger holds. Needs DATABASE_URL.
 
+    oe data-health
+        For each source (Forms 3/4/5, 144, 13D/G, contests, Item 408, 13F, N-PORT, House
+        reports, your prices): the newest item, how old it is, whether that is behind, and
+        when it was loaded; for each derived view (events, registry, outcomes), whether it
+        was built before its newest input. Needs DATABASE_URL.
+
     oe db-maintain
         Refresh the database's statistics and visibility maps (VACUUM ANALYZE), so queries
         stay fast after large loads. Safe at any time; scripts/update.ps1 runs it.
@@ -484,6 +490,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("db-status") => dbcmd::status(&args[1..]),
         #[cfg(feature = "db")]
+        Some("data-health") => dbcmd::data_health(&args[1..]),
+        #[cfg(feature = "db")]
         Some("db-maintain") => dbcmd::maintain(&args[1..]),
         #[cfg(feature = "db")]
         Some("officials-load") => officials_db::officials_load(&args[1..]),
@@ -550,6 +558,7 @@ fn main() -> ExitCode {
         Some("db-migrate")
         | Some("db-load")
         | Some("db-status")
+        | Some("data-health")
         | Some("db-maintain")
         | Some("officials-load")
         | Some("official")

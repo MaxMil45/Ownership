@@ -376,6 +376,36 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
 
     check_payload(
+        "/v1/sources",
+        &data_health_json(&oe_store::DataHealth {
+            today: "2026-12-11".into(),
+            checked_at: "2026-12-11T15:00:00Z".into(),
+            sources: vec![oe_store::SourceHealth {
+                key: "form345",
+                label: "Insider trades",
+                rows: 1,
+                earliest: Some("2015-01-02".into()),
+                latest: Some("2026-12-10".into()),
+                loaded_at: Some("2026-12-11T14:00:00Z".into()),
+                expect_days: 4,
+                state: oe_store::Freshness::Current,
+                days_behind: Some(1),
+                detail: Some("latest quarter 2026-06-30".into()),
+                lag: "two business days",
+                coverage: "from 2015",
+            }],
+            builds: vec![oe_store::BuildHealth {
+                key: "events",
+                label: "Events list",
+                built_at: Some("2026-12-11T15:00:00Z".into()),
+                newest_input: Some("2026-12-11T14:00:00Z".into()),
+                outdated: false,
+                command: "oe events-build",
+            }],
+        }),
+    );
+
+    check_payload(
         "/v1/flow",
         &flow_json(
             &[oe_store::FlowDay {

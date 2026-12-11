@@ -113,6 +113,14 @@ Fields:
 - **Auth:** Required. **Cached:** 10 minutes (warmed at startup).
 - **Response (`200`):** `{filings, bulk_filings, transactions, transactions_known_now, form144_notices, schedule13_filings, contest_filings, trading_arrangements, earliest_accepted, latest_accepted, migrations}` (`earliest_accepted` and `latest_accepted` are nullable strings; `migrations` is `string[]`).
 
+### `GET /v1/sources`
+
+- **Auth:** Required. **Cached:** 10 minutes (warmed at startup). Added 2026-12-11 (additive).
+- **Purpose:** Data health: how recent each source is and whether each derived view was built after its newest input. The same figures as `oe data-health`.
+- **Response (`200`):** `{today, checked_at, sources: SourceHealth[], builds: BuildHealth[]}`. `today` is the US Eastern date; `checked_at` is UTC `YYYY-MM-DDTHH:MM:SSZ`.
+  - `SourceHealth`: `{key, label, rows, earliest, latest, loaded_at, expect_days, state, days_behind, detail, lag, coverage}`. `key` is one of `form345`, `form144`, `schedule13`, `proxy`, `item408`, `form13f`, `nport`, `house`, `prices`. `earliest`/`latest` are the US Eastern dates the oldest and newest item became public (nullable); `loaded_at` is when the newest item was loaded (UTC, nullable). `state` is `current` (newest item at most `expect_days` old), `behind`, or `empty`; `days_behind` is a nullable integer. `detail` is a nullable string (for example the latest 13F quarter); `lag` and `coverage` describe the source in words.
+  - `BuildHealth`: `{key, label, built_at, newest_input, outdated, command}`. `key` is `events`, `registry` or `outcomes`; `built_at` and `newest_input` are nullable UTC texts; `outdated` is `true` when the view was built before its newest input was loaded (or never built while there is input); `command` rebuilds it.
+
 ### `GET /v1/flow`
 
 - **Auth:** Required. **Cached:** 10 minutes (warmed at startup).

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { getStatus, loadSettings, SERVED } from "./api";
+import { getSources, getStatus, loadSettings, SERVED } from "./api";
+import { summarize } from "./healthText";
 import { Company } from "./pages/Company";
 import { Fund } from "./pages/Fund";
 import { Congress } from "./pages/Congress";
+import { DataHealth } from "./pages/DataHealth";
 import { Events } from "./pages/Events";
 import { Guide } from "./pages/Guide";
 import { History } from "./pages/History";
@@ -27,6 +29,7 @@ const NAV = [
   { path: "/studies", label: "Studies" },
   { path: "/models", label: "Models" },
   { path: "/review", label: "Review" },
+  { path: "/data", label: "Data health" },
   { path: "/guide", label: "Guide" },
 ];
 
@@ -88,6 +91,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
       "Names the registry could not place on its own, each with the filing that shows it. Nothing is merged by guessing: you pick the right investor or rule one out, copy the line, and the next registry build applies it.",
     terms: ["cik"],
   },
+  "/data": {
+    title: "Data health",
+    intro:
+      "How recent each source is, when it was loaded, what it covers, and whether the views built from it are up to date. Check here before relying on an answer: the app shows only what has been loaded.",
+    terms: ["known_on", "13f"],
+  },
   "/guide": {
     title: "Guide",
     intro: "How to use the app, what it can and cannot tell you, and every word it uses.",
@@ -108,6 +117,8 @@ export function App() {
   const needsToken = !SERVED && !token;
   const path = needsToken ? "/settings" : route.path;
   const status = useAsync((s) => getStatus(s), [token]);
+  const sources = useAsync((s) => getSources(s), [token]);
+  const attention = sources.data ? summarize(sources.data).note : "";
   const head = HEADS[path];
   const known = path === "/" || head !== undefined;
   useEffect(() => {
@@ -151,13 +162,17 @@ export function App() {
         {path !== "/" && path !== "/search" && <SearchBox />}
         <span className="right">
           <a
-            href="#/settings"
-            className="status"
-            title="The data this app shows stays on this computer. Click for settings."
+            href={status.error ? "#/settings" : "#/data"}
+            className={attention ? "status attention" : "status"}
+            title={
+              status.error
+                ? "Click for settings."
+                : "The data this app shows stays on this computer. Click for data health."
+            }
           >
-            <span aria-hidden="true">{status.data ? "● " : status.error ? "○ " : ""}</span>
+            <span aria-hidden="true">{status.data ? (attention ? "▲ " : "● ") : status.error ? "○ " : ""}</span>
             {status.data
-              ? `Data to ${status.data.latest_accepted?.slice(0, 10) ?? "?"}`
+              ? `Data to ${status.data.latest_accepted?.slice(0, 10) ?? "?"}${attention ? ` · ${attention}` : ""}`
               : status.error
                 ? "Not connected"
                 : "Connecting…"}
@@ -179,6 +194,7 @@ export function App() {
         {path === "/studies" && <Studies route={route} />}
         {path === "/models" && <Models />}
         {path === "/review" && <Review route={route} />}
+        {path === "/data" && <DataHealth />}
         {path === "/guide" && <Guide route={route} />}
         {path === "/settings" && <Settings />}
         {!known && <div className="notice">No such page.</div>}

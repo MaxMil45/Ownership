@@ -83,6 +83,52 @@ pub fn status(_args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe data-health`: each source's newest item and whether it is behind, and
+/// each derived view's build time against its newest input.
+pub fn data_health(args: &[String]) -> Result<(), String> {
+    if let Some(a) = args.first() {
+        return Err(format!("unexpected argument {a:?}"));
+    }
+    let mut client = connect()?;
+    let h = oe_store::data_health(&mut client).map_err(|e| e.to_string())?;
+    println!("today (US Eastern): {}", h.today);
+    for s in &h.sources {
+        let age = match s.days_behind {
+            Some(d) => format!("{d} days old"),
+            None => "-".to_string(),
+        };
+        println!(
+            "{:<8} {:<7} newest {} ({age}, current up to {} days), {} items since {}, loaded {}{}",
+            s.key,
+            s.state.as_str(),
+            s.latest.as_deref().unwrap_or("-"),
+            s.expect_days,
+            s.rows,
+            s.earliest.as_deref().unwrap_or("-"),
+            s.loaded_at.as_deref().unwrap_or("-"),
+            s.detail
+                .as_deref()
+                .map(|d| format!("; {d}"))
+                .unwrap_or_default()
+        );
+    }
+    for b in &h.builds {
+        println!(
+            "{:<8} {} built {}, newest input {}{}",
+            b.key,
+            if b.outdated { "OUTDATED" } else { "ok      " },
+            b.built_at.as_deref().unwrap_or("never"),
+            b.newest_input.as_deref().unwrap_or("-"),
+            if b.outdated {
+                format!(" (run {})", b.command)
+            } else {
+                String::new()
+            }
+        );
+    }
+    Ok(())
+}
+
 #[derive(Debug, PartialEq)]
 pub struct LoadArgs {
     pub folder: PathBuf,

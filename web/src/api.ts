@@ -86,6 +86,39 @@ export interface FlowResponse {
   implausible_rows_left_out: number;
 }
 
+/** One source's freshness (`GET /v1/sources`). */
+export interface SourceHealth {
+  key: string;
+  label: string;
+  rows: number;
+  earliest: string | null;
+  latest: string | null;
+  loaded_at: string | null;
+  expect_days: number;
+  state: "current" | "behind" | "empty";
+  days_behind: number | null;
+  detail: string | null;
+  lag: string;
+  coverage: string;
+}
+
+/** One derived view's build time against its newest input. */
+export interface BuildHealth {
+  key: string;
+  label: string;
+  built_at: string | null;
+  newest_input: string | null;
+  outdated: boolean;
+  command: string;
+}
+
+export interface SourcesResponse {
+  today: string;
+  checked_at: string;
+  sources: SourceHealth[];
+  builds: BuildHealth[];
+}
+
 export interface StatusResponse {
   filings: number;
   bulk_filings: number;
@@ -313,6 +346,7 @@ export const getCounts = (signal?: AbortSignal) =>
   request<CountsResponse>("/events/counts", { signal });
 export const getFlow = (signal?: AbortSignal) => request<FlowResponse>("/flow", { signal });
 export const getStatus = (signal?: AbortSignal) => request<StatusResponse>("/status", { signal });
+export const getSources = (signal?: AbortSignal) => request<SourcesResponse>("/sources", { signal });
 export const getCompany = (cik: number, signal?: AbortSignal) =>
   request<CompanyResponse>(`/company?cik=${encodeURIComponent(String(cik))}`, { signal });
 export const findCompanies = (q: string, signal?: AbortSignal) =>
