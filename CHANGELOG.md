@@ -4,9 +4,18 @@ All notable changes. Dates are when the change was made; versions follow [Semant
 
 ## 0.1.0 (unreleased)
 
-The first public version: insider and activist events from SEC filings, each with its receipts.
+The first public version. Everything on `main` when the tag is made ships in it; the entries below are grouped by when they were added (the first draft of this section was written 2026-11-21, the rest came after it).
 
-### Reading filings
+What it does, in short:
+- **Reads** SEC Forms 3/4/5, 144, Schedule 13D/G, contested-proxy headers, 10-Q/10-K insider-plan tags (Item 408), Form 13F and N-PORT, and House members' periodic transaction reports (typed ones), from the live feeds, the daily indexes and the SEC's quarterly data sets.
+- **Keeps** them in a point-in-time PostgreSQL ledger: when each fact was true and when the public could know it; amendments supersede, never overwrite.
+- **Detects events** with versioned rules (specs in `events/specs/`) and **alerts** to Discord, a JSON webhook or email, each alert with its receipts.
+- **Resolves investors** across forms into one registry with evidence for every link and a review queue for the doubtful ones.
+- **Shows it** in a local web app and browser extension over `oe serve` (`/v1` API, frozen): search, company and investor pages, holders, trades, Congress, history, studies, data health, Then vs. now, and a page for every filing.
+- **Tests claims** with pre-registered evidence studies and research models; none is advice, and none has shown a finding that survives its own checks yet.
+
+
+### Added after the first draft (2026-11-22 to 2026-12-11), newest first
 - **Filing page** (ADR 0017 addendum 1): every receipt in the app opens the filing inside the app first (`#/filing?accession=`; a `↗` beside it still goes to sec.gov): when it became public (acceptance time in US Eastern, with a link to Then vs. now for that day), where the stored copy comes from (source, stored time, SHA-256 fingerprint), amendments both ways with the linker's outcome and reason, each Form 3/4/5 row with the row it replaced or was replaced by field by field, what the filing says for every kind the engine reads (Forms 3/4/5, 144, 13D/G, contests, Item 408, 13F), and the events that cite it. `oe filing <accession>`, `GET /v1/filing`, `oe_store::filing_view`; database test `filing_view_shows_rows_amendments_and_citing_events`. 0.1 to 0.4 s on real filings. Trade chart markers open it too.
 - **Then vs. now** (ADR 0017): a company's insider filings exactly as the public could see them at the end of any past US Eastern day, set against what is known about the same days today. A "Then vs. now" card on the company page (`#/company?cik=&as_of=YYYY-MM-DD`), `oe as-of <cik> <day>` and `GET /v1/company/as-of` list the trades dated on or before the day that were filed after it (longest wait first), the rows public then that a later amendment changed (each field, before and after, with both filings), each insider's holding on the day then and now, and amendments filed later that were not applied (with the linker's reason). `oe_store::as_of` (pure `compare`, 8 unit tests) reads the ledger's `known_at` and `supersedes_id`; a database test checks that filings accepted after the day never change what was public on it, that 23:30 vs. 00:30 US Eastern falls on the right side, and that the answer equals the ledger function `insider_transaction_as_of`. Real example: Knight-Swift (KNX) on 2023-02-10: 272 rows public, then 65 rows corrected by an amendment of 2023-03-21 (one trade had been filed a year early), a sale of 50,000 shares by Kevin Knight on 2023-02-02 that became public on 2023-05-30, and 6 of 22 insider holdings reading differently today. About 0.3 s for the largest companies. Forms 3/4/5 only; events, 13F and 13D/G are not replayed.
 - **Data health** (from an outside review, 2026-12-11: "make freshness, coverage and uncertainty visible"): a new page `#/data` and `oe data-health` show, for each source (Forms 3/4/5, Form 144, 13D/G, proxy contests, Item 408, 13F, N-PORT, House reports, your price file), the US Eastern date its newest item became public, how old that is against how old the source usually is, how many items are loaded since when, when the newest was loaded, how late the source is by law, and what it does not cover; and, for the events list, the investor registry and the history pages, whether they were built before the newest data they read (with the command that rebuilds them). The top bar now links there and says when a source is behind or a view needs rebuilding. New `GET /v1/sources` (additive to `/v1`, cached and warmed up at start; 2.8 s uncached on the real database), `oe_store::sources` (pure `freshness` and `outdated`, tested). First real run: the daily filings stop at 2026-12-04 (the update has not run for a week) and the price file at 2026-11-24.
@@ -73,6 +82,8 @@ The first public version: insider and activist events from SEC filings, each wit
 - Search finds names better: a nickname finds the first name filed ("Tim Cook" finds COOK TIMOTHY D, "Bill Gates" finds GATES WILLIAM H; table in `oe-core::text`); when no one has every word, people with the surname are offered, those whose other words look like the ones typed first ("Jensen Huang" finds HUANG JEN HSUN) and the answer says so; a one-word name lists the first ten matches and how many there are instead of refusing ("Berkshire", "Vanguard"); company search matches anywhere in the name ("Platforms" finds Meta Platforms). `Lookup::TooBroad` is now `Lookup::Many`, and `Lookup::Related` is new.
 - Browser extension, first version (`extension/`, Chrome and Edge, Manifest V3, TypeScript with no runtime packages): toolbar popup, right-click "Look up" on selected text, `oe <name>` in the address bar; results for companies (latest events), people and funds (who they are, latest trade) and members of Congress (latest trades), with source links; buttons open the web app signed in through the new `GET /v1/app-link`. The token stays in local extension storage and goes only to 127.0.0.1 or localhost. Built by `scripts/start.ps1`; CI job `extension`.
 - Web app redesigned around looking things up: one search box on every page and a Search page (companies, members of Congress, people and funds, listed apart), a home page that says what each part answers, an "In short" summary at the top of every profile, a pick-one list when a name matches several people, a title and plain explanation on every page, hover notes on terms, and a Guide page (how to use it, what it cannot tell you, a glossary).
+
+### Reading filings
 - Forms 3/4/5 XML parser with no dependencies, checked on 25 real fixtures (joint filers, amendments, Forms 3 and 5, a filing with no transaction code).
 - Form 144, Schedule 13D/13G, Item 408 (10-Q/10-K Inline XBRL) readers, and contested-proxy SGML headers, each with real fixtures.
 - EDGAR client with the SEC's fair-access rules built in: a named User-Agent and at most 8 requests per second.
@@ -102,7 +113,7 @@ The first public version: insider and activist events from SEC filings, each wit
 - Crate `oe-officials`: reads the House Clerk's yearly disclosure index. `oe house-ptr` downloads House members' periodic transaction reports (PDFs, not yet read), two requests a second, only after the user acknowledges the legal limits on their use (`OE_OFFICIALS_ACK=1`). The GitHub workflow `officials-house.yml` does the same and encrypts its result; `scripts/import-officials-house.ps1` opens it.
 - Members of Congress (names, terms, committees, from the public-domain congress-legislators data set) and every House report in the ledger (migration `0006_officials`), each report linked to its member or held back with the reason: `oe officials-load`, `oe official <name>`.
 
-### Name lookup (ADR 0010)
+### Name lookup, web app and prices (2026-11-24 to 2026-11-27)
 - Forms 3/4/5 now keep each reporting owner's name, director/officer/10%-owner flags and officer title, and the issuer's name and ticker as filed (migration `0007_people`); `scripts/backfill-people.ps1` fills them for the history already loaded.
 - `oe people-index` builds a name index from the ledger (insiders, 13D/G holders, contested-proxy filers, members of Congress); `oe lookup <name>` lists the candidates, never merged, each with roles, latest open-market trades, holdings, contest filings or House reports and their links.
 - `oe serve`: the ledger as a JSON API on 127.0.0.1 only (`/v1/health`, `/v1/lookup`, `/v1/status`, `/v1/flow`), with a token, Host and Origin checks, and no logging of looked-up names; no new dependency.
@@ -124,8 +135,14 @@ The first public version: insider and activist events from SEC filings, each wit
 - `oe events-build` stores every rule's events in the database (migration `0008_event_feed`, rebuilt whole each time); `oe serve` lists them at `/v1/events` with date, rule, ticker, company, amount and text filters, and per-day counts at `/v1/events/counts`.
 
 ### Known limits
-- No email delivery yet; not yet tried with a real Discord channel.
-- Alert delay measured on a few filings only, not over a full trading day.
+- Alert delay: measured over one full trading day on 2026-12-11 (GitHub Actions); the figures are in `docs/release-checklist.md`.
+- Email delivery is checked against a stand-in mail server and a real server's TLS handshake, not yet with a real account; Discord not yet with a real channel.
 - 10-Q/10-K plan terminations come from the next day's index, not live.
-- Bulk-data numbers have two decimals and no time of day; dollar totals leave out implausible amounts as filed (ADR 0008).
+- Bulk-data numbers have two decimals and no time of day (they count as known at 23:59:59 US Eastern of the filing date); dollar totals leave out implausible amounts as filed (ADR 0008).
+- Structured history starts where the SEC's structured data does: Forms 3/4/5 2015 (bulk), contests 2015, Form 144 2023, Item 408 late 2023, 13D/G December 2024; 13F as far back as the data sets loaded.
+- 13F holdings link to a company for 86-88% of their value per quarter; foreign issuers and ETFs link less often.
+- House reports: the 2,462 scanned ones are listed, not read; senators are not covered.
+- "What happened after" needs the user's own price file (Stooq), which is never included or fetched.
+- The extension's right-click menu, `oe` keyword and site permission prompt have not been checked by a person; Firefox is not supported.
+- Released binaries are smoke-tested on Windows, Linux and Apple Silicon; the Intel macOS build is cross-compiled and only checked for its architecture.
 - The licence for published data is not decided yet (ADR 0003); this release publishes code only.

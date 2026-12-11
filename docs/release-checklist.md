@@ -6,8 +6,8 @@ Prepared 2026-11-21. Publishing is done by the maintainer, not by tools.
 
 - [x] `LICENSE` is the official Apache-2.0 text, byte for byte (11,358 bytes, SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`, downloaded from https://www.apache.org/licenses/LICENSE-2.0.txt and checked against the copy shown in a browser). The copyright line is in `NOTICE`.
 - [x] `Cargo.toml`: `repository = "https://github.com/MaxMil45/Ownership"`; `rust-version = "1.88"`, the real minimum (the dependencies need it; it said 1.75).
-- [x] CI runs every project check: format, clippy (with and without the optional features), tests on Linux and Windows, the build without network support, the 13 PostgreSQL tests against a `postgres:16` service, and a check with exactly Rust 1.88.
-- [x] `CHANGELOG.md` describes 0.1.0, with its known limits.
+- [x] CI runs every project check: format, clippy (with and without the optional features), tests on Linux and Windows, the build without network support, the PostgreSQL tests (40 on 2026-12-11) against a `postgres:16` service, a check with exactly Rust 1.88, the Docker image, the web app and extension builds and tests, and `cargo audit` + `npm audit`.
+- [x] `CHANGELOG.md` describes 0.1.0, with its known limits (brought in line with `main` 2026-12-11: a short summary of what ships, later work in its own section, limits rewritten).
 - [x] Real fixtures hold no home addresses: every Form 4 fixture's owner address is a company office or a PO box; the Form 144, 13D/G and proxy fixtures were chosen to name no individual's address.
 - [x] `data/`, `.env` and the database stay out of git (`.gitignore`).
 
@@ -35,4 +35,5 @@ Prepared 2026-11-21. Publishing is done by the maintainer, not by tools.
 ## Not part of this release
 
 - Publishing data: the data licence (ADR 0003) is undecided.
-- Email alerts; database storage of Form 144, 13D/G, proxy and Item 408 events.
+- Scanned House reports (OCR) and senators' reports.
+- Any claim that an event predicts returns: the studies and models found none that survives their checks.
