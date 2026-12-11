@@ -43,6 +43,7 @@ function pages() {
   for (const f of md("studies/specs")) list.push({ src: f, out: `studies/specs/${posix.basename(f, ".md")}.html`, section: "studies" });
   list.push(
     { src: "docs/security-review.md", out: "security.html", section: "Project", nav: "Security review" },
+    { src: "docs/accessibility-check.md", out: "accessibility.html", section: "Project", nav: "Screen-reader check" },
     { src: "ROADMAP.md", out: "roadmap.html", section: "Project", nav: "Roadmap" },
     { src: "CHANGELOG.md", out: "changelog.html", section: "Project", nav: "Changelog" },
     { src: "docs/release-checklist.md", out: "release-checklist.html", section: "Project", nav: "Release checklist" },

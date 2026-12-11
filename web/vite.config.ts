@@ -7,5 +7,6 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   server: { host: "127.0.0.1", port: 5173, strictPort: true },
-  test: { environment: "node" },
+  // styles.css is read as text by contrast.test.ts; Vitest skips CSS otherwise.
+  test: { environment: "node", css: { include: [/styles\.css/] } },
 });

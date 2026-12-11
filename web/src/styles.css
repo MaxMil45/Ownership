@@ -20,6 +20,16 @@
   --buy: #2a78d6;
   --sell: #e34948;
   --error: #b3261e;
+  /* The series and buy/sell colours are for chart marks (3:1). Where one colours
+     TEXT, use its -text form: 4.6:1 or more on the page, on cards and on cards
+     under the wash (checked by contrast.test.ts). */
+  --s1-text: #266cc1;
+  --s2-text: #b04e27;
+  --s3-text: #137b55;
+  --s4-text: #916200;
+  --s6-text: #007f00;
+  --buy-text: #266cc1;
+  --sell-text: #c13e3d;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -28,7 +38,8 @@
     --surface-1: #1a1a19;
     --text-primary: #f0efec;
     --text-secondary: #c3c2b7;
-    --text-muted: #898781;
+    /* #898781 was 4.3:1 on cards under the wash; this is 4.6:1 there, 5.3:1 on cards. */
+    --text-muted: #8f8d87;
     --grid: #2c2c2a;
     --axis: #383835;
     --border: rgba(255, 255, 255, 0.1);
@@ -42,6 +53,13 @@
     --buy: #3987e5;
     --sell: #e66767;
     --error: #f2b8b5;
+    --s1-text: #478fe7;
+    --s2-text: #de6d40;
+    --s3-text: #1ea073;
+    --s4-text: #c98500;
+    --s6-text: #0ea40e;
+    --buy-text: #478fe7;
+    --sell-text: #e66767;
   }
 }
 * {
@@ -512,7 +530,7 @@ button.primary {
 }
 .digest-all {
   font-size: 13px;
-  color: var(--s1);
+  color: var(--s1-text);
   align-self: flex-start;
 }
 .events summary::-webkit-details-marker {
@@ -712,10 +730,10 @@ details.explain p {
   font-weight: 600;
 }
 .buy-text {
-  color: var(--buy);
+  color: var(--buy-text);
 }
 .sell-text {
-  color: var(--sell);
+  color: var(--sell-text);
 }
 details.person-chart {
   margin: 4px 0 12px;
@@ -869,7 +887,7 @@ a.term {
 }
 .section-link {
   font-size: 13px;
-  color: var(--s1);
+  color: var(--s1-text);
   margin-top: 4px;
 }
 .section-heading {
@@ -917,19 +935,19 @@ a.term {
 }
 .tag.kind-insider {
   border-color: var(--s1);
-  color: var(--s1);
+  color: var(--s1-text);
 }
 .tag.kind-holder {
   border-color: var(--s4);
-  color: var(--s4);
+  color: var(--s4-text);
 }
 .tag.kind-official {
   border-color: var(--s3);
-  color: var(--s3);
+  color: var(--s3-text);
 }
 .tag.kind-contest {
   border-color: var(--s6);
-  color: var(--s6);
+  color: var(--s6-text);
 }
 .in-short {
   background: var(--wash);
@@ -1007,10 +1025,10 @@ dl.glossary > div.picked {
   color: var(--text-secondary);
 }
 .chg.buy {
-  color: var(--buy);
+  color: var(--buy-text);
 }
 .chg.sell {
-  color: var(--sell);
+  color: var(--sell-text);
 }
 .qbars {
   display: flex;
@@ -1060,7 +1078,7 @@ ul.moves li:first-child {
 }
 .tag.kind-fund {
   border-color: var(--s2);
-  color: var(--s2);
+  color: var(--s2-text);
 }
 
 ul.srcs {
@@ -1106,9 +1124,9 @@ pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pr
 .history-list li:first-child { padding-top: 0; border-top: none; }
 .history-head { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: baseline; }
 .history-meta { font-size: 0.88em; margin-top: 2px; }
-.tag.action-link { border-color: var(--buy); color: var(--buy); }
+.tag.action-link { border-color: var(--buy); color: var(--buy-text); }
 .tag.action-split { border-style: dashed; }
-.tag.warn { border-color: var(--sell); color: var(--sell); }
+.tag.warn { border-color: var(--sell); color: var(--sell-text); }
 
 /* Investor registry panel (relationships + why these are linked) */
 .investor-panel { margin-top: 1.25rem; padding-top: 0.75rem; border-top: 1px solid var(--grid); }
@@ -1118,15 +1136,15 @@ pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pr
 .rel-group h3 { margin: 0.6rem 0 0.15rem; }
 .rel-blurb { margin: 0 0 0.35rem; font-size: 0.9em; }
 .rel-list { margin: 0.25rem 0 0.35rem; padding-left: 18px; }
-.link-btn { background: none; border: 0; padding: 2px 0; color: var(--accent, var(--s1)); cursor: pointer; font: inherit; font-size: 0.9em; text-decoration: underline; }
+.link-btn { background: none; border: 0; padding: 2px 0; color: var(--s1-text); cursor: pointer; font: inherit; font-size: 0.9em; text-decoration: underline; }
 .why-linked { margin-top: 0.75rem; }
 .why-linked summary { cursor: pointer; font-weight: 600; font-size: 0.95em; }
 .link-evidence { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.5rem; }
 .link-evidence li { padding-top: 0.4rem; border-top: 1px solid var(--grid); }
 .link-evidence li:first-child { padding-top: 0; border-top: none; }
-.tag.tier-A { border-color: var(--s1); color: var(--s1); }
-.tag.tier-B { border-color: var(--s2); color: var(--s2); }
-.tag.tier-R { border-color: var(--buy); color: var(--buy); }
+.tag.tier-A { border-color: var(--s1); color: var(--s1-text); }
+.tag.tier-B { border-color: var(--s2); color: var(--s2-text); }
+.tag.tier-R { border-color: var(--buy); color: var(--buy-text); }
 .tag.tier-S { border-style: dashed; }
 
 .family {
@@ -1250,7 +1268,7 @@ main:focus {
 
 /* Data health */
 .topbar .status.attention {
-  color: var(--sell);
+  color: var(--sell-text);
 }
 table.health tbody th {
   color: var(--text-primary);
@@ -1264,7 +1282,7 @@ table.health tbody th .small {
   font-size: 12px;
 }
 .warn-text {
-  color: var(--sell);
+  color: var(--sell-text);
 }
 @media (max-width: 720px) {
   table.health thead {

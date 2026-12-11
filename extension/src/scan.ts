@@ -60,8 +60,8 @@ const CSS = `
 .line { margin-top: 2px; }
 .last, .note, .warn { margin-top: 4px; color: #52514e; font-size: 12px; }
 .warn { font-style: italic; }
-button { margin-top: 8px; font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #2a78d6;
-  background: #2a78d6; color: #fff; cursor: pointer; }
+button { margin-top: 8px; font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #266cc1;
+  background: #266cc1; color: #fff; cursor: pointer; } /* white on it: 5.3:1 (#2a78d6 was 4.4:1) */
 button:focus-visible { outline: 3px solid #eda100; outline-offset: 2px; }
 .toast { right: 16px; bottom: 16px; padding: 8px 12px; max-width: 300px; }
 @media (prefers-color-scheme: dark) {

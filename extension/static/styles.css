@@ -5,15 +5,23 @@
   --surface: #fcfcfb;
   --text: #0b0b0b;
   --text-2: #52514e;
-  --muted: #898781;
+  /* Same as the web app: #898781 was 3.4:1 on the page. */
+  --muted: #6b6a65;
   --grid: #e1e0d9;
   --border: rgba(11, 11, 11, 0.1);
   --wash: rgba(11, 11, 11, 0.04);
   --s1: #2a78d6;
+  --s2: #eb6834;
   --s3: #1baf7a;
   --s4: #eda100;
   --s6: #008300;
   --error: #b3261e;
+  /* Chart colours used as text use these (4.6:1 or more; contrast.test.ts). */
+  --s1-text: #266cc1;
+  --s2-text: #b04e27;
+  --s3-text: #137b55;
+  --s4-text: #916200;
+  --s6-text: #007f00;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -22,15 +30,21 @@
     --surface: #1a1a19;
     --text: #f0efec;
     --text-2: #c3c2b7;
-    --muted: #898781;
+    --muted: #8f8d87;
     --grid: #2c2c2a;
     --border: rgba(255, 255, 255, 0.1);
     --wash: rgba(255, 255, 255, 0.05);
     --s1: #3987e5;
+    --s2: #d95926;
     --s3: #199e70;
     --s4: #c98500;
     --s6: #0ca30c;
     --error: #f2b8b5;
+    --s1-text: #478fe7;
+    --s2-text: #de6d40;
+    --s3-text: #1ea073;
+    --s4-text: #c98500;
+    --s6-text: #0ea40e;
   }
 }
 * {
@@ -180,23 +194,23 @@ h2 {
   font-size: 11px;
 }
 .kind-insider {
-  color: var(--s1);
+  color: var(--s1-text);
   border-color: var(--s1);
 }
 .kind-holder {
-  color: var(--s4);
+  color: var(--s4-text);
   border-color: var(--s4);
 }
 .kind-official {
-  color: var(--s3);
+  color: var(--s3-text);
   border-color: var(--s3);
 }
 .kind-contest {
-  color: var(--s6);
+  color: var(--s6-text);
   border-color: var(--s6);
 }
 a {
-  color: var(--s1);
+  color: var(--s1-text);
 }
 .notice,
 .error {
@@ -216,8 +230,8 @@ code {
   border-radius: 4px;
 }
 .kind-fund {
-  color: #eb6834;
-  border-color: #eb6834;
+  color: var(--s2-text);
+  border-color: var(--s2);
 }
 .stakes {
   margin-top: 6px;

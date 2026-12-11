@@ -40,6 +40,7 @@ says so.
 | M6 | Try email with a real account: set `OE_SMTP_URL` (an app password), `OE_ALERT_EMAIL_FROM`, `OE_ALERT_EMAIL_TO`, run `oe alerts --dry-run`, then `oe alerts --max-age 1` and `oe digest --to email` (`docs/how-to-run.md`, section 3b). | The TLS handshake is checked against a real server, but a login and delivery need your account. |
 | M7 | DONE 2026-12-11: full backup 304 s / 4.6 GB, restore + compare 774 s, every row count equal (`docs/how-to-run.md`). When no update or load is running: `.\scripts\backup.ps1`, then `.\scripts\restore.ps1 -From <file> -Compare`; send the two times and sizes so they go into `docs/how-to-run.md` ("Size and backups"). | The scripts are checked on a small database only; a backup must not run beside `update.ps1`. |
 estore.ps1 -From <file> -Compare`; send the two times and sizes so they go into `docs/how-to-run.md` ("Size and backups"). | The scripts are checked on a small database only; a backup must not run beside `update.ps1`. |
+| M8 | Run the 10-step screen-reader check in `docs/accessibility-check.md` (Narrator: Ctrl+Windows+Enter; about 20 minutes) and send the results table. | Contrast, labels and keyboard focus are checked by tests; whether the app makes sense when heard needs a person. |
 | M5 | After M1 and task 3: tag v0.1.0 (`docs/release-checklist.md`, "Releasing"). | Releasing is the maintainer's. |
 
 ---
@@ -171,7 +172,9 @@ Result: `docs/guide/` (home, install, first run, daily use) + `scripts/docs-site
 - Then follow it yourself on a clean folder (fresh clone, empty database) and fix every step that
   does not work as written. Record the time from clone to a working app.
 
-## 7. Accessibility leftovers
+## 7. Accessibility leftovers - DONE 2026-12-11 (the screen-reader run itself is M8)
+
+Result: every text colour measured in both themes on the page, cards and cards under the wash. 16 pairs failed (14 light: the chart colours used as text, 3.0-4.3:1; 2 dark), plus the dark muted grey under the wash (4.27:1) and in the extension the old light muted grey (3.4:1), a hard-coded orange (3.04:1) and the page card's button (4.42:1). Fixed with `--s1-text`...`--sell-text` tokens (charts keep their colours), dark `--text-muted` #8f8d87, extension tokens to match. Kept fixed by `web/src/contrast.test.ts` and `extension/src/contrast.test.ts` (tokens read from the stylesheets; every `color:` rule must use a text token). Script for the person: `docs/accessibility-check.md` (10 steps, Narrator or NVDA).
 
 - Dark-theme contrast: measure every text/background pair in `web/src` tokens (WCAG AA, 4.5:1 for
   text) and fix failures.
