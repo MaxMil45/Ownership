@@ -323,7 +323,50 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
         }
         index.names.insert(key, cik);
     }
+    // Former names (`issuer_alias`, `oe aliases`): a 13F filed under an old
+    // name still links. Never overrides a current name; a former name shared
+    // by two companies is ambiguous.
+    let known: HashSet<i64> = form_ciks
+        .iter()
+        .copied()
+        .chain(index.sec_only.iter().copied())
+        .collect();
+    let aliases: Vec<(i64, String)> = client
+        .query("SELECT cik, name FROM issuer_alias", &[])?
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    add_alias_keys(&mut index.names, &aliases, &known, &trusts);
     Ok(index)
+}
+
+/// Add former-name keys to `names` (see [`issuer_name_index`]).
+pub fn add_alias_keys(
+    names: &mut HashMap<String, Option<i64>>,
+    aliases: &[(i64, String)],
+    known: &HashSet<i64>,
+    trusts: &HashSet<i64>,
+) {
+    let current: HashSet<String> = names.keys().cloned().collect();
+    let mut added: HashMap<String, Option<i64>> = HashMap::new();
+    for (cik, name) in aliases {
+        if trusts.contains(cik) || !known.contains(cik) {
+            continue;
+        }
+        let key = issuer_key(name);
+        if key.len() < 2 || current.contains(&key) {
+            continue;
+        }
+        added
+            .entry(key)
+            .and_modify(|v| {
+                if *v != Some(*cik) {
+                    *v = None;
+                }
+            })
+            .or_insert(Some(*cik));
+    }
+    names.extend(added);
 }
 
 /// One CUSIP issuer's names: (issuer part, names written in all, each
@@ -1403,6 +1446,29 @@ pub fn company_holders(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn former_names_link_without_overriding_current_ones() {
+        let mut names: HashMap<String, Option<i64>> = HashMap::new();
+        names.insert(issuer_key("Meta Platforms Inc"), Some(1));
+        names.insert(issuer_key("Current Name Corp"), Some(2));
+        let known: HashSet<i64> = [1, 2, 3, 4].into_iter().collect();
+        let trusts: HashSet<i64> = [4].into_iter().collect();
+        let aliases = vec![
+            (1, "Facebook Inc".to_string()),
+            (3, "Current Name Corp".to_string()), // current name of 2: kept
+            (1, "Shared Old Name Inc".to_string()),
+            (3, "Shared Old Name Inc".to_string()), // two companies: ambiguous
+            (4, "Trust Old Name".to_string()),      // trust: skipped
+            (9, "Unknown Old Name".to_string()),    // not a known company
+        ];
+        add_alias_keys(&mut names, &aliases, &known, &trusts);
+        assert_eq!(names[&issuer_key("Facebook Inc")], Some(1));
+        assert_eq!(names[&issuer_key("Current Name Corp")], Some(2));
+        assert_eq!(names[&issuer_key("Shared Old Name Inc")], None);
+        assert!(!names.contains_key(&issuer_key("Trust Old Name")));
+        assert!(!names.contains_key(&issuer_key("Unknown Old Name")));
+    }
 
     fn holding(cusip: &str, name: &str) -> Holding {
         Holding {
