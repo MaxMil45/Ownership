@@ -73,6 +73,9 @@ then run `__runScan()` in the page's console.
 
 ## Checklist for loading it in Chrome or Edge (maintainer)
 
+**Checked 2026-12-11 in a real Microsoft Edge 158** (headless, the unpacked `dist` loaded through the DevTools `Extensions.loadUnpacked`, against the real database): the extension loads and its background worker runs; the options page saves the token ("Saved. Connected: 2,638,349 filings"); the popup finds Elon Musk; the scan (what the popup button runs) underlined 11 items on the invented news page (7 names, 4 tickers) and left the text box alone, with the message "11 underlined (7 names, 4 tickers)"; keyboard focus on a mark shows the card, Escape hides it; **Open profile** opened the app on Musk's profile signed in; a second scan removed every mark. **Not checked** (they need a person at the screen): the right-click menu, the `oe` address-bar keyword, the popup window itself (it was opened as a page), and step 5 (the site permission prompt). Note: Chrome and Edge no longer accept `--load-extension` on the command line; load it by hand (`chrome://extensions`, Developer mode, Load unpacked).
+
+
 1. Load `extension\dist`, paste the token in the options, **Check and save**.
 2. Popup: type `Elon Musk`, see a result. Right-click a selected name: a results tab opens. Address bar: `oe Nancy Pelosi`.
 3. Open any news page that names public figures, click the toolbar icon, then **Find people and companies on this page**: marks appear and a message shows how many. Tab to a mark: the card shows; Escape closes it; **Open profile** opens the app signed in.
