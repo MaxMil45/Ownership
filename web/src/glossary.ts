@@ -185,6 +185,17 @@ export const GLOSSARY: GlossaryEntry[] = [
       "nothing is measured with knowledge nobody had yet.",
   },
   {
+    id: "then_now",
+    term: "Then vs. now",
+    group: "reading",
+    short: "A company's insider filings as the public could see them at the end of a past day, against what is known today.",
+    long:
+      "Trades are often reported late, and amendments correct earlier reports weeks later. The ledger keeps every " +
+      "version with the moment it became public, so the company page can show a past day exactly as it looked " +
+      "then, and list what was filed late, what was corrected (field by field) and whose holdings read " +
+      "differently with hindsight. Anything measured with today's corrected history uses knowledge nobody had then.",
+  },
+  {
     id: "open_market",
     term: "Open-market trade",
     group: "reading",

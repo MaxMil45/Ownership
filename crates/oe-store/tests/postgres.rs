@@ -4749,3 +4749,106 @@ fn bankruptcy_inputs_load_once_and_read_only_what_was_public() {
     }
     s.finish();
 }
+
+/// Then vs. now (`oe_store::company_as_of`): filings accepted after the end of
+/// the day never change what was public on it; they show up only as late
+/// filings, corrections and changed holdings.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn as_of_view_is_unchanged_by_filings_accepted_after_the_day() {
+    let mut s = Scratch::new("as_of");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    let file = |c: &mut Client, acc: &str, form: &str, accepted_et: &str| {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+             VALUES ($1, $2, 10, ($3::text::timestamp AT TIME ZONE 'America/New_York'), 'https://www.sec.gov/', 'x')",
+            &[&acc, &form, &accepted_et],
+        )
+        .unwrap();
+    };
+    let trade = |c: &mut Client,
+                 acc: &str,
+                 date: &str,
+                 shares: f64,
+                 after: f64,
+                 supersedes: Option<i64>|
+     -> i64 {
+        c.query_one(
+            "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik,
+                 is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                 acquired_disposed, shares_after, direct_indirect, supersedes_id)
+             SELECT $1, 0, 99, 10, false, $2::text::date, f.accepted_at, 'P', $3::float8::numeric,
+                    10, 'A', $4::float8::numeric, 'D', $5
+             FROM filing f WHERE f.accession = $1
+             RETURNING id",
+            &[&acc, &date, &shares, &after, &supersedes],
+        )
+        .unwrap()
+        .get(0)
+    };
+    // Public before the day ends (US Eastern), one of them at 23:30 on the day.
+    file(c, "0000000010-26-000001", "4", "2026-02-02 15:00:00");
+    let original = trade(c, "0000000010-26-000001", "2026-01-30", 100.0, 1000.0, None);
+    file(c, "0000000010-26-000002", "4", "2026-02-10 23:30:00");
+    trade(c, "0000000010-26-000002", "2026-02-09", 10.0, 1010.0, None);
+    // Half an hour after the day ends: not public on it.
+    file(c, "0000000010-26-000003", "4", "2026-02-11 00:30:00");
+    trade(c, "0000000010-26-000003", "2026-02-10", 5.0, 1015.0, None);
+
+    let day = "2026-02-10";
+    let before = oe_store::company_as_of(c, 99, day).unwrap().unwrap();
+    let ids = |v: &oe_store::CompanyAsOf| -> Vec<i64> {
+        let mut x: Vec<i64> = v.then_rows.iter().map(|r| r.id).collect();
+        x.sort();
+        x
+    };
+    assert_eq!(before.then_total, 2);
+    assert_eq!(before.cutoff, "2026-02-11T05:00:00Z");
+    // The same rows as the ledger's own point-in-time function.
+    let mut by_function: Vec<i64> = c
+        .query(
+            "SELECT id FROM insider_transaction_as_of('2026-02-11T05:00:00Z') WHERE issuer_cik = 99
+               AND transaction_date <= '2026-02-10'",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    by_function.sort();
+    assert_eq!(ids(&before), by_function);
+    assert_eq!(before.late_total, 1, "the 00:30 filing is late");
+
+    // Later: an amendment correcting the first trade, and a trade filed weeks late.
+    file(c, "0000000010-26-000004", "4/A", "2026-02-20 10:00:00");
+    trade(
+        c,
+        "0000000010-26-000004",
+        "2026-01-30",
+        120.0,
+        1020.0,
+        Some(original),
+    );
+    file(c, "0000000010-26-000005", "4", "2026-03-01 10:00:00");
+    trade(c, "0000000010-26-000005", "2026-02-05", 500.0, 1520.0, None);
+
+    let after = oe_store::company_as_of(c, 99, day).unwrap().unwrap();
+    assert_eq!(after.then_rows, before.then_rows, "the past did not change");
+    assert_eq!(after.late_total, 2);
+    assert_eq!(after.corrections_total, 1);
+    let k = &after.comparison.corrections[0];
+    assert_eq!(k.before.id, original);
+    assert_eq!(k.changed, vec!["shares", "shares_after"]);
+    assert_eq!(k.after.receipt.known_on, "2026-02-20");
+    // The holding on the day: 1010 as the public saw it, 1015 today (the
+    // 00:30 trade dated 2026-02-10 is the latest row dated on or before it).
+    let h = &after.comparison.holdings[0];
+    assert_eq!(h.then.as_ref().unwrap().shares, 1010.0);
+    assert_eq!(h.now.as_ref().unwrap().shares, 1015.0);
+    // A day after today is refused.
+    assert!(oe_store::company_as_of(c, 99, "2999-01-01")
+        .unwrap()
+        .is_none());
+    s.finish();
+}

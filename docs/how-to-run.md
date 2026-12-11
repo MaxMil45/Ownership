@@ -179,6 +179,7 @@ It reads the transactions in every typed report (owner: the member, spouse, join
 & $oe db-load data/form4              # load Form 4 filings (safe to repeat)
 & $oe db-status                       # counts
 & $oe data-health                     # how recent each source is; views to rebuild
+& $oe as-of 1492691 2023-02-10        # a company as the public saw it that day, and what changed since
 ```
 
 `db-load` takes any folder `oe` downloads into: Forms 3/4/5, Form 144, Schedule 13D/G, contested-proxy headers and 10-Q/10-K pages (each file is recognised by what it is), so `& $oe db-load data` loads everything; ADR 0009 lists what is stored (no street addresses, no CUSIPs). For Forms 3/4/5, after each batch, amendments are linked to the report they amend (ADR 0005); `db-status` shows how many were loaded, held back (not a full restatement), ambiguous, or are still waiting because the report they amend is not loaded yet. A waiting amendment is tried again on every load.
@@ -416,6 +417,7 @@ serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), f
 | `POST /v1/match` | `{"names":[...],"tickers":[...]}` found on a web page: `{"people":[{text, card}],"companies":[...]}` for the ones with exactly one clear match (the extension's "find on this page"; body up to 64 KB, never logged) |
 | `GET /v1/app-link` | `{"login":"/login?code=..."}`: this run's login link, for the browser extension to open the app signed in (404 with `--no-app`) |
 | `POST /v1/lookup` with `{"name": "elon musk"}` (`Content-Type: application/json`) | what `oe lookup` shows, as JSON: candidates with roles, trades, holdings, contest filings, House reports and every receipt (about 0.05 to 0.1 s) |
+| `GET /v1/company/as-of?cik=1492691&date=2023-02-10` | what `oe as-of` shows: then vs. now for one company and day (about 0.1 to 0.3 s) |
 | `GET /v1/sources` | what `oe data-health` shows (kept 10 minutes; about 3 s the first time) |
 | `GET /v1/status` | what `oe db-status` counts (kept 10 minutes; about 3 s the first time) |
 | `GET /v1/flow` | insider open-market buying and selling per day since 2006, as on the dashboard (kept 10 minutes; about 4 s the first time) |

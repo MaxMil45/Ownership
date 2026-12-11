@@ -375,6 +375,77 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         }),
     );
 
+    {
+        let receipt = oe_store::Receipt {
+            accession: "0000000010-26-000001".into(),
+            url: "https://www.sec.gov/Archives/edgar/data/10/000000001026000001/".into(),
+            known_on: "2026-02-02".into(),
+            filing_date_only: false,
+        };
+        let row = oe_store::AsOfRow {
+            id: 1,
+            accession: "0000000010-26-000001".into(),
+            row_in_filing: 0,
+            owner_cik: 10,
+            owner_name: Some("Doe Jane".into()),
+            derivative: false,
+            transaction_date: "2026-01-30".into(),
+            code: "P".into(),
+            shares: Some(100.0),
+            price: Some(10.0),
+            acquired_disposed: Some("A".into()),
+            shares_after: Some(1000.0),
+            direct_indirect: Some("D".into()),
+            form_type: "4".into(),
+            known_at: "2026-02-02T20:00:00Z".into(),
+            supersedes_id: None,
+            receipt: receipt.clone(),
+        };
+        let point = oe_store::HoldingPoint {
+            shares: 1000.0,
+            transaction_date: "2026-01-30".into(),
+            receipt: receipt.clone(),
+        };
+        check_payload(
+            "/v1/company/as-of",
+            &as_of_json(&oe_store::CompanyAsOf {
+                issuer_cik: 99,
+                as_of: "2026-02-10".into(),
+                window_from: "2025-02-11".into(),
+                cutoff: "2026-02-11T05:00:00Z".into(),
+                then_total: 1,
+                then_rows: vec![row.clone()],
+                late_total: 1,
+                corrections_total: 1,
+                holdings_total: 1,
+                comparison: oe_store::Comparison {
+                    late: vec![row.clone()],
+                    corrections: vec![oe_store::AsOfCorrection {
+                        before: row.clone(),
+                        after: row.clone(),
+                        changed: vec!["shares"],
+                    }],
+                    restated_unchanged: 0,
+                    holdings: vec![oe_store::HoldingChange {
+                        owner_cik: 10,
+                        owner_name: Some("Doe Jane".into()),
+                        direct_indirect: Some("D".into()),
+                        then: Some(point.clone()),
+                        now: Some(point),
+                    }],
+                    holdings_same: 0,
+                },
+                held_back_total: 1,
+                held_back: vec![oe_store::HeldBack {
+                    amendment: receipt,
+                    original_accession: Some("0000000010-26-000001".into()),
+                    outcome: "held_back".into(),
+                    reason: "does not restate the report".into(),
+                }],
+            }),
+        );
+    }
+
     check_payload(
         "/v1/sources",
         &data_health_json(&oe_store::DataHealth {

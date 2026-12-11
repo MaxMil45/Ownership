@@ -12,6 +12,7 @@
 //! which keeps the core crates dependency-free (ADR 0001, ADR 0004).
 
 pub mod amend;
+pub mod as_of;
 pub mod changes;
 pub mod company;
 pub mod db;
@@ -48,6 +49,10 @@ pub mod study;
 pub mod study_read;
 
 pub use amend::{compare, RowShape, Verdict};
+pub use as_of::{
+    company_as_of, AsOfRow, CompanyAsOf, Comparison, Correction as AsOfCorrection, HeldBack,
+    HoldingChange, HoldingPoint,
+};
 pub use changes::{
     changes_from_rows, company_changes, company_changes_with, family_roots, group_families, Mover,
     QuarterChange, TOP_MOVERS,

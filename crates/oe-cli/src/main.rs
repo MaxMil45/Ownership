@@ -394,6 +394,13 @@ USAGE:
     oe db-status
         Counts what the ledger holds. Needs DATABASE_URL.
 
+    oe as-of <company CIK> <YYYY-MM-DD>
+        Then vs. now: the company's insider trades of the year up to that day as the public
+        could see them at the end of the day (US Eastern), and what is known about the same
+        days today: trades filed after the day, rows corrected by later amendments (each
+        changed field), each insider's holding on the day then and now, and amendments filed
+        later that were not applied (with the reason). Needs DATABASE_URL.
+
     oe data-health
         For each source (Forms 3/4/5, 144, 13D/G, contests, Item 408, 13F, N-PORT, House
         reports, your prices): the newest item, how old it is, whether that is behind, and
@@ -492,6 +499,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("data-health") => dbcmd::data_health(&args[1..]),
         #[cfg(feature = "db")]
+        Some("as-of") => dbcmd::as_of(&args[1..]),
+        #[cfg(feature = "db")]
         Some("db-maintain") => dbcmd::maintain(&args[1..]),
         #[cfg(feature = "db")]
         Some("officials-load") => officials_db::officials_load(&args[1..]),
@@ -559,6 +568,7 @@ fn main() -> ExitCode {
         | Some("db-load")
         | Some("db-status")
         | Some("data-health")
+        | Some("as-of")
         | Some("db-maintain")
         | Some("officials-load")
         | Some("official")

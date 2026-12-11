@@ -922,6 +922,113 @@ pub(crate) fn status_json(s: oe_store::Status) -> String {
     )
 }
 
+fn opt_num(v: Option<f64>) -> String {
+    json_number(v)
+}
+
+fn as_of_row_json(r: &oe_store::AsOfRow) -> String {
+    format!(
+        "{{\"id\":{},\"accession\":{},\"row\":{},\"owner_cik\":{},\"owner_name\":{},\"derivative\":{},\"transaction_date\":{},\"code\":{},\"shares\":{},\"price\":{},\"acquired_disposed\":{},\"shares_after\":{},\"direct_indirect\":{},\"form_type\":{},\"known_at\":{},\"receipt\":{}}}",
+        r.id,
+        json_string(&r.accession),
+        r.row_in_filing,
+        r.owner_cik,
+        opt_str(r.owner_name.as_deref()),
+        r.derivative,
+        json_string(&r.transaction_date),
+        json_string(&r.code),
+        opt_num(r.shares),
+        opt_num(r.price),
+        opt_str(r.acquired_disposed.as_deref()),
+        opt_num(r.shares_after),
+        opt_str(r.direct_indirect.as_deref()),
+        json_string(&r.form_type),
+        json_string(&r.known_at),
+        receipt_json(&r.receipt)
+    )
+}
+
+fn holding_point_json(p: Option<&oe_store::HoldingPoint>) -> String {
+    p.map_or("null".into(), |p| {
+        format!(
+            "{{\"shares\":{},\"transaction_date\":{},\"receipt\":{}}}",
+            json_number(Some(p.shares)),
+            json_string(&p.transaction_date),
+            receipt_json(&p.receipt)
+        )
+    })
+}
+
+pub(crate) fn as_of_json(v: &oe_store::CompanyAsOf) -> String {
+    let rows = |rs: &[oe_store::AsOfRow]| -> String {
+        rs.iter().map(as_of_row_json).collect::<Vec<_>>().join(",")
+    };
+    let c = &v.comparison;
+    let corrections: Vec<String> = c
+        .corrections
+        .iter()
+        .map(|k| {
+            format!(
+                "{{\"before\":{},\"after\":{},\"changed\":[{}]}}",
+                as_of_row_json(&k.before),
+                as_of_row_json(&k.after),
+                k.changed
+                    .iter()
+                    .map(|f| json_string(f))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        })
+        .collect();
+    let holdings: Vec<String> = c
+        .holdings
+        .iter()
+        .map(|h| {
+            format!(
+                "{{\"owner_cik\":{},\"owner_name\":{},\"direct_indirect\":{},\"then\":{},\"now\":{}}}",
+                h.owner_cik,
+                opt_str(h.owner_name.as_deref()),
+                opt_str(h.direct_indirect.as_deref()),
+                holding_point_json(h.then.as_ref()),
+                holding_point_json(h.now.as_ref())
+            )
+        })
+        .collect();
+    let held_back: Vec<String> = v
+        .held_back
+        .iter()
+        .map(|b| {
+            format!(
+                "{{\"amendment\":{},\"original_accession\":{},\"outcome\":{},\"reason\":{}}}",
+                receipt_json(&b.amendment),
+                opt_str(b.original_accession.as_deref()),
+                json_string(&b.outcome),
+                json_string(&b.reason)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"cik\":{},\"as_of\":{},\"window_from\":{},\"cutoff\":{},\"then_total\":{},\"then\":[{}],\"late_total\":{},\"late\":[{}],\"corrections_total\":{},\"corrections\":[{}],\"restated_unchanged\":{},\"holdings_total\":{},\"holdings\":[{}],\"holdings_same\":{},\"held_back_total\":{},\"held_back\":[{}],\"list_cap\":{}}}",
+        v.issuer_cik,
+        json_string(&v.as_of),
+        json_string(&v.window_from),
+        json_string(&v.cutoff),
+        v.then_total,
+        rows(&v.then_rows),
+        v.late_total,
+        rows(&c.late),
+        v.corrections_total,
+        corrections.join(","),
+        c.restated_unchanged,
+        v.holdings_total,
+        holdings.join(","),
+        c.holdings_same,
+        v.held_back_total,
+        held_back.join(","),
+        oe_store::as_of::LIST_CAP
+    )
+}
+
 pub(crate) fn data_health_json(h: &oe_store::DataHealth) -> String {
     let sources: Vec<String> = h
         .sources

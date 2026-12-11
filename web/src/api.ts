@@ -86,6 +86,59 @@ export interface FlowResponse {
   implausible_rows_left_out: number;
 }
 
+/** One ledger row with its receipt (`GET /v1/company/as-of`). */
+export interface AsOfRow {
+  id: number;
+  accession: string;
+  row: number;
+  owner_cik: number;
+  owner_name: string | null;
+  derivative: boolean;
+  transaction_date: string;
+  code: string;
+  shares: number | null;
+  price: number | null;
+  acquired_disposed: string | null;
+  shares_after: number | null;
+  direct_indirect: string | null;
+  form_type: string;
+  /** SEC acceptance, UTC. */
+  known_at: string;
+  receipt: Receipt;
+}
+
+export interface HoldingPoint {
+  shares: number;
+  transaction_date: string;
+  receipt: Receipt;
+}
+
+export interface AsOfResponse {
+  cik: number;
+  as_of: string;
+  window_from: string;
+  cutoff: string;
+  then_total: number;
+  then: AsOfRow[];
+  late_total: number;
+  late: AsOfRow[];
+  corrections_total: number;
+  corrections: { before: AsOfRow; after: AsOfRow; changed: string[] }[];
+  restated_unchanged: number;
+  holdings_total: number;
+  holdings: {
+    owner_cik: number;
+    owner_name: string | null;
+    direct_indirect: string | null;
+    then: HoldingPoint | null;
+    now: HoldingPoint | null;
+  }[];
+  holdings_same: number;
+  held_back_total: number;
+  held_back: { amendment: Receipt; original_accession: string | null; outcome: string; reason: string }[];
+  list_cap: number;
+}
+
 /** One source's freshness (`GET /v1/sources`). */
 export interface SourceHealth {
   key: string;
@@ -346,6 +399,8 @@ export const getCounts = (signal?: AbortSignal) =>
   request<CountsResponse>("/events/counts", { signal });
 export const getFlow = (signal?: AbortSignal) => request<FlowResponse>("/flow", { signal });
 export const getStatus = (signal?: AbortSignal) => request<StatusResponse>("/status", { signal });
+export const getCompanyAsOf = (cik: number, date: string, signal?: AbortSignal) =>
+  request<AsOfResponse>(`/company/as-of?cik=${cik}&date=${encodeURIComponent(date)}`, { signal });
 export const getSources = (signal?: AbortSignal) => request<SourcesResponse>("/sources", { signal });
 export const getCompany = (cik: number, signal?: AbortSignal) =>
   request<CompanyResponse>(`/company?cik=${encodeURIComponent(String(cik))}`, { signal });

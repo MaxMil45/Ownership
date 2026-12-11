@@ -172,6 +172,19 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Response (`200`):** `{cik, name, ticker, former_names: {name, from, to}[], filings, first_on, last_on, insiders: {owner_cik, name, director, officer, ten_percent_owner, other, titles, first_on, last_on, filings}[], trades: {transaction_date, code, owner_name, shares, price, value, receipt}[], flow: {days: FlowDay[], implausible_rows_left_out}}`.
 - **Errors:** `404` when no company record exists for `cik`.
 
+### `GET /v1/company/as-of`
+
+- **Auth:** Required. Not cached. Added 2026-12-11 (additive).
+- **Purpose:** Then vs. now. The company's Form 3/4/5 rows dated in the year up to `date`, as the public could see them at the end of that US Eastern day (accepted before it, not yet superseded by an amendment accepted before it: the ledger function `insider_transaction_as_of`), set against what is known about the same days today. The same answer as `oe as-of`.
+- **Query parameters:** `cik` (required, positive integer), `date` (required, `YYYY-MM-DD`, 2001-01-01 or later; `400` otherwise, and `400` when it is after today in US Eastern time).
+- **Response (`200`):** `{cik, as_of, window_from, cutoff, then_total, then: AsOfRow[], late_total, late: AsOfRow[], corrections_total, corrections: {before: AsOfRow, after: AsOfRow, changed: string[]}[], restated_unchanged, holdings_total, holdings: {owner_cik, owner_name, direct_indirect, then: HoldingPoint | null, now: HoldingPoint | null}[], holdings_same, held_back_total, held_back: {amendment: Receipt, original_accession, outcome, reason}[], list_cap}`.
+  - `window_from` is the first trade date covered; `cutoff` is the end of the day in US Eastern time written as UTC (`YYYY-MM-DDTHH:MM:SSZ`): rows accepted before it were public then.
+  - `AsOfRow`: `{id, accession, row, owner_cik, owner_name, derivative, transaction_date, code, shares, price, acquired_disposed, shares_after, direct_indirect, form_type, known_at, receipt}`; `known_at` is the SEC acceptance time in UTC (for bulk-loaded filings 23:59:59 US Eastern of the filing date, with `receipt.filing_date_only` true); `owner_name`, `shares`, `price`, `acquired_disposed`, `shares_after`, `direct_indirect` are nullable.
+  - `late`: rows dated on or before the day that became public after it and are not corrections, longest wait first. `corrections`: a version public on the day and the version standing today, with the changed fields (`transaction_date`, `code`, `shares`, `price`, `acquired_disposed`, `shares_after`, `direct_indirect`, `derivative`; numbers within 0.006 count as equal), including rows whose old date lay outside the window. `restated_unchanged` counts rows an amendment repeated with the same values.
+  - `holdings`: each insider's latest non-derivative `shares_after` dated on or before the day, per direct/indirect, then and now; listed only when they differ (`holdings_same` counts the rest). `HoldingPoint`: `{shares, transaction_date, receipt}`.
+  - `held_back`: amendments accepted after the day that the ledger did not apply (`outcome` `held_back` or `ambiguous`) with the linker's `reason`.
+  - Each list holds at most `list_cap` (200) entries; the `*_total` fields count all.
+
 ### `GET /v1/companies`
 
 - **Auth:** Required.

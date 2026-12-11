@@ -83,6 +83,87 @@ pub fn status(_args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe as-of <company CIK> <YYYY-MM-DD>`: the company's insider ledger as
+/// the public could see it at the end of that US Eastern day, and what
+/// hindsight changed.
+pub fn as_of(args: &[String]) -> Result<(), String> {
+    let [cik, day] = args else {
+        return Err("usage: oe as-of <company CIK> <YYYY-MM-DD>".into());
+    };
+    let cik: i64 = cik
+        .parse()
+        .ok()
+        .filter(|c| *c > 0)
+        .ok_or_else(|| format!("not a CIK: {cik:?}"))?;
+    if day.parse::<oe_core::Date>().is_err() || day.len() != 10 {
+        return Err(format!("not a date (YYYY-MM-DD): {day:?}"));
+    }
+    let mut client = connect()?;
+    let started = std::time::Instant::now();
+    let v = oe_store::company_as_of(&mut client, cik, day)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{day} is after today: nothing about it is in the past yet"))?;
+    let c = &v.comparison;
+    println!(
+        "company {cik}, trades dated {} to {}, public before {} (end of {} US Eastern)",
+        v.window_from, v.as_of, v.cutoff, v.as_of
+    );
+    println!("public then: {} rows", v.then_total);
+    println!(
+        "filed after the day: {} rows; corrected later: {} rows ({} more restated with the same values); amendments filed but not applied: {}",
+        v.late_total, v.corrections_total, c.restated_unchanged, v.held_back_total
+    );
+    println!(
+        "holdings on the day that hindsight changes: {} of {} (insider and direct/indirect)",
+        v.holdings_total,
+        v.holdings_total + c.holdings_same
+    );
+    let name = |n: &Option<String>, cik: i64| n.clone().unwrap_or_else(|| format!("CIK {cik}"));
+    for r in c.late.iter().take(10) {
+        println!(
+            "  late: {} {} {} on {}, public {} ({})",
+            name(&r.owner_name, r.owner_cik),
+            r.code,
+            r.shares.map_or("-".into(), |s| format!("{s}")),
+            r.transaction_date,
+            r.receipt.known_on,
+            r.accession
+        );
+    }
+    for k in c.corrections.iter().take(10) {
+        println!(
+            "  corrected: {} row {} of {} -> {} ({}), changed {}",
+            name(&k.before.owner_name, k.before.owner_cik),
+            k.before.row_in_filing,
+            k.before.accession,
+            k.after.accession,
+            k.after.receipt.known_on,
+            k.changed.join(", ")
+        );
+    }
+    for h in c.holdings.iter().take(10) {
+        let shares = |p: &Option<oe_store::HoldingPoint>| {
+            p.as_ref()
+                .map_or("-".to_string(), |p| format!("{}", p.shares))
+        };
+        println!(
+            "  holding: {} ({}) then {} now {}",
+            name(&h.owner_name, h.owner_cik),
+            h.direct_indirect.as_deref().unwrap_or("?"),
+            shares(&h.then),
+            shares(&h.now)
+        );
+    }
+    for b in v.held_back.iter().take(5) {
+        println!(
+            "  not applied: {} ({}), {}: {}",
+            b.amendment.accession, b.amendment.known_on, b.outcome, b.reason
+        );
+    }
+    eprintln!("worked out in {:.2} s", started.elapsed().as_secs_f64());
+    Ok(())
+}
+
 /// `oe data-health`: each source's newest item and whether it is behind, and
 /// each derived view's build time against its newest input.
 pub fn data_health(args: &[String]) -> Result<(), String> {

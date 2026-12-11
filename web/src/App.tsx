@@ -54,8 +54,8 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
   "/company": {
     title: "Companies",
     intro:
-      "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events.",
-    terms: ["insider", "open_market", "form4", "13f", "ptr"],
+      "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events. Then vs. now replays its insider filings as they stood on any past day.",
+    terms: ["insider", "open_market", "form4", "13f", "ptr", "then_now"],
   },
   "/fund": {
     title: "Fund",

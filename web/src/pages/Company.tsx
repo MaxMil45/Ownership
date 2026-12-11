@@ -10,6 +10,7 @@ import { TradeChart } from "../TradeChart";
 import { EventList } from "../EventList";
 import { CompanyHolders } from "../Holdings";
 import { CompanyFunds } from "../FundsHolding";
+import { AsOfPanel } from "../AsOfPanel";
 import { HolderView } from "../HolderView";
 import { OwnershipOverTime } from "../OwnershipOverTime";
 import { count, money, today } from "../format";
@@ -205,6 +206,12 @@ export function Company({ route }: { route: Route }) {
               </Loaded>
               <TradeExplanations />
             </div>
+
+            <AsOfPanel
+              cik={c.cik}
+              date={route.params.as_of && /^\d{4}-\d{2}-\d{2}$/.test(route.params.as_of) ? route.params.as_of : null}
+              onDate={(d) => navigate("/company", { ...route.params, as_of: d ?? undefined })}
+            />
 
             </>
             )}
