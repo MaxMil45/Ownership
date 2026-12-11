@@ -7,20 +7,28 @@
   .\scripts\start.ps1            # start and open the app
   .\scripts\start.ps1 -Update    # first bring the data up to date (scripts\update.ps1), then start
   .\scripts\start.ps1 -NoBrowser # do not open a browser; open the printed link yourself
+  .\scripts\start.ps1 -Update -Quick  # first run: one day of filings, no fund data sets yet
+  .\scripts\start.ps1 -Port 8731 -Database ownership_try   # a second copy beside the usual one
 
 .NOTES
   - Needs Docker Desktop, Rust (cargo) and Node.js 22.12 or later (Vitest 5).
   - Builds `oe`, the web app and the browser extension only when their sources changed.
-  - The app runs at http://127.0.0.1:8730 on this computer only. Keep this
+  - The app runs at http://127.0.0.1:8730 (or -Port) on this computer only. Keep this
     window open while you use it; Ctrl+C stops it.
   - -Update needs OE_USER_AGENT (see scripts\run-day.ps1), as every download does.
 #>
 [CmdletBinding()]   # an unknown or mistyped switch is refused, not ignored
-param([switch]$Update, [switch]$NoBrowser)
+param(
+    [switch]$Update,
+    [switch]$Quick,        # with -Update: daily filings only (see update.ps1 -Quick)
+    [switch]$NoBrowser,
+    [ValidateRange(1024, 65535)][int]$Port = 8730,
+    [ValidatePattern('^[a-z_][a-z0-9_]{0,62}$')][string]$Database = "ownership"
+)
 $ErrorActionPreference = 'Continue'   # native programs write progress to stderr; each step checks its exit code
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-$env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/ownership"
+$env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/$Database"
 $oe = Join-Path $repo "target\release\oe.exe"
 
 function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
@@ -31,10 +39,12 @@ Need docker "Docker Desktop"; Need cargo "Rust"; Need npm "Node.js"
 $nodeVersion = [version]((node --version) -replace '^v', '')
 if ($nodeVersion -lt [version]'22.12') { Say "Node.js $nodeVersion is too old: install 22.12 or later (https://nodejs.org)"; exit 1 }
 
-# Only one oe serve at a time on the port.
-$serving = Get-CimInstance Win32_Process -Filter "Name = 'oe.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '\sserve(\s|$)' }
-if ($serving) { Say "oe serve is already running (process $($serving[0].ProcessId)). Use that window, or close it first."; exit 1 }
+# Only one program at a time on the port.
+$taken = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($taken) {
+    Say "port $Port is already in use (process $($taken.OwningProcess)), probably by oe serve. Use that window, close it first, or pick another -Port."
+    exit 1
+}
 
 # 1. The database.
 docker info *> $null
@@ -50,10 +60,19 @@ docker-compose -f docker/compose.yaml up -d *> $null
 $t = Get-Date
 do { Start-Sleep 2; docker exec oe-postgres pg_isready -U oe -d ownership *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalSeconds -lt 120)
 if ($LASTEXITCODE -ne 0) { Say "the database did not become ready"; exit 1 }
+if ($Database -ne "ownership") {
+    # Another database in the same server (the name is checked above: letters, digits, _).
+    $exists = docker exec oe-postgres psql -U oe -d ownership -Atc "SELECT 1 FROM pg_database WHERE datname = '$Database'"
+    if ($exists -ne "1") {
+        Say "creating the database $Database"
+        docker exec oe-postgres psql -U oe -d ownership -qc "CREATE DATABASE $Database" *> $null
+        if ($LASTEXITCODE -ne 0) { Say "could not create the database $Database"; exit 1 }
+    }
+}
 
 # 2. Fresh data, if asked (it builds oe itself).
 if ($Update) {
-    & (Join-Path $PSScriptRoot "update.ps1")
+    & (Join-Path $PSScriptRoot "update.ps1") -Database $Database -Quick:$Quick
     if ($LASTEXITCODE -ne 0) { Say "the update did not finish cleanly; starting with the data there is" }
 }
 
@@ -112,7 +131,7 @@ try {
 finally { Pop-Location }
 
 # 5. Serve it and open the browser (signed in by the link oe serve opens).
-$feed = docker exec oe-postgres psql -U oe -d ownership -Atc "SELECT count(*) FROM event_feed" 2>$null
+$feed = docker exec oe-postgres psql -U oe -d $Database -Atc "SELECT count(*) FROM event_feed" 2>$null
 if ($feed -eq "0") { Say "no events yet: run .\scripts\update.ps1 (or & $oe events-build) to fill them" }
-Say "starting the app at http://127.0.0.1:8730 (Ctrl+C stops it)"
-if ($NoBrowser) { & $oe serve } else { & $oe serve --open }
+Say "starting the app at http://127.0.0.1:$Port (Ctrl+C stops it)"
+if ($NoBrowser) { & $oe serve --port $Port } else { & $oe serve --port $Port --open }

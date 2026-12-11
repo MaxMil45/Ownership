@@ -9,6 +9,7 @@
   .\scripts\update.ps1                  # from the last finished day to yesterday (US Eastern)
   .\scripts\update.ps1 -ThroughToday    # also today (the SEC's index for a day appears in the evening)
   .\scripts\update.ps1 -From 2026-11-10 # start from a given day instead
+  .\scripts\update.ps1 -Quick           # daily filings only: skip the quarterly fund data sets
 
 .NOTES
   - Needs OE_USER_AGENT (see run-day.ps1) and Docker Desktop for the database.
@@ -17,17 +18,23 @@
   - Stops if it is already running or if `oe follow` is running (both use the
     SEC's request limit). Safe to stop and run again: saved filings are skipped,
     and the "last finished day" moves forward only when every download worked.
+  - On an empty database with no -From it takes the last weekday only. A run
+    without -Quick also downloads the quarterly 13F and N-PORT data sets that
+    are missing (on the first run about 1 GB and most of an hour); -Quick
+    leaves them for a later run.
   - Does not download House reports (they need your own OE_OFFICIALS_ACK) or the
     SEC's quarterly Form 3/4/5 data sets (`oe bulk-insider` when a new quarter appears).
 #>
 param(
     [string]$From,
-    [switch]$ThroughToday
+    [switch]$ThroughToday,
+    [switch]$Quick,
+    [ValidatePattern('^[a-z_][a-z0-9_]{0,62}$')][string]$Database = "ownership"
 )
 $ErrorActionPreference = 'Continue'   # native programs write progress to stderr; every step checks its exit code
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-$env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/ownership"
+$env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/$Database"
 
 function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 
@@ -86,14 +93,21 @@ try {
 
     # Where to start: -From, else the last finished day, else the newest
     # filing in the database (3 days back, to be safe).
-    $stateFile = Join-Path $stateDir "last-day.txt"
+    # Each database keeps its own place.
+    $stateFile = Join-Path $stateDir $(if ($Database -eq "ownership") { "last-day.txt" } else { "last-day-$Database.txt" })
     if ($From) { $start = [DateTime]::ParseExact($From, "yyyy-MM-dd", $null) }
     elseif (Test-Path $stateFile) { $start = [DateTime]::ParseExact((Get-Content $stateFile -First 1).Trim(), "yyyy-MM-dd", $null).AddDays(1) }
     else {
         $status = & $oe db-status | Out-String
-        if ($status -notmatch 'accepted between .+? and (\d{4}-\d{2}-\d{2})') { throw "cannot tell the newest filing in the database; use -From YYYY-MM-DD" }
-        $start = [DateTime]::ParseExact($Matches[1], "yyyy-MM-dd", $null).AddDays(-3)
-        Say "first run: starting 3 days before the newest filing in the database ($($Matches[1]))"
+        if ($status -match 'accepted between .+? and (\d{4}-\d{2}-\d{2})') {
+            $start = [DateTime]::ParseExact($Matches[1], "yyyy-MM-dd", $null).AddDays(-3)
+            Say "first run: starting 3 days before the newest filing in the database ($($Matches[1]))"
+        } else {
+            # An empty database: one day to start with (the last weekday).
+            $start = $to
+            while ($start.DayOfWeek -in 'Saturday', 'Sunday') { $start = $start.AddDays(-1) }
+            Say "empty database: starting with $($start.ToString('yyyy-MM-dd')) only (use -From for more)"
+        }
     }
     if ($start -gt $to) { Say "already up to date (through $($to.ToString('yyyy-MM-dd')))"; exit 0 }
     $a = $start.ToString("yyyy-MM-dd"); $b = $to.ToString("yyyy-MM-dd")
@@ -150,6 +164,8 @@ try {
     Say "refreshing the SEC's company list"
     & $oe sec-companies | Select-Object -Last 1
     Check-DbStep "sec-companies"
+    if ($Quick) { Say "-Quick: fund data sets (13F, N-PORT, shares outstanding, industry codes) left for a run without -Quick" }
+    else {
     Say "checking for a new Form 13F data set"
     & $oe bulk-13f | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) {
@@ -171,6 +187,7 @@ try {
     Say "industry codes of held companies (fund pages)"
     & $oe sic-codes | Select-Object -Last 1
     Check-DbStep "sic-codes"
+    }
     Say "former company names (search and company pages)"
     & $oe aliases | Select-Object -Last 1
     Check-DbStep "aliases"
@@ -200,7 +217,7 @@ try {
     # 8-K items (company.leadership_change@1) come from the SEC's 1.6 GB bulk
     # submissions.zip: download it again once it is a week old.
     $subs = Join-Path $repo "data\sec\submissions.zip"
-    if (-not (Test-Path $subs) -or (Get-Item $subs).LastWriteTime -lt (Get-Date).AddDays(-7)) {
+    if (-not $Quick -and (-not (Test-Path $subs) -or (Get-Item $subs).LastWriteTime -lt (Get-Date).AddDays(-7))) {
         Say "8-K items (weekly: the SEC's bulk submissions file, 1.6 GB)"
         & $oe sec-filing-items --refresh | Select-Object -Last 2
         Check-DbStep "sec-filing-items"

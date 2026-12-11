@@ -45,7 +45,7 @@ Raw SEC data is free, and parsers already exist ([edgartools](https://github.com
 .\scripts\start.ps1 -Update   # first catch up on every filing since the last run
 ```
 
-See **[docs/how-to-run.md](docs/how-to-run.md)** for the full guide. To try one day from the command line, once Rust is installed and `.env` holds your SEC contact line:
+New here? **[Install](docs/guide/install.md)**, then the **[first run](docs/guide/first-run.md)** (`.\scripts\start.ps1 -Update -Quick`: a fresh copy to a working app on a day of real filings) and **[daily use](docs/guide/daily-use.md)**. Every command is in **[docs/how-to-run.md](docs/how-to-run.md)**. The same pages as a website: `node scripts/docs-site/build.mjs` writes `target/site/`. To try one day from the command line, once Rust is installed and `.env` holds your SEC contact line:
 
 ```powershell
 .\scripts\run-day.ps1 -Date 2026-11-18

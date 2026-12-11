@@ -1,0 +1,60 @@
+# Builds the documentation site (plain HTML from the repository's Markdown,
+# scripts/docs-site/build.mjs, no dependencies) and checks every link.
+# Publishing to GitHub Pages happens only when the maintainer has turned it on:
+# Settings > Pages > Source: GitHub Actions, then the repository variable
+# OE_PAGES = true (Settings > Secrets and variables > Actions > Variables).
+name: Docs site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'events/specs/**'
+      - 'studies/**'
+      - 'extension/README.md'
+      - 'web/src/glossary.ts'
+      - 'ROADMAP.md'
+      - 'CHANGELOG.md'
+      - 'scripts/docs-site/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and check links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Renderer tests
+        run: node --test scripts/docs-site/
+      - name: Build (fails on a broken link)
+        run: node scripts/docs-site/build.mjs --out site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: vars.OE_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
