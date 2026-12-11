@@ -13,6 +13,7 @@ mod dashboard;
 #[cfg(feature = "db")]
 mod dbcmd;
 mod delays;
+mod digest;
 #[cfg(feature = "db")]
 mod distresscmd;
 #[cfg(feature = "db")]
@@ -276,8 +277,9 @@ USAGE:
         Run every event rule over the downloaded folders (default: the data/ folders that
         exist; naming one means only those) and deliver each fresh event (default: known
         in the last 3 days) once. Destinations: OE_DISCORD_WEBHOOK_URL (a Discord webhook)
-        and OE_ALERT_WEBHOOK_URL (any HTTPS endpoint, JSON POST); with neither set, new
-        alerts are printed. Deliveries are logged in data/alerts/sent.tsv. A watchlist
+        and OE_ALERT_WEBHOOK_URL (any HTTPS endpoint, JSON POST), and email (OE_SMTP_URL,
+        OE_ALERT_EMAIL_FROM, OE_ALERT_EMAIL_TO: one message per pass, at most 50 alerts each);
+        with none set, new alerts are printed. Deliveries are logged in data/alerts/sent.tsv. A watchlist
         has lines like `ticker AAPL`, `issuer 320193`, `insider 1494730`, `name Elliott`,
         `rule activist.new_13d@1`. --db lets the cluster-buy rule's routine-trader filter
         (insiders who trade the same month every year) see the PostgreSQL ledger's history,
@@ -285,6 +287,13 @@ USAGE:
         activist.proxy_contest@2 (one alert per contest), insider.planned_sale@2 (the
         seller's earlier Form 144s) and insider.plan_terminated@2 (how long the plan
         lasted) in place of their @1.
+
+    oe digest [<YYYY-MM-DD>] [--to console|email] [--force] [--watchlist <file>] [--db] [--dry-run]
+              [--form4 <dir>] [--form144 <dir>] [--sched13 <dir>] [--proxy <dir>] [--periodic <dir>]
+        One message with every event that became known on that US Eastern day (default
+        today), grouped by kind, watchlist hits first, largest amounts first. --to email
+        sends it through OE_SMTP_URL (once per day; --force sends again), otherwise it is
+        printed. Read the same folders and --db history as `oe alerts`.
 
     oe bulk-insider [--from 2015q1] [--to <quarter>] [--dir data/bulk] [--dry-run] [--no-load] [--offline]
         History of Forms 3/4/5 from the SEC's quarterly Insider Transactions Data Sets: downloads
@@ -414,6 +423,7 @@ fn main() -> ExitCode {
         Some("planned-sales") => planned_sales(&args[1..]),
         Some("cluster-buys") => cluster_buys(&args[1..]),
         Some("alerts") => alerts::alerts(&args[1..]),
+        Some("digest") => digest::digest(&args[1..]),
         Some("dashboard") => dashboard::dashboard(&args[1..]),
         Some("bulk-insider") => bulkcmd::bulk_insider(&args[1..]),
         Some("fetch") => match (args.get(1), args.get(2)) {

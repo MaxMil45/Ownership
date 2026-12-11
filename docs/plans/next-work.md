@@ -37,6 +37,7 @@ says so.
 | M2 | Load `extension/dist` in Chrome or Edge (`chrome://extensions` → Developer mode → Load unpacked) and go through the checklist in task 1. | No one has run the extension in a real browser. |
 | M3 | Spot-check about 20 rows of `registry/gold.tsv` and of `data/review/gate3-worksheet-checked.tsv`. | Gates 2 and 3 are waiting only on this. |
 | M4 | Decide: open the `company.bankruptcy@1` lockbox (yes/no); try `house.scan@2` (yes/no); ADR 0003 data licence; whether to read the Senate eFD terms. | These are the maintainer's decisions. Gate 5 needs ADR 0003. |
+| M6 | Try email with a real account: set `OE_SMTP_URL` (an app password), `OE_ALERT_EMAIL_FROM`, `OE_ALERT_EMAIL_TO`, run `oe alerts --dry-run`, then `oe alerts --max-age 1` and `oe digest --to email` (`docs/how-to-run.md`, section 3b). | The TLS handshake is checked against a real server, but a login and delivery need your account. |
 | M5 | After M1 and task 3: tag v0.1.0 (`docs/release-checklist.md`, "Releasing"). | Releasing is the maintainer's. |
 
 ---
@@ -98,7 +99,7 @@ allows it.
 - A checklist for the maintainer (M2) is in the README: popup lookup, right-click lookup, omnibox
   `oe`, "Find on this page" on a news site, adding one always-on site, removing it.
 
-## 2. Email alerts and a daily digest
+## 2. Email alerts and a daily digest - CODE DONE 2026-12-11, waiting for M6 (real account check)
 
 Phase 1 promises email; Discord and webhooks exist, email does not.
 

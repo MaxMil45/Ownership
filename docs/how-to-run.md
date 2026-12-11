@@ -76,6 +76,18 @@ $env:OE_DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/..."
 
 `OE_ALERT_WEBHOOK_URL` does the same for any service that accepts JSON (Zapier, Make, n8n, your own server); each alert arrives as one JSON object. With a destination set, alerts go there instead of the screen.
 
+**Email.** `oe alerts` and `oe follow --alert` can also send email, with a built-in mail client (no extra program). Set three variables, in the same place as the others:
+
+```powershell
+$env:OE_SMTP_URL = "smtps://you%40example.com:YOUR-APP-PASSWORD@smtp.example.com:465"
+$env:OE_ALERT_EMAIL_FROM = "you@example.com"
+$env:OE_ALERT_EMAIL_TO = "you@example.com, a-friend@example.com"
+```
+
+`smtps://...:465` is TLS from the first byte; `smtp://...:587` starts plain and requires STARTTLS (the password is never sent without TLS to another computer; plain `smtp://` works only to this computer). In the user name and password write `@` as `%40`, `:` as `%3A`, `%` as `%25`. Most providers need an *app password* rather than your normal one (Gmail: Google Account, Security, App passwords; Outlook and others have the same). One email carries every alert chosen in that pass (at most 50 each), with the filings' links; a failed send is tried again on the next run, and `--dry-run` shows what would be emailed. Nothing here prints the URL or password.
+
+`& $oe digest [2026-12-10] --to email` sends one summary of a whole day (default today): every event that became known that US Eastern day, grouped by kind, watchlist hits first, largest amounts first, each with a filing link. Without `--to email` it prints. A day is emailed once; `--force` sends it again. It reads the same folders and `--db` history as `oe alerts` and takes the same `--watchlist`.
+
 To get only the companies and people you care about, make a text file, for example `watchlist.txt`:
 
 ```text

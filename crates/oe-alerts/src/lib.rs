@@ -6,9 +6,13 @@
 //! * [`sent`]: the append-only log of alerts already delivered.
 //! * [`select`]: fresh, watched, not yet sent. Pure.
 //! * [`render`]: plain text (Discord, console) and JSON (webhooks). Pure.
+//! * [`digest`]: one day's alerts grouped into a single readable message. Pure.
+//! * [`mail`]: email over SMTP (the TLS part needs feature `net`).
 //! * `send` (feature `net`): HTTP delivery.
 
 pub mod convert;
+pub mod digest;
+pub mod mail;
 pub mod render;
 pub mod select;
 pub mod sent;

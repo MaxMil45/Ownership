@@ -663,7 +663,9 @@ dependencies = [
  "oe-edgar",
  "oe-events",
  "oe-form144",
+ "rustls",
  "ureq",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

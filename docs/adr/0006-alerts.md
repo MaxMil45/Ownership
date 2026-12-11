@@ -23,5 +23,13 @@ Measured on 2026-11-20 between 10:21 and 10:28 am Eastern (`oe follow`, polling 
 - Form 4 cluster buys can alert about a minute after acceptance: feed delay as measured above, plus the download (one request per filing) and an alert pass (44 ms over 50 filings). Not yet measured over a full day.
 - ~~Form 144, 13D/G, proxy and 10-Q/10-K events come from the daily index, so their alerts are a day late.~~ **Update 2026-11-20:** `oe follow` now polls live feeds for Form 144 (`type=144`), Schedule 13D/13G (`type=SCHEDULE 13`) and the contest forms (`PREC14`, `DEFC14`, `PREN14A`, `PRRN14A`, `DEFN14A`, `DFAN14A`), nine feed requests per poll. Measured in a 9-minute run (15:40 to 15:50 UTC): a Form 4 arrived 86 s and a Form 144 62 s after acceptance, with polls about 40 s apart (30 s pause plus the poll itself). Only 10-Q/10-K plan terminations still wait for the daily index.
 - A cluster buy is announced once, when it first qualifies; insiders who join the window later do not trigger a second alert.
-- No email yet: sending mail needs an SMTP client with TLS, which is a larger dependency decision. A JSON webhook can feed an email service in the meantime.
+- ~~No email yet.~~ **Update 2026-12-11:** email is built in (see the addendum below).
 - Each run rereads the folders. Fine at today's size (about 1,100 files, under a second); the database will replace this once history is loaded.
+
+## Addendum 1 (2026-12-11): email
+
+- **Settings** come from the environment like the webhooks: `OE_SMTP_URL` (`smtps://user:password@host:465`, or `smtp://...:587` with STARTTLS; user name and password percent-encoded), `OE_ALERT_EMAIL_FROM`, `OE_ALERT_EMAIL_TO` (up to 20 addresses). The password never appears in output, logs, errors or `Debug`, and is refused over an unencrypted connection to any computer but this one (a server without STARTTLS is an error, nothing is sent).
+- **No new dependency.** `ureq` already builds `rustls` (ring) and `webpki-roots`; `oe-alerts` names them directly behind its `net` feature. The SMTP conversation itself is `std` only (about 300 lines) and is tested against a stand-in server; without `net` the plain mode to this computer still works.
+- **One message per pass**, at most 50 alerts each (`MAX_PER_EMAIL`), plain text with the receipts, body in base64, subject encoded as RFC 2047 when it is not ASCII. The sent log records each alert for destination `email` only after its message was accepted, so a failure is retried next run. If some recipients are rejected and some accepted, the alerts count as sent and the rejection is reported.
+- **Digest.** `oe digest` arranges one US Eastern day's alerts (`oe_alerts::digest`, pure) and emails it once per day (log line `digest-email`, key `digest|<day>`).
+- **Checked** against a stand-in server and, for TLS and STARTTLS, against a real public mail server (greeting only). A real login and delivery needs the maintainer's account.

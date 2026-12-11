@@ -476,7 +476,7 @@ fn ledger_history(
 }
 
 #[cfg(feature = "db")]
-fn f13_alerts_from_db(
+pub(crate) fn f13_alerts_from_db(
     today: Date,
     max_age_days: i32,
     use_loaded_freshness: bool,
@@ -485,7 +485,7 @@ fn f13_alerts_from_db(
 }
 
 #[cfg(not(feature = "db"))]
-fn f13_alerts_from_db(
+pub(crate) fn f13_alerts_from_db(
     _today: Date,
     _max_age_days: i32,
     _use_loaded_freshness: bool,
@@ -494,7 +494,7 @@ fn f13_alerts_from_db(
 }
 
 #[cfg(feature = "db")]
-fn enrich_with_registry(
+pub(crate) fn enrich_with_registry(
     alerts: &mut [Alert],
     watchlist: Option<&mut Watchlist>,
 ) -> Result<(), String> {
@@ -511,14 +511,14 @@ fn enrich_with_registry(
 }
 
 #[cfg(not(feature = "db"))]
-fn enrich_with_registry(
+pub(crate) fn enrich_with_registry(
     _alerts: &mut [Alert],
     _watchlist: Option<&mut Watchlist>,
 ) -> Result<(), String> {
     Err("this build has no database support; leave out --db".into())
 }
 
-fn read_watchlist(path: &Path) -> Result<Watchlist, String> {
+pub(crate) fn read_watchlist(path: &Path) -> Result<Watchlist, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let w = Watchlist::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     if w.is_empty() {
@@ -580,8 +580,10 @@ pub fn run(args: &AlertArgs) -> Result<RunReport, String> {
     #[cfg(not(feature = "net"))]
     let destinations: Vec<()> = Vec::new();
 
+    let email = oe_alerts::mail::MailConfig::from_env()?;
+
     let mut report = RunReport::default();
-    if destinations.is_empty() {
+    if destinations.is_empty() && email.is_none() {
         deliver_to_console(
             &alerts,
             watchlist.as_ref(),
@@ -633,6 +635,17 @@ pub fn run(args: &AlertArgs) -> Result<RunReport, String> {
             }
         }
     }
+    if let Some(cfg) = &email {
+        deliver_by_email(
+            cfg,
+            &alerts,
+            watchlist.as_ref(),
+            &mut log,
+            today,
+            args,
+            &mut report,
+        )?;
+    }
     if args.dry_run {
         println!("dry run: nothing was sent or recorded");
     }
@@ -647,6 +660,52 @@ fn describe(s: &oe_alerts::select::Skipped, max_age_days: i32) -> String {
     )
 }
 
+/// One email (or a few, 50 alerts at most to each) with everything chosen in
+/// this pass. Each alert is recorded as delivered only when its email was
+/// accepted, so a failure is tried again next run.
+fn deliver_by_email(
+    cfg: &oe_alerts::mail::MailConfig,
+    alerts: &[Alert],
+    watchlist: Option<&Watchlist>,
+    log: &mut SentLog,
+    today: Date,
+    args: &AlertArgs,
+    report: &mut RunReport,
+) -> Result<(), String> {
+    let name = oe_alerts::mail::DESTINATION;
+    let (chosen, skipped) = select(alerts, watchlist, log, name, today, &args.selection);
+    println!(
+        "{name}: {} alert(s) to send ({})",
+        chosen.len(),
+        describe(&skipped, args.selection.max_age_days)
+    );
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    if args.dry_run {
+        for a in &chosen {
+            println!("  would email: {}", a.headline);
+        }
+        return Ok(());
+    }
+    let now = now_unix();
+    let (done, error) = oe_alerts::mail::send_alerts(cfg, &chosen, now);
+    for a in &chosen[..done] {
+        log.record(name, &a.key, &utc_timestamp(now))?;
+        super::delays::record(&args.state, now, name, a)?;
+        report.delivered += 1;
+        println!("  emailed: {}", a.headline);
+    }
+    if let Some(e) = error {
+        report.failed += chosen.len() - done;
+        eprintln!(
+            "  not sent ({e}), will retry next run: {} alert(s)",
+            chosen.len() - done
+        );
+    }
+    Ok(())
+}
+
 fn deliver_to_console(
     alerts: &[Alert],
     watchlist: Option<&Watchlist>,
@@ -657,7 +716,7 @@ fn deliver_to_console(
 ) -> Result<(), String> {
     let (chosen, skipped) = select(alerts, watchlist, log, "console", today, &args.selection);
     println!(
-        "{} new alert(s) ({}); no OE_DISCORD_WEBHOOK_URL or OE_ALERT_WEBHOOK_URL set, so printing them",
+        "{} new alert(s) ({}); no OE_DISCORD_WEBHOOK_URL, OE_ALERT_WEBHOOK_URL or OE_SMTP_URL set, so printing them",
         chosen.len(),
         describe(&skipped, args.selection.max_age_days)
     );
