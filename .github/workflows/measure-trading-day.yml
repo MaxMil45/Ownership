@@ -1,0 +1,77 @@
+# Gate 1 measurement on GitHub's machines (no laptop has to stay on): follows
+# every live SEC feed with alerts and reports how long after SEC acceptance
+# filings were saved and alerts delivered (`oe alert-delays`).
+#
+# Start it from the Actions tab (Run workflow) on a weekday morning in New York
+# (before 12:30 there; 9:00 is best). `test` runs 10 minutes; `day` runs until
+# 18:00 New York time in two parts (a job may run at most 6 hours), the second
+# starting when the first ends. It needs the repository secret OE_USER_AGENT:
+# your name and email, as the SEC requires. Results: artifacts `delays-part-1`
+# and `delays-part-2` (reports, delivery log, progress lines; kept 30 days).
+#
+# SEC fair access: `oe` keeps 8 requests a second itself; the concurrency group
+# stops other SEC downloads from running beside it.
+name: Measure alert delays (trading day)
+
+on:
+  workflow_dispatch:
+    inputs:
+      range:
+        description: "test = 10 minutes, day = until 18:00 New York time"
+        type: choice
+        options: [test, day]
+        default: test
+
+concurrency:
+  group: sec-downloads
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  part-1:
+    name: "Part 1"
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build oe (network only, no database)
+        run: cargo build --release -p oe-cli --no-default-features --features net
+      - name: Follow the feeds
+        env:
+          OE_USER_AGENT: ${{ secrets.OE_USER_AGENT }}
+        run: |
+          if [ "${{ inputs.range }}" = "test" ]; then MAX=10; else MAX=330; fi
+          bash scripts/github/measure-part.sh 1 "$MAX"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: delays-part-1
+          path: out/
+          retention-days: 30
+
+  part-2:
+    name: "Part 2 (until 18:00 New York)"
+    needs: part-1
+    if: ${{ inputs.range == 'day' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build oe (network only, no database)
+        run: cargo build --release -p oe-cli --no-default-features --features net
+      - name: Follow the feeds
+        env:
+          OE_USER_AGENT: ${{ secrets.OE_USER_AGENT }}
+        run: bash scripts/github/measure-part.sh 2 330
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: delays-part-2
+          path: out/
+          retention-days: 30

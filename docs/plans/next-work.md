@@ -33,7 +33,7 @@ says so.
 
 | # | What | Why it matters |
 |---|------|----------------|
-| M1 | Run `scripts/measure-trading-day.ps1` once on a weekday, from before 9:30 to 18:00 New York time. | The last missing proof for Gate 1 (alerts within 5 minutes). So far only a short check on 2026-11-23 (50 deliveries) has run. |
+| M1 | Run the GitHub workflow *Measure alert delays (trading day)* (Actions, Run workflow, `test` first, then `day`) on a weekday morning in New York (before 12:30; 9:00 is best). It needs the secret `OE_USER_AGENT`. No laptop has to stay on. (Local alternative: `scripts/measure-trading-day.ps1`.) | The last missing proof for Gate 1 (alerts within 5 minutes). So far only a short check on 2026-11-23 (50 deliveries) has run. |
 | M2 | Load `extension/dist` in Chrome or Edge (`chrome://extensions` → Developer mode → Load unpacked) and go through the checklist in task 1. | No one has run the extension in a real browser. |
 | M3 | Spot-check about 20 rows of `registry/gold.tsv` and of `data/review/gate3-worksheet-checked.tsv`. | Gates 2 and 3 are waiting only on this. |
 | M4 | Decide: open the `company.bankruptcy@1` lockbox (yes/no); try `house.scan@2` (yes/no); ADR 0003 data licence; whether to read the Senate eFD terms. | These are the maintainer's decisions. Gate 5 needs ADR 0003. |
