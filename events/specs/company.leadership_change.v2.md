@@ -1,6 +1,6 @@
 # `company.leadership_change@2`
 
-**Status:** pre-registered 2026-12-11 (before any code or run of the text reader) · **Replaces:** `company.leadership_change@1` once the acceptance test below passes · **Store:** `crates/oe-store/src/leadership.rs` · **Reader:** `crates/oe-edgar/src/item502.rs`
+**Status:** pre-registered 2026-12-11 (before any code or run of the text reader); **acceptance test FAILED 2026-12-11, not adopted** (see "Result" at the end) · **Replaces:** `company.leadership_change@1` only if the acceptance test below passes (it did not) · **Store:** `crates/oe-store/src/leadership.rs` · **Reader:** `crates/oe-edgar/src/item502.rs`
 
 ## Question it answers
 
@@ -46,3 +46,19 @@ As version 1: `known_on` is the 8-K's filing date (US Eastern); the receipt is t
 - Free text: sentences with several people, "effective" dates in another sentence, and exhibits (an employment agreement is often only an exhibit) are not read.
 - A routine annual-meeting election is an `appointment` of directors; the headline says "elected", not "joined".
 - Companies without insider filings are left out, as in version 1.
+
+## Result of the acceptance test (2026-12-11)
+
+Sample: the 50 readable filings with the smallest hashes (seed `5020001`) filed 2024-01-01 to 2026-11-30 (all 50 of the first 50 listed were readable). Reader and judge: Claude (the same author as the reader, so the maintainer should spot-check `data/review/leadership-sample-checked.tsv`, one line per extracted change). One implementation fault was found after the first look at the sample and fixed before judging: the item's printed title ("Departure of Directors or Certain Officers; ...") was read as part of the section and produced false departures; the title lines are now dropped as part of finding the section. No word list was changed. The 50 filings were then read again from the SEC with the fixed section finder.
+
+| Field | Extracted | Right | Share | Needed |
+|---|---|---|---|---|
+| Kind (departure/appointment) | 88 changes | 59 | 67% | 90% |
+| Person | 46 shown (42 empty) | 24 | 52% | 90% |
+| Role | 46 shown (42 empty) | 31 | 67% | 90% |
+
+Also: 21 changes in the 50 filings were missed; 0 of 50 filings were unreadable; filings read as `pay` or `other` that really report a person joining or leaving: 6 (3, 7, 21, 30, 34, 45 of the sample).
+
+**Verdict:** no field reaches 90%, so by the rule above nothing from this reader is shown and `company.leadership_change@1` stays as it is. The reader code (`oe_edgar::item502`, `oe leadership-list|read|show`) and the table of primary documents (`eight_k_document`) stay in the repository as the starting point of `@3`.
+
+Faults seen (for `@3`, to be pre-registered with a new sample before any change): "appointment" and "announced the appointment of" are not matched (only "appointed"); "directors" does not match the role word "director"; sentences cut at line breaks inside a name or sentence; boilerplate about employment agreements, severance and "or until he earlier resigns" counted as departures; the company's name taken as the person when the sentence starts "the Board of Hubbell Incorporated appointed ..."; the first role word of a sentence is often the person's old or an unrelated role; "depart", "cease serving", "assume the role", "separate from service", "not to stand for re-election" are missing from the lists.

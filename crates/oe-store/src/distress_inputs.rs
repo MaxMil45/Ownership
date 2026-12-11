@@ -30,6 +30,8 @@ pub struct FilingItemRow {
     pub accession: String,
     /// One 8-K item (`"1.03"`), or `""` for a late-filing notice.
     pub item: String,
+    /// The filing's primary document (file name); empty when unknown.
+    pub primary_document: String,
 }
 
 /// The rows a company's filing list contributes: one per 8-K item, one per late notice.
@@ -52,6 +54,7 @@ pub fn filing_item_rows(cik: i64, filings: &[FilingRef]) -> Vec<FilingItemRow> {
             form: f.form.clone(),
             accession: f.accession.clone(),
             item: item.to_string(),
+            primary_document: f.raw_document().to_string(),
         };
         if is_8k {
             let mut items = f.item_list();
@@ -83,6 +86,24 @@ pub fn load_filing_items(client: &mut Client, rows: &[FilingItemRow]) -> Result<
                   AS u(c, d, f, a, i)
              ON CONFLICT DO NOTHING",
             &[&ciks, &days, &forms, &accs, &items],
+        )?;
+    }
+    // Item 5.02 filings: where to read them (company.leadership_change@2).
+    let docs: Vec<&FilingItemRow> = rows
+        .iter()
+        .filter(|r| r.item == "5.02" && r.form == "8-K" && !r.primary_document.is_empty())
+        .collect();
+    for chunk in docs.chunks(5000) {
+        let accs: Vec<&str> = chunk.iter().map(|r| r.accession.as_str()).collect();
+        let ciks: Vec<i64> = chunk.iter().map(|r| r.issuer_cik).collect();
+        let days: Vec<&str> = chunk.iter().map(|r| r.known_on.as_str()).collect();
+        let files: Vec<&str> = chunk.iter().map(|r| r.primary_document.as_str()).collect();
+        client.execute(
+            "INSERT INTO eight_k_document (accession, issuer_cik, known_on, primary_document)
+             SELECT u.a, u.c, u.d::date, u.f
+             FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[]) AS u(a, c, d, f)
+             ON CONFLICT (accession, issuer_cik) DO UPDATE SET primary_document = EXCLUDED.primary_document",
+            &[&accs, &ciks, &days, &files],
         )?;
     }
     let delist: Vec<DelistingRow> = rows

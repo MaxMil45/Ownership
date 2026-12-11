@@ -25,6 +25,8 @@ mod fund_events;
 mod gate3cmd;
 #[cfg(feature = "db")]
 mod history_db;
+#[cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
+mod leadershipcmd;
 #[cfg(feature = "net")]
 mod live;
 mod load;
@@ -229,6 +231,20 @@ USAGE:
         again) for Form 8-K items and late-filing notices (NT 10-K/10-Q/20-F) since 2012 into
         PostgreSQL; Items 1.03 and 3.01 also go to the delisting table. Input of
         company.bankruptcy@1 and company.leadership_change@1 (8-K Item 5.02).
+
+    oe leadership-list [--zip data/sec/submissions.zip] [--out data/eightk/list.tsv]
+        List every 8-K with Item 5.02 since 2015 (company, accession, day, primary document)
+        from submissions.zip, without a database. Input of leadership-read.
+
+    oe leadership-read [--list data/eightk/list.tsv] [--out data/eightk] [--from <day>] [--to <day>]
+                       [--limit <n> | --all] [--sample <n>]
+        Download those 8-Ks and keep each one's Item 5.02 section as a small text file
+        (data/eightk/<CIK>/<accession>.section.txt); read.tsv logs the result. Skips filings
+        already read. --sample 50 reads in the fixed hash order of the acceptance test
+        (events/specs/company.leadership_change.v2.md) until 50 are readable. Needs OE_USER_AGENT.
+
+    oe leadership-show <section.txt>...
+        Print what the reader finds in saved sections (kinds, persons, roles).
 
     oe companyfacts-financials [--zip data/sec/companyfacts.zip] [--offline | --refresh]
         Load US-GAAP assets, liabilities, equity, net income and cash, each period at its
@@ -499,6 +515,9 @@ fn main() -> ExitCode {
         Some("companyfacts") => sharescmd::companyfacts(&args[1..]),
         #[cfg(feature = "db")]
         Some("sec-filing-items") => distresscmd::sec_filing_items(&args[1..]),
+        Some("leadership-list") => leadershipcmd::leadership_list(&args[1..]),
+        Some("leadership-read") => leadershipcmd::leadership_read(&args[1..]),
+        Some("leadership-show") => leadershipcmd::leadership_show(&args[1..]),
         #[cfg(feature = "db")]
         Some("companyfacts-financials") => distresscmd::companyfacts_financials(&args[1..]),
         #[cfg(feature = "db")]

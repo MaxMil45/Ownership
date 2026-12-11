@@ -12,6 +12,7 @@ pub mod feed;
 pub mod filing_summary;
 pub mod frames;
 pub mod header;
+pub mod item502;
 pub mod json;
 mod markup;
 pub mod ratelimit;

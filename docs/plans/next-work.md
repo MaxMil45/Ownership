@@ -157,7 +157,7 @@ Do one at a time; each is small.
    so a search for an old name finds the company, and 13F rows filed under the old name link.
    Measure linked 13F value before and after.
 3. **Fund-family totals** DONE 2026-12-11 (`families=1`, checkbox on the company page) in ownership over time (group by `investor_relationship.parent`).
-4. **8-K Item 5.02: who joined or left.** Pre-register `company.leadership_change@2` first. Read the
+4. **8-K Item 5.02: who joined or left.** DONE as a measurement 2026-12-11, NOT adopted: the pre-registered acceptance test failed (kind 67%, person 52%, role 67%, 21 of the 88+ changes missed); see the spec's "Result". `@3` needs a better reader and a new sample. Pre-register `company.leadership_change@2` first. Read the
    8-K's main document (cached, rate-limited), keep only the person's name and role words, link to
    the insider by name within that company. Measure on a hand-checked sample of 50 before showing.
 

@@ -98,7 +98,8 @@ fn migrate_is_idempotent() {
             "0033_study_scenario",
             "0034_outcome_build",
             "0035_link_override",
-            "0036_distress_inputs"
+            "0036_distress_inputs",
+            "0037_eight_k_document"
         ]
     );
     assert!(
@@ -4650,6 +4651,7 @@ fn bankruptcy_inputs_load_once_and_read_only_what_was_public() {
         form: form.into(),
         accession: acc.into(),
         item: it.into(),
+        primary_document: "x8k.htm".into(),
     };
     let items = vec![
         item("2020-10-01", "NT 10-K", "nt1", ""),
