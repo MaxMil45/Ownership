@@ -39,7 +39,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # The official image through Google's Docker Hub mirror: a Docker Hub
+        # outage (504 on its token service, 2026-12-11) failed this job once.
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: oe
           POSTGRES_PASSWORD: oe_ci_only
@@ -79,7 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the app image (docker/Dockerfile)
-        run: docker build -f docker/Dockerfile -t ownership-engine:ci .
+        run: docker build -f docker/Dockerfile --build-arg REGISTRY=mirror.gcr.io/library -t ownership-engine:ci .
       - name: The image runs oe, and serve without a database stops with an error
         run: |
           docker run --rm ownership-engine:ci oe --version
