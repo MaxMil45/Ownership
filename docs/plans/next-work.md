@@ -38,7 +38,8 @@ says so.
 | M3 | Spot-check about 20 rows of `registry/gold.tsv` and of `data/review/gate3-worksheet-checked.tsv`. | Gates 2 and 3 are waiting only on this. |
 | M4 | Decide: open the `company.bankruptcy@1` lockbox (yes/no); try `house.scan@2` (yes/no); ADR 0003 data licence; whether to read the Senate eFD terms. | These are the maintainer's decisions. Gate 5 needs ADR 0003. |
 | M6 | Try email with a real account: set `OE_SMTP_URL` (an app password), `OE_ALERT_EMAIL_FROM`, `OE_ALERT_EMAIL_TO`, run `oe alerts --dry-run`, then `oe alerts --max-age 1` and `oe digest --to email` (`docs/how-to-run.md`, section 3b). | The TLS handshake is checked against a real server, but a login and delivery need your account. |
-| M7 | When no update or load is running: `.\scriptsackup.ps1`, then `.\scriptsestore.ps1 -From <file> -Compare`; send the two times and sizes so they go into `docs/how-to-run.md` ("Size and backups"). | The scripts are checked on a small database only; a backup must not run beside `update.ps1`. |
+| M7 | When no update or load is running: `.\scripts\backup.ps1`, then `.\scripts\restore.ps1 -From <file> -Compare`; send the two times and sizes so they go into `docs/how-to-run.md` ("Size and backups"). | The scripts are checked on a small database only; a backup must not run beside `update.ps1`. |
+estore.ps1 -From <file> -Compare`; send the two times and sizes so they go into `docs/how-to-run.md` ("Size and backups"). | The scripts are checked on a small database only; a backup must not run beside `update.ps1`. |
 | M5 | After M1 and task 3: tag v0.1.0 (`docs/release-checklist.md`, "Releasing"). | Releasing is the maintainer's. |
 
 ---
