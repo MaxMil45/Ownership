@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: 24
       - name: Renderer tests
-        run: node --test scripts/docs-site/
+        run: node --test scripts/docs-site/markdown.test.mjs
       - name: Build (fails on a broken link)
         run: node scripts/docs-site/build.mjs --out site
       - uses: actions/upload-pages-artifact@v3

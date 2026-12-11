@@ -1,4 +1,4 @@
-// Run with: node --test scripts/docs-site
+// Run with: node --test scripts/docs-site/markdown.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { render, slug } from "./markdown.mjs";
