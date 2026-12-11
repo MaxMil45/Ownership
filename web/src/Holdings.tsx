@@ -4,7 +4,7 @@ import { biggestMoves, change, changeText, pct, quarterName, topShare, type Chan
 import { FamilySplit } from "./FamilySplit";
 import { FundProfile } from "./FundProfile";
 import { hashFor } from "./router";
-import { ExternalLink, Term } from "./ui";
+import { ExternalLink, ReceiptLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
 import { useState } from "react";
 
@@ -148,7 +148,7 @@ function HolderRow({ r, d, out, hadPrev }: { r: HoldersData["rows"][number]; d: 
                 <ChangeTag c={change(r.shares, r.prev_shares, hadPrev)} />
               </td>
               <td>
-                <ExternalLink url={r.receipt}>{r.filed_on}</ExternalLink>
+                <ReceiptLink url={r.receipt}>{r.filed_on}</ReceiptLink>
               </td>
       </tr>
       {open && (
@@ -265,7 +265,7 @@ export function FundHoldings({ cik }: { cik: number }) {
         On {d.period} ({quarterName(d.period)}) they reported <strong>{count(d.positions)}</strong> holdings worth{" "}
         <strong>{money(d.value_usd)}</strong>
         {d.value_usd > 0 && held.length >= 10 && <>; the ten largest are {Math.round((top10 / d.value_usd) * 100)}% of it</>}
-        . Filed {d.filed_on} · <ExternalLink url={d.receipt}>SEC filing</ExternalLink>
+        . Filed {d.filed_on} · <ReceiptLink url={d.receipt}>the filing</ReceiptLink>
       </p>
       {d.periods.length > 1 && (
         <div>

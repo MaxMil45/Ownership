@@ -959,6 +959,122 @@ fn holding_point_json(p: Option<&oe_store::HoldingPoint>) -> String {
     })
 }
 
+fn changed_json(c: &[&'static str]) -> String {
+    format!(
+        "[{}]",
+        c.iter()
+            .map(|f| json_string(f))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+fn linked_row_json(v: Option<&(oe_store::AsOfRow, Vec<&'static str>)>) -> String {
+    v.map_or("null".into(), |(r, c)| {
+        format!(
+            "{{\"row\":{},\"changed\":{}}}",
+            as_of_row_json(r),
+            changed_json(c)
+        )
+    })
+}
+
+fn amendment_ref_json(a: &oe_store::AmendmentRef) -> String {
+    format!(
+        "{{\"amendment\":{},\"form_type\":{},\"original_accession\":{},\"replaces_accession\":{},\"outcome\":{},\"reason\":{}}}",
+        receipt_json(&a.amendment),
+        json_string(&a.form_type),
+        opt_str(a.original_accession.as_deref()),
+        opt_str(a.replaces_accession.as_deref()),
+        json_string(&a.outcome),
+        json_string(&a.reason)
+    )
+}
+
+pub(crate) fn filing_json(v: &oe_store::FilingView) -> String {
+    let owners: Vec<String> = v
+        .owners
+        .iter()
+        .map(|o| {
+            format!(
+                "{{\"cik\":{},\"name\":{},\"roles\":{}}}",
+                o.cik,
+                json_string(&o.name),
+                json_string(&o.roles)
+            )
+        })
+        .collect();
+    let rows: Vec<String> = v
+        .rows
+        .iter()
+        .map(|l| {
+            format!(
+                "{{\"row\":{},\"replaces\":{},\"replaced_by\":{}}}",
+                as_of_row_json(&l.row),
+                linked_row_json(l.replaces.as_ref()),
+                linked_row_json(l.replaced_by.as_ref())
+            )
+        })
+        .collect();
+    let held: Vec<String> = v.held_rows.iter().map(as_of_row_json).collect();
+    let sections: Vec<String> = v
+        .sections
+        .iter()
+        .map(|s| {
+            let rows: Vec<String> = s.rows.iter().map(|r| str_array(r)).collect();
+            format!(
+                "{{\"title\":{},\"columns\":{},\"rows\":[{}]}}",
+                json_string(&s.title),
+                str_array(&s.columns),
+                rows.join(",")
+            )
+        })
+        .collect();
+    let events: Vec<String> = v
+        .events
+        .iter()
+        .map(|e| {
+            format!(
+                "{{\"key\":{},\"rule_id\":{},\"known_on\":{},\"headline\":{}}}",
+                json_string(&e.key),
+                json_string(&e.rule_id),
+                opt_str(e.known_on.as_deref()),
+                json_string(&e.headline)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"accession\":{},\"form_type\":{},\"kind\":{},\"filer_cik\":{},\"accepted_at\":{},\"accepted_time_et\":{},\"known_on\":{},\"filing_date_only\":{},\"source\":{},\"source_url\":{},\"fetched_at\":{},\"raw_sha256\":{},\"url\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owners\":[{}],\"rows\":[{}],\"held_rows\":[{}],\"amends\":{},\"amended_by\":[{}],\"sections\":[{}],\"events\":[{}]}}",
+        json_string(&v.accession),
+        json_string(&v.form_type),
+        json_string(v.kind),
+        v.filer_cik,
+        opt_str(v.accepted_at.as_deref()),
+        opt_str(v.accepted_time_et.as_deref()),
+        json_string(&v.known_on),
+        v.filing_date_only,
+        json_string(&v.source),
+        json_string(&v.source_url),
+        opt_str(v.fetched_at.as_deref()),
+        opt_str(v.raw_sha256.as_deref()),
+        json_string(&v.url),
+        v.issuer_cik.map_or("null".into(), |c| c.to_string()),
+        opt_str(v.issuer_name.as_deref()),
+        opt_str(v.ticker.as_deref()),
+        owners.join(","),
+        rows.join(","),
+        held.join(","),
+        v.amends.as_ref().map_or("null".into(), amendment_ref_json),
+        v.amended_by
+            .iter()
+            .map(amendment_ref_json)
+            .collect::<Vec<_>>()
+            .join(","),
+        sections.join(","),
+        events.join(",")
+    )
+}
+
 pub(crate) fn as_of_json(v: &oe_store::CompanyAsOf) -> String {
     let rows = |rs: &[oe_store::AsOfRow]| -> String {
         rs.iter().map(as_of_row_json).collect::<Vec<_>>().join(",")

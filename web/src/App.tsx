@@ -5,6 +5,7 @@ import { Company } from "./pages/Company";
 import { Fund } from "./pages/Fund";
 import { Congress } from "./pages/Congress";
 import { DataHealth } from "./pages/DataHealth";
+import { Filing } from "./pages/Filing";
 import { Events } from "./pages/Events";
 import { Guide } from "./pages/Guide";
 import { History } from "./pages/History";
@@ -90,6 +91,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "Names the registry could not place on its own, each with the filing that shows it. Nothing is merged by guessing: you pick the right investor or rule one out, copy the line, and the next registry build applies it.",
     terms: ["cik"],
+  },
+  "/filing": {
+    title: "Filing",
+    intro:
+      "One filing as this app holds it: when it became public, where the copy came from and its fingerprint, what it says, what amended it or what it amended (field by field), and the events that cite it.",
+    terms: ["known_on", "then_now"],
   },
   "/data": {
     title: "Data health",
@@ -195,6 +202,7 @@ export function App() {
         {path === "/models" && <Models />}
         {path === "/review" && <Review route={route} />}
         {path === "/data" && <DataHealth />}
+        {path === "/filing" && <Filing route={route} />}
         {path === "/guide" && <Guide route={route} />}
         {path === "/settings" && <Settings />}
         {!known && <div className="notice">No such page.</div>}

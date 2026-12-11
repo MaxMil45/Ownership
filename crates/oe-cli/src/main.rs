@@ -401,6 +401,12 @@ USAGE:
         changed field), each insider's holding on the day then and now, and amendments filed
         later that were not applied (with the reason). Needs DATABASE_URL.
 
+    oe filing <accession>
+        One filing as the database holds it: when it became public (US Eastern), its source
+        and SHA-256 fingerprint, its rows, what it amended or what amended it (field by
+        field), and the events that cite it. Forms 3/4/5, 144, 13D/G, contest filings,
+        Item 408 reports and 13F reports. Needs DATABASE_URL.
+
     oe data-health
         For each source (Forms 3/4/5, 144, 13D/G, contests, Item 408, 13F, N-PORT, House
         reports, your prices): the newest item, how old it is, whether that is behind, and
@@ -501,6 +507,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("as-of") => dbcmd::as_of(&args[1..]),
         #[cfg(feature = "db")]
+        Some("filing") => dbcmd::filing(&args[1..]),
+        #[cfg(feature = "db")]
         Some("db-maintain") => dbcmd::maintain(&args[1..]),
         #[cfg(feature = "db")]
         Some("officials-load") => officials_db::officials_load(&args[1..]),
@@ -569,6 +577,7 @@ fn main() -> ExitCode {
         | Some("db-status")
         | Some("data-health")
         | Some("as-of")
+        | Some("filing")
         | Some("db-maintain")
         | Some("officials-load")
         | Some("official")

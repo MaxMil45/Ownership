@@ -22,7 +22,7 @@ import { RangeSwitch } from "../RangeSwitch";
 import { TradeChart } from "../TradeChart";
 import { count, money, percent, today } from "../format";
 import { hashFor, type Route } from "../router";
-import { ExternalLink } from "../ui";
+import { ExternalLink, ReceiptLink } from "../ui";
 import { useAsync } from "../useAsync";
 
 function roleText(r: Candidate["roles"][number]): string {
@@ -233,7 +233,7 @@ function CandidateCard({
                 {t.shares !== null ? count(t.shares) : "?"} shares of {t.ticker ?? t.issuer_name}
                 {t.value !== null ? ` for ${money(t.value)}` : ""}; filed {t.receipt.known_on}
                 {t.receipt.filing_date_only ? " (date only)" : ""} ·{" "}
-                <ExternalLink url={t.receipt.url}>SEC filing</ExternalLink>
+                <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>filing</ReceiptLink>
               </li>
             ))}
           </ul>
@@ -249,7 +249,7 @@ function CandidateCard({
                 {h.submission_type} of{" "}
                 <a href={hashFor("/company", { cik: String(h.issuer_cik) })}>{h.issuer_name}</a> ({h.class_title})
                 {h.percent !== null ? `, ${percent(h.percent)}` : ""}; filed {h.receipt.known_on} ·{" "}
-                <ExternalLink url={h.receipt.url}>SEC filing</ExternalLink>
+                <ReceiptLink url={h.receipt.url} accession={h.receipt.accession}>filing</ReceiptLink>
               </li>
             ))}
           </ul>
@@ -263,7 +263,7 @@ function CandidateCard({
             {c.contests.map((k) => (
               <li key={k.receipt.accession}>
                 {k.form} about {k.subject_name}; filed {k.receipt.known_on} ·{" "}
-                <ExternalLink url={k.receipt.url}>SEC filing</ExternalLink>
+                <ReceiptLink url={k.receipt.url} accession={k.receipt.accession}>filing</ReceiptLink>
               </li>
             ))}
           </ul>

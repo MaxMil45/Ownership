@@ -139,6 +139,47 @@ export interface AsOfResponse {
   list_cap: number;
 }
 
+export interface LinkedRow {
+  row: AsOfRow;
+  changed: string[];
+}
+
+export interface AmendmentRef {
+  amendment: Receipt;
+  form_type: string;
+  original_accession: string | null;
+  replaces_accession: string | null;
+  outcome: "loaded" | "held_back" | "ambiguous" | string;
+  reason: string;
+}
+
+/** One filing as the database holds it (`GET /v1/filing`). */
+export interface FilingResponse {
+  accession: string;
+  form_type: string;
+  kind: "ownership" | "form144" | "schedule13" | "contest" | "item408" | "13f" | "other";
+  filer_cik: number;
+  accepted_at: string | null;
+  accepted_time_et: string | null;
+  known_on: string;
+  filing_date_only: boolean;
+  source: "xml" | "bulk" | "13f" | string;
+  source_url: string;
+  fetched_at: string | null;
+  raw_sha256: string | null;
+  url: string;
+  issuer_cik: number | null;
+  issuer_name: string | null;
+  ticker: string | null;
+  owners: { cik: number; name: string; roles: string }[];
+  rows: { row: AsOfRow; replaces: LinkedRow | null; replaced_by: LinkedRow | null }[];
+  held_rows: AsOfRow[];
+  amends: AmendmentRef | null;
+  amended_by: AmendmentRef[];
+  sections: { title: string; columns: string[]; rows: string[][] }[];
+  events: { key: string; rule_id: string; known_on: string | null; headline: string }[];
+}
+
 /** One source's freshness (`GET /v1/sources`). */
 export interface SourceHealth {
   key: string;
@@ -401,6 +442,8 @@ export const getFlow = (signal?: AbortSignal) => request<FlowResponse>("/flow", 
 export const getStatus = (signal?: AbortSignal) => request<StatusResponse>("/status", { signal });
 export const getCompanyAsOf = (cik: number, date: string, signal?: AbortSignal) =>
   request<AsOfResponse>(`/company/as-of?cik=${cik}&date=${encodeURIComponent(date)}`, { signal });
+export const getFiling = (accession: string, signal?: AbortSignal) =>
+  request<FilingResponse>(`/filing?accession=${encodeURIComponent(accession)}`, { signal });
 export const getSources = (signal?: AbortSignal) => request<SourcesResponse>("/sources", { signal });
 export const getCompany = (cik: number, signal?: AbortSignal) =>
   request<CompanyResponse>(`/company?cik=${encodeURIComponent(String(cik))}`, { signal });

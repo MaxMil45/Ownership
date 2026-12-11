@@ -37,6 +37,22 @@ export function safeUrl(url: string): string | null {
   }
 }
 
+/**
+ * The accession number in an SEC link, dashed (`0001567619-23-001723`): a filing
+ * folder (`/Archives/edgar/data/<cik>/000156761923001723/`), a full submission
+ * (`.../0001567619-23-001723.txt`) or a bulk data set reference (`...zip#<accession>`).
+ */
+export function accessionFromUrl(url: string): string | null {
+  const dashed = url.match(/(\d{10}-\d{2}-\d{6})/);
+  if (dashed) return dashed[1]!;
+  const folder = url.match(/\/Archives\/edgar\/data\/\d+\/(\d{18})(?:\/|$)/);
+  if (folder) {
+    const d = folder[1]!;
+    return `${d.slice(0, 10)}-${d.slice(10, 12)}-${d.slice(12)}`;
+  }
+  return null;
+}
+
 /** `insider.cluster_buy@2` -> `insider.cluster_buy`. */
 export function ruleFamily(ruleId: string): string {
   return ruleId.split("@")[0] ?? ruleId;

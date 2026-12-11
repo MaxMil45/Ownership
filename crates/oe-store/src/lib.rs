@@ -21,6 +21,7 @@ pub mod distress_inputs;
 pub mod events;
 pub mod f13;
 pub mod f13_events;
+pub mod filing_view;
 pub mod gate3;
 pub mod holders;
 pub mod house;
@@ -89,6 +90,9 @@ pub use f13::{
 pub use f13_events::{
     f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
     f13_store_cached_events, F13CachedEvent, F13ChangeRow, F13EventScope, F13PeriodFingerprint,
+};
+pub use filing_view::{
+    filing_view, is_accession, AmendmentRef, EventRef, FilingLine, FilingOwner, FilingView, Section,
 };
 pub use gate3::{gate3_coverage, gate3_sample, Gate3Coverage, Gate3Line};
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};

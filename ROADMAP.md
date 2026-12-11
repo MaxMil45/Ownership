@@ -116,6 +116,7 @@ Add-on sources (each needs its own decision and ADR first):
 For everyone using the app:
 
 - [x] Then vs. now (2026-12-11, ADR 0017): a company's Forms 3/4/5 as the public could see them at the end of any past day, against what is known about the same days today (late filings, corrections field by field, holdings then and now, amendments not applied with the reason); `oe as-of`, `GET /v1/company/as-of`, company page card. Not yet for 13D/G, 13F or events.
+- [x] Filing page (2026-12-11, ADR 0017 addendum 1): every receipt opens the filing in the app: when it became public, where the copy comes from (fingerprint), amendments both ways with field-by-field changes, what it says, events that cite it; `oe filing`, `GET /v1/filing`.
 - [x] Data health (2026-12-11): each source's newest public date against its usual age, and derived views older than their data; `oe data-health`, `GET /v1/sources`, `#/data`
 
 For people without a database:

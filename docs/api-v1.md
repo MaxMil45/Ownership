@@ -185,6 +185,19 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `held_back`: amendments accepted after the day that the ledger did not apply (`outcome` `held_back` or `ambiguous`) with the linker's `reason`.
   - Each list holds at most `list_cap` (200) entries; the `*_total` fields count all.
 
+### `GET /v1/filing`
+
+- **Auth:** Required. Not cached. Added 2026-12-11 (additive).
+- **Purpose:** One filing as the database holds it, so a receipt can be read in the app next to the claim it supports. The same answer as `oe filing`.
+- **Query parameters:** `accession` (required, `0000000000-00-000000`; `400` otherwise).
+- **Response (`200`):** `{accession, form_type, kind, filer_cik, accepted_at, accepted_time_et, known_on, filing_date_only, source, source_url, fetched_at, raw_sha256, url, issuer_cik, issuer_name, ticker, owners: {cik, name, roles}[], rows: {row: AsOfRow, replaces: LinkedRow | null, replaced_by: LinkedRow | null}[], held_rows: AsOfRow[], amends: AmendmentRef | null, amended_by: AmendmentRef[], sections: {title, columns: string[], rows: string[][]}[], events: {key, rule_id, known_on, headline}[]}`.
+  - `kind`: `ownership` (Forms 3/4/5), `form144`, `schedule13`, `contest`, `item408`, `13f` or `other`. Forms 3/4/5 fill `owners`, `rows`, `held_rows`, `amends` and `amended_by`; the other kinds fill `sections` with the stored values as text.
+  - `accepted_at` is the SEC acceptance in UTC and `accepted_time_et` its time of day in US Eastern (`HH:MM:SS`); both are null when only the filing date is known (`filing_date_only`: SEC bulk data sets and 13F). `known_on` is the US Eastern date it became public.
+  - `source` is `xml` (read from the filing), `bulk` (an SEC quarterly data set; `source_url` names the zip and the accession) or `13f`. `raw_sha256` is the SHA-256 of the filing's XML, of a stable text of the bulk rows (`oe_bulk::canonical_text`), or null for 13F; `fetched_at` is when `oe` stored it (UTC, nullable). `url` is the filing's folder on sec.gov.
+  - `rows` are the ledger rows (`AsOfRow`, as in `GET /v1/company/as-of`: `{id, accession, row, owner_cik, owner_name, derivative, transaction_date, code, shares, price, acquired_disposed, shares_after, direct_indirect, form_type, known_at, receipt}`); `LinkedRow` is `{row: AsOfRow, changed: string[]}`: the row this one supersedes, or the row that supersedes it, with the fields that differ. `held_rows` are an amendment's rows as filed when the ledger did not apply it. `AmendmentRef`: `{amendment: Receipt, form_type, original_accession, replaces_accession, outcome, reason}` with `outcome` `loaded`, `held_back` or `ambiguous`.
+  - `events`: up to 50 events whose receipts cite this filing, newest first.
+- **Errors:** `404` when the filing is in neither the ledger nor the 13F tables.
+
 ### `GET /v1/companies`
 
 - **Auth:** Required.

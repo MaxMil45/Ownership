@@ -15,7 +15,7 @@ import { HolderView } from "../HolderView";
 import { OwnershipOverTime } from "../OwnershipOverTime";
 import { count, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
-import { ExternalLink, Loaded } from "../ui";
+import { ExternalLink, Loaded, ReceiptLink } from "../ui";
 import { useAsync } from "../useAsync";
 
 function roles(i: CompanyResponse["insiders"][number]): string {
@@ -295,9 +295,9 @@ export function Company({ route }: { route: Route }) {
                         <td>{t.transaction_date}</td>
                         <td>{t.owner_name}</td>
                         <td>
-                          <ExternalLink url={t.receipt.url}>
+                          <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>
                             {t.code === "P" ? "bought" : "sold"} {t.shares !== null ? count(t.shares) : "?"}
-                          </ExternalLink>
+                          </ReceiptLink>
                         </td>
                         <td className="num">{t.value !== null ? money(t.value) : "?"}</td>
                       </tr>

@@ -118,6 +118,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/company"),
     ("GET", "/v1/company/as-of"),
     ("GET", "/v1/companies"),
+    ("GET", "/v1/filing"),
     ("GET", "/v1/trades"),
     ("GET", "/v1/history"),
     ("GET", "/v1/history/insiders"),
@@ -249,6 +250,7 @@ impl Worker {
             ("GET", "/v1/company") => self.company(req),
             ("GET", "/v1/company/as-of") => self.company_as_of(req),
             ("GET", "/v1/companies") => self.companies(req),
+            ("GET", "/v1/filing") => self.filing(req),
             ("GET", "/v1/trades") => self.trades(req),
             ("GET", "/v1/history") => self.cached("history", |c| {
                 let st = oe_store::price_status(c)?;
@@ -348,6 +350,26 @@ impl Worker {
         match oe_store::company(client, cik) {
             Ok(Some(c)) => Response::json(200, company_json(&c)),
             Ok(None) => Response::error(404, "no Form 3/4/5 filing names this company"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn filing(&mut self, req: &Request) -> Response {
+        let params = query_params(&req.query).unwrap_or_default();
+        let Some(acc) = params
+            .get("accession")
+            .map(|a| a.trim().to_string())
+            .filter(|a| oe_store::is_accession(a))
+        else {
+            return Response::error(400, "expected ?accession=<0000000000-00-000000>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::filing_view(client, &acc) {
+            Ok(Some(v)) => Response::json(200, filing_json(&v)),
+            Ok(None) => Response::error(404, "this filing is not in the database (not loaded yet, or a form the engine does not read); look it up on sec.gov"),
             Err(e) => self.store_error(e),
         }
     }

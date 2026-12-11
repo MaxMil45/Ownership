@@ -2,14 +2,16 @@ import { useEffect, useState } from "react";
 import { getCompanyAsOf, type AsOfResponse, type AsOfRow, type Receipt } from "./api";
 import { changeLines, codeLabel, lateText, ownerText, summary } from "./asOfText";
 import { count, today } from "./format";
-import { ExternalLink, Loaded, Term } from "./ui";
+import { Loaded, ReceiptLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
 
 /** The filing a fact comes from, and the day it became public. */
 function Filing({ r }: { r: Receipt }) {
   return (
     <>
-      <ExternalLink url={r.url}>{r.accession}</ExternalLink>
+      <ReceiptLink url={r.url} accession={r.accession}>
+        {r.accession}
+      </ReceiptLink>
       <div className="muted small">
         public {r.known_on}
         {r.filing_date_only ? " (filing date; time of day not known)" : ""}
@@ -171,13 +173,13 @@ function View({ v }: { v: AsOfResponse }) {
                   <td>
                     {h.then && (
                       <div className="small">
-                        then: <ExternalLink url={h.then.receipt.url}>{h.then.receipt.accession}</ExternalLink> (trade{" "}
+                        then: <ReceiptLink url={h.then.receipt.url} accession={h.then.receipt.accession}>{h.then.receipt.accession}</ReceiptLink> (trade{" "}
                         {h.then.transaction_date})
                       </div>
                     )}
                     {h.now && (
                       <div className="small">
-                        now: <ExternalLink url={h.now.receipt.url}>{h.now.receipt.accession}</ExternalLink> (trade{" "}
+                        now: <ReceiptLink url={h.now.receipt.url} accession={h.now.receipt.accession}>{h.now.receipt.accession}</ReceiptLink> (trade{" "}
                         {h.now.transaction_date}, public {h.now.receipt.known_on})
                       </div>
                     )}
@@ -200,7 +202,9 @@ function View({ v }: { v: AsOfResponse }) {
           <ul className="plain">
             {c.held_back.map((b) => (
               <li key={b.amendment.accession}>
-                <ExternalLink url={b.amendment.url}>{b.amendment.accession}</ExternalLink> (public{" "}
+                <ReceiptLink url={b.amendment.url} accession={b.amendment.accession}>
+                  {b.amendment.accession}
+                </ReceiptLink> (public{" "}
                 {b.amendment.known_on}, {b.outcome === "ambiguous" ? "could amend more than one report" : "held back"}
                 ): {b.reason}
               </li>

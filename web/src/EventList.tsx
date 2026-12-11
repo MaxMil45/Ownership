@@ -4,7 +4,7 @@ import { explainRule } from "./explain";
 import { money, percent, ruleColor, ruleLabel } from "./format";
 import { displayName } from "./names";
 import { hashFor } from "./router";
-import { ExternalLink } from "./ui";
+import { ExternalLink, ReceiptLink } from "./ui";
 
 /** A name for display, with the spelling as filed on hover when it differs. */
 export function Name({ name }: { name: string }) {
@@ -138,10 +138,17 @@ function EventBody({ e }: { e: EventItem }) {
       <p>
         {e.receipts.map((r) => (
           <span key={r.accession} style={{ marginRight: 12 }}>
-            <ExternalLink url={r.url}>
-              {r.form ? `Form ${r.form} ` : ""}
-              {r.accession}
-            </ExternalLink>
+            {r.form?.startsWith("8-K") ? (
+              <ExternalLink url={r.url}>
+                {`Form ${r.form} `}
+                {r.accession}
+              </ExternalLink>
+            ) : (
+              <ReceiptLink url={r.url} accession={r.accession}>
+                {r.form ? `Form ${r.form} ` : ""}
+                {r.accession}
+              </ReceiptLink>
+            )}
           </span>
         ))}
       </p>

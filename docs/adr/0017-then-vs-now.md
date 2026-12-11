@@ -21,4 +21,16 @@ Measured on the dev database (2026-12-11): 205,484 rows became public more than 
 
 - `oe as-of <cik> <day>`, `GET /v1/company/as-of`, and a "Then vs. now" card on the company page (`#/company?cik=&as_of=`).
 - Corrections trust the amendment linker's row-by-row pairing (ADR 0005). Linked amendments are restatements with the same number of rows, so pairs line up; a filer who reorders rows in a restatement would show as several corrections.
-- Next candidates: the same view for 13D/G stakes (acceptance times are kept), and an in-app filing page that every receipt can open.
+- Next candidates: the same view for 13D/G stakes (acceptance times are kept), and an in-app filing page that every receipt can open (done, addendum 1).
+
+## Addendum 1 (2026-12-11): receipts open in the app
+
+Every receipt sent people straight to sec.gov, which shows a filing as it stands but not what the engine did with it. Now a receipt opens `#/filing?accession=` first (a small `↗` beside it still goes to sec.gov):
+
+- **When it became public:** acceptance time in US Eastern, the day it counts as known, and a link to Then vs. now for that company and day. Bulk filings say they know only the filing date.
+- **Where this copy comes from:** source (XML file or bulk data set), when it was stored, the SHA-256 fingerprint the loader recorded, and the sec.gov address.
+- **Amendments both ways:** what this filing restates and what restated it (outcome `loaded`/`held_back`/`ambiguous` with the linker's reason). For Forms 3/4/5, each row with the row it replaced or was replaced by, field by field (the same `changed_fields` as Then vs. now), and the rows of a held-back amendment as filed.
+- **What it says** for every kind the engine reads: Forms 3/4/5 rows; Form 144 securities; 13D/G persons; contest filers; Item 408 arrangements; a 13F filing's period and totals.
+- **Events that cite it:** events in `event_feed` whose receipts name this accession (found through the issuer index, at most 50).
+
+`oe_store::filing_view` (`filing_view(client, accession)`), `oe filing <accession>`, `GET /v1/filing?accession=` (400 for a malformed number, 404 when not loaded). A database test loads a filing, an amendment of it and an event citing it. Real filings answer in 0.1 to 0.4 s. Left on sec.gov on purpose: N-PORT, 8-K items, House reports and share-count receipts (they are not filings in the ledger).

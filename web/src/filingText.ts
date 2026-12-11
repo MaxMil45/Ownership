@@ -1,0 +1,69 @@
+import type { AmendmentRef, FilingResponse } from "./api";
+
+const KINDS: Record<string, string> = {
+  ownership: "Insider report (Form 3, 4 or 5)",
+  form144: "Notice of a planned sale (Form 144)",
+  schedule13: "Large-holder report (Schedule 13D or 13G)",
+  contest: "Proxy contest filing",
+  item408: "Quarterly or annual report (Item 408 trading plans)",
+  "13f": "Fund manager's holdings report (13F)",
+  other: "Filing",
+};
+
+export function kindLabel(kind: string): string {
+  return KINDS[kind] ?? "Filing";
+}
+
+/** When it became public, as one phrase. */
+export function publicText(f: FilingResponse): string {
+  if (f.accepted_time_et && !f.filing_date_only) {
+    return `${f.known_on} at ${f.accepted_time_et.slice(0, 5)} New York time`;
+  }
+  return `${f.known_on} (filing date; the time of day is not in the source)`;
+}
+
+/** Where the stored copy came from, in words. */
+export function sourceText(f: FilingResponse): string {
+  if (f.source === "xml") return "Read from the filing itself, downloaded from sec.gov.";
+  if (f.source === "bulk") {
+    const set = f.source_url.split("/").pop()?.split("#")[0] ?? "a data set";
+    return `Read from the SEC's quarterly insider data set (${set}), which gives the filing date but not the time.`;
+  }
+  if (f.source === "13f") return "Read from the SEC's Form 13F data set, which gives the filing date but not the time.";
+  return "Stored from sec.gov.";
+}
+
+/** What the fingerprint is a fingerprint of. */
+export function fingerprintText(f: FilingResponse): string | null {
+  if (!f.raw_sha256) return null;
+  if (f.source === "bulk")
+    return "SHA-256 of a fixed text built from this filing's rows in the data set: the same rows always give the same value.";
+  return "SHA-256 of the file as downloaded: if the SEC's copy ever changed, a new download would not match.";
+}
+
+/** One amendment link as a sentence. */
+export function amendmentText(a: AmendmentRef): string {
+  switch (a.outcome) {
+    case "loaded":
+      return `applied: its rows replaced the earlier ones (${a.reason})`;
+    case "held_back":
+      return `not applied: ${a.reason}`;
+    case "ambiguous":
+      return `not applied: more than one earlier report could be the one it amends (${a.reason})`;
+    default:
+      return `${a.outcome}: ${a.reason}`;
+  }
+}
+
+/** How many rows changed later, for the summary line. */
+export function rowSummary(f: FilingResponse): string {
+  const n = f.rows.length;
+  if (n === 0 && f.held_rows.length > 0)
+    return `${f.held_rows.length} ${f.held_rows.length === 1 ? "row" : "rows"} as filed; not applied to the ledger.`;
+  if (n === 0) return "";
+  const replaced = f.rows.filter((r) => r.replaced_by).length;
+  const changed = f.rows.filter((r) => r.replaced_by && r.replaced_by.changed.length > 0).length;
+  const rows = `${n} ${n === 1 ? "row" : "rows"}`;
+  if (replaced === 0) return `${rows}; none replaced since.`;
+  return `${rows}; ${replaced} replaced by a later amendment, ${changed} of them with different values.`;
+}

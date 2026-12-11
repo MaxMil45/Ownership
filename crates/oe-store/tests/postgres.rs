@@ -4852,3 +4852,91 @@ fn as_of_view_is_unchanged_by_filings_accepted_after_the_day() {
         .is_none());
     s.finish();
 }
+
+/// The filing page (`oe_store::filing_view`): rows with what replaced them
+/// field by field, the amendment link in both directions, a held-back
+/// amendment's rows as filed, and the event that cites the filing.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn filing_view_shows_rows_amendments_and_citing_events() {
+    let mut s = Scratch::new("filing_view");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+           ('0000000010-26-000001', '4',   10, '2026-02-02 20:00:00+00', 'https://www.sec.gov/a', 'aa'),
+           ('0000000010-26-000002', '4/A', 10, '2026-02-20 15:00:00+00', 'https://www.sec.gov/b', 'bb'),
+           ('0000000010-26-000003', '4/A', 10, '2026-02-25 15:00:00+00', 'https://www.sec.gov/c', 'cc');
+         INSERT INTO ownership_filing (accession, issuer_cik, date_of_original_submission) VALUES
+           ('0000000010-26-000001', 99, NULL),
+           ('0000000010-26-000002', 99, '2026-02-02'),
+           ('0000000010-26-000003', 99, '2026-02-02');
+         INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker) VALUES
+           ('0000000010-26-000001', 99, 'Example Inc', 'EX');
+         INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director,
+             is_officer, is_ten_percent_owner, is_other, officer_title) VALUES
+           ('0000000010-26-000001', 0, 10, 'Doe Jane', false, true, false, false, 'CFO');
+         INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after,
+             direct_indirect) VALUES
+           ('0000000010-26-000001', 0, 99, 10, false, '2026-01-30', '2026-02-02 20:00:00+00', 'P', 100, 10, 'A', 1000, 'D');
+         INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after,
+             direct_indirect, supersedes_id)
+           SELECT '0000000010-26-000002', 0, 99, 10, false, '2026-01-30', '2026-02-20 15:00:00+00', 'P', 120, 10,
+                  'A', 1020, 'D', id FROM insider_transaction WHERE accession = '0000000010-26-000001';
+         INSERT INTO amendment_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, code, shares, acquired_disposed) VALUES
+           ('0000000010-26-000003', 0, 99, 10, false, '2026-01-31', 'G', 5, 'D');
+         INSERT INTO amendment_link (amendment_accession, original_accession, replaces_accession, outcome, reason) VALUES
+           ('0000000010-26-000002', '0000000010-26-000001', '0000000010-26-000001', 'loaded', 'restates 1 row(s)'),
+           ('0000000010-26-000003', '0000000010-26-000001', NULL, 'held_back', 'does not restate the report');
+         INSERT INTO event_feed (alert_key, rule_id, known_on, issuer_cik, headline, body) VALUES
+           ('k1', 'insider.cluster_buy@1', '2026-02-02', 99, 'Cluster buy at EX',
+            '{\"receipts\":[{\"accession\":\"0000000010-26-000001\"}]}'),
+           ('k2', 'insider.cluster_buy@1', '2026-02-02', 99, 'Another',
+            '{\"receipts\":[{\"accession\":\"0000000010-26-000009\"}]}');",
+    )
+    .unwrap();
+
+    let v = oe_store::filing_view(c, "0000000010-26-000001")
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.kind, "ownership");
+    assert_eq!(v.known_on, "2026-02-02");
+    assert_eq!(v.accepted_time_et.as_deref(), Some("15:00:00"));
+    assert_eq!(v.ticker.as_deref(), Some("EX"));
+    assert_eq!(v.owners[0].roles, "CFO");
+    assert_eq!(v.rows.len(), 1);
+    let (new, changed) = v.rows[0].replaced_by.as_ref().unwrap();
+    assert_eq!(new.accession, "0000000010-26-000002");
+    assert_eq!(changed, &vec!["shares", "shares_after"]);
+    assert_eq!(v.amended_by.len(), 2);
+    assert_eq!(v.amended_by[1].outcome, "held_back");
+    assert_eq!(v.events.len(), 1, "only the event citing this accession");
+    assert_eq!(v.events[0].key, "k1");
+
+    let a = oe_store::filing_view(c, "0000000010-26-000002")
+        .unwrap()
+        .unwrap();
+    let (old, changed) = a.rows[0].replaces.as_ref().unwrap();
+    assert_eq!(old.accession, "0000000010-26-000001");
+    assert_eq!(changed, &vec!["shares", "shares_after"]);
+    assert_eq!(a.amends.as_ref().unwrap().outcome, "loaded");
+
+    let held = oe_store::filing_view(c, "0000000010-26-000003")
+        .unwrap()
+        .unwrap();
+    assert!(held.rows.is_empty());
+    assert_eq!(held.held_rows.len(), 1);
+    assert_eq!(held.held_rows[0].code, "G");
+    assert_eq!(
+        held.amends.as_ref().unwrap().reason,
+        "does not restate the report"
+    );
+
+    assert!(oe_store::filing_view(c, "0000000010-26-000099")
+        .unwrap()
+        .is_none());
+    s.finish();
+}

@@ -2,7 +2,7 @@ import { getHolderView, type HolderLine } from "./api";
 import { compact, count, today } from "./format";
 import { dateLabel, pct, sourceLabel, yearsBetween } from "./holdingsText";
 import { hashFor } from "./router";
-import { ExternalLink, Term } from "./ui";
+import { ReceiptLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
 
 function Line({ l, now }: { l: HolderLine; now: string }) {
@@ -26,7 +26,7 @@ function Line({ l, now }: { l: HolderLine; now: string }) {
                 {s.percent !== null && <> ({pct(s.percent)}{s.kind === "13f" ? " of the company" : " of the class"})</>}
                 {s.kind === "form4" && <span className="muted"> · {s.detail}</span>}
                 {s.kind !== "13f" && s.kind !== "form4" && <span className="muted"> · {s.detail}</span>}{" "}
-                <ExternalLink url={s.receipt}>filing</ExternalLink>
+                <ReceiptLink url={s.receipt}>filing</ReceiptLink>
                 {i === 0 && l.sources.length > 1 && <span className="chg"> newest</span>}
                 {age >= 2 && <span className="muted"> · {age} years old</span>}
               </li>

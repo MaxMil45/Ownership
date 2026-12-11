@@ -334,7 +334,7 @@ pub fn compare(
 
 const UTC_FORMAT: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'";
 
-fn row_select() -> String {
+pub(crate) fn row_select() -> String {
     format!(
         "t.id, t.accession, t.row_in_filing, t.owner_cik,
          (SELECT r.owner_name FROM filing_owner_role r
@@ -349,7 +349,7 @@ fn row_select() -> String {
     )
 }
 
-fn read_row(r: &postgres::Row, at: usize) -> AsOfRow {
+pub(crate) fn read_row(r: &postgres::Row, at: usize) -> AsOfRow {
     let accession: String = r.get(at + 1);
     let filer_cik: i64 = r.get(at + 14);
     let source: String = r.get(at + 16);

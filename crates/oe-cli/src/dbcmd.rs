@@ -164,6 +164,119 @@ pub fn as_of(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe filing <accession>`: one filing as the ledger holds it.
+pub fn filing(args: &[String]) -> Result<(), String> {
+    let [acc] = args else {
+        return Err("usage: oe filing <accession, e.g. 0001567619-23-001723>".into());
+    };
+    if !oe_store::is_accession(acc) {
+        return Err(format!(
+            "not an accession number (0000000000-00-000000): {acc:?}"
+        ));
+    }
+    let mut client = connect()?;
+    let v = oe_store::filing_view(&mut client, acc)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{acc} is not in the database"))?;
+    println!(
+        "{} {} ({}), filer CIK {}, public {}{}",
+        v.form_type,
+        v.accession,
+        v.kind,
+        v.filer_cik,
+        v.known_on,
+        v.accepted_time_et
+            .as_deref()
+            .map(|t| format!(" {t} US Eastern"))
+            .unwrap_or_else(|| " (filing date; time of day not known)".into())
+    );
+    println!(
+        "source {} {}; stored {}; sha256 {}",
+        v.source,
+        v.source_url,
+        v.fetched_at.as_deref().unwrap_or("-"),
+        v.raw_sha256.as_deref().unwrap_or("-")
+    );
+    if let Some(i) = v.issuer_cik {
+        println!(
+            "company {} {} {}",
+            i,
+            v.issuer_name.as_deref().unwrap_or(""),
+            v.ticker.as_deref().unwrap_or("")
+        );
+    }
+    for o in &v.owners {
+        println!("owner {} {} ({})", o.cik, o.name, o.roles);
+    }
+    for l in &v.rows {
+        let r = &l.row;
+        println!(
+            "row {} {} {} {} sh after {}{}{}",
+            r.row_in_filing + 1,
+            r.transaction_date,
+            r.code,
+            r.shares.map_or("-".into(), |s| s.to_string()),
+            r.shares_after.map_or("-".into(), |s| s.to_string()),
+            l.replaces
+                .as_ref()
+                .map(|(o, c)| format!(
+                    "; replaces {} row {} ({})",
+                    o.accession,
+                    o.row_in_filing + 1,
+                    c.join(", ")
+                ))
+                .unwrap_or_default(),
+            l.replaced_by
+                .as_ref()
+                .map(|(n, c)| format!(
+                    "; replaced by {} on {} ({})",
+                    n.accession,
+                    n.receipt.known_on,
+                    c.join(", ")
+                ))
+                .unwrap_or_default()
+        );
+    }
+    for r in &v.held_rows {
+        println!(
+            "held row {} {} {} {}",
+            r.row_in_filing + 1,
+            r.transaction_date,
+            r.code,
+            r.shares.map_or("-".into(), |s| s.to_string())
+        );
+    }
+    if let Some(a) = &v.amends {
+        println!(
+            "amends {} ({}): {}",
+            a.original_accession.as_deref().unwrap_or("?"),
+            a.outcome,
+            a.reason
+        );
+    }
+    for a in &v.amended_by {
+        println!(
+            "amended by {} on {} ({}): {}",
+            a.amendment.accession, a.amendment.known_on, a.outcome, a.reason
+        );
+    }
+    for s in &v.sections {
+        println!("{}: {}", s.title, s.columns.join(" | "));
+        for row in &s.rows {
+            println!("  {}", row.join(" | "));
+        }
+    }
+    for e in &v.events {
+        println!(
+            "cited by {} {} {}",
+            e.known_on.as_deref().unwrap_or("-"),
+            e.rule_id,
+            e.headline
+        );
+    }
+    Ok(())
+}
+
 /// `oe data-health`: each source's newest item and whether it is behind, and
 /// each derived view's build time against its newest input.
 pub fn data_health(args: &[String]) -> Result<(), String> {

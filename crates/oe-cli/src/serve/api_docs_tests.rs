@@ -407,6 +407,58 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             receipt: receipt.clone(),
         };
         check_payload(
+            "/v1/filing",
+            &filing_json(&oe_store::FilingView {
+                accession: "0000000010-26-000001".into(),
+                form_type: "4".into(),
+                kind: "ownership",
+                filer_cik: 10,
+                accepted_at: Some("2026-02-02T20:00:00Z".into()),
+                accepted_time_et: Some("15:00:00".into()),
+                known_on: "2026-02-02".into(),
+                filing_date_only: false,
+                source: "xml".into(),
+                source_url: "https://www.sec.gov/".into(),
+                fetched_at: Some("2026-02-03T00:00:00Z".into()),
+                raw_sha256: Some("ab".into()),
+                url: "https://www.sec.gov/".into(),
+                issuer_cik: Some(99),
+                issuer_name: Some("Example Inc".into()),
+                ticker: Some("EX".into()),
+                owners: vec![oe_store::FilingOwner {
+                    cik: 10,
+                    name: "Doe Jane".into(),
+                    roles: "director".into(),
+                }],
+                rows: vec![oe_store::FilingLine {
+                    row: row.clone(),
+                    replaces: Some((row.clone(), vec!["shares"])),
+                    replaced_by: None,
+                }],
+                held_rows: vec![row.clone()],
+                amends: Some(oe_store::AmendmentRef {
+                    amendment: receipt.clone(),
+                    form_type: "4/A".into(),
+                    original_accession: Some("0000000010-26-000000".into()),
+                    replaces_accession: None,
+                    outcome: "held_back".into(),
+                    reason: "does not restate".into(),
+                }),
+                amended_by: vec![],
+                sections: vec![oe_store::Section {
+                    title: "Notice".into(),
+                    columns: vec!["Field".into()],
+                    rows: vec![vec!["x".into()]],
+                }],
+                events: vec![oe_store::EventRef {
+                    key: "k".into(),
+                    rule_id: "insider.cluster_buy@1".into(),
+                    known_on: Some("2026-02-02".into()),
+                    headline: "h".into(),
+                }],
+            }),
+        );
+        check_payload(
             "/v1/company/as-of",
             &as_of_json(&oe_store::CompanyAsOf {
                 issuer_cik: 99,

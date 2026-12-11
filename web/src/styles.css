@@ -1281,3 +1281,10 @@ table.health tbody th .small {
     padding: 6px 0;
   }
 }
+
+/* Receipts open in the app; the arrow goes to sec.gov */
+a.sec-link {
+  font-size: 11px;
+  text-decoration: none;
+  color: var(--text-muted);
+}

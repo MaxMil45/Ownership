@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { hashFor } from "./router";
 import { count, money, safeUrl } from "./format";
 import { monthName, type Mark } from "./insights";
 import { niceMax } from "./charts";
@@ -211,13 +212,14 @@ export function TradeChart({
           const d = buy
             ? `M${cx},${cy - s} L${cx + s},${cy + s * 0.8} L${cx - s},${cy + s * 0.8} Z`
             : `M${cx},${cy + s} L${cx + s},${cy - s * 0.8} L${cx - s},${cy - s * 0.8} Z`;
-          const href = safeUrl(m.receipt.url) ?? undefined;
+          // Opens the filing in the app (its timing, rows and amendments); sec.gov is one click on from there.
+          const href = m.receipt.accession
+            ? hashFor("/filing", { accession: m.receipt.accession })
+            : (safeUrl(m.receipt.url) ?? undefined);
           return (
             <a
               key={`${m.day}-${m.owner_cik}-${m.code}`}
               href={href}
-              target="_blank"
-              rel="noopener noreferrer"
               aria-label={`${m.owner_name} ${buy ? "bought" : "sold"} ${money(m.value)} on ${m.day}`}
               onMouseEnter={(e) => show(m, e.currentTarget)}
               onFocus={(e) => show(m, e.currentTarget)}

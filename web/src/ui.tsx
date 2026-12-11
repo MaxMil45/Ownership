@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Async } from "./useAsync";
-import { safeUrl } from "./format";
+import { accessionFromUrl, safeUrl } from "./format";
 import { TERM } from "./glossary";
 import { hashFor } from "./router";
 
@@ -12,6 +12,39 @@ export function ExternalLink({ url, children }: { url: string; children: ReactNo
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
     </a>
+  );
+}
+
+/**
+ * A receipt: opens the filing in the app (what it says, when it became public,
+ * its amendments) with a small link to the same filing on sec.gov. Falls back
+ * to the SEC link alone when the link names no accession.
+ */
+export function ReceiptLink({ url, accession, children }: { url: string; accession?: string; children: ReactNode }) {
+  const acc = accession ?? accessionFromUrl(url);
+  if (!acc) return <ExternalLink url={url}>{children}</ExternalLink>;
+  const sec = safeUrl(url);
+  return (
+    <>
+      <a href={hashFor("/filing", { accession: acc })} title="Open this filing in the app">
+        {children}
+      </a>
+      {sec && (
+        <>
+          {" "}
+          <a
+            className="sec-link"
+            href={sec}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${acc} on sec.gov`}
+            title="On sec.gov"
+          >
+            ↗
+          </a>
+        </>
+      )}
+    </>
   );
 }
 
