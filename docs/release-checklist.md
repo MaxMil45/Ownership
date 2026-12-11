@@ -13,13 +13,14 @@ Prepared 2026-11-21. Publishing is done by the maintainer, not by tools.
 
 ## Before tagging
 
-- [ ] Push and see all CI jobs green on `main`, including the two new ones (`PostgreSQL tests`, `minimum Rust version`), which have not run yet.
+- [x] All eight CI jobs green on `main` (2026-12-11, run 48863578062): tests on Linux and Windows, PostgreSQL tests, minimum Rust version, Docker image, web app, browser extension, dependency audit.
+- [x] *Release binaries* dry run green (2026-12-11, run 48864389493): all five builds, smoke tests (`oe 0.1.0-dev`) and `SHA256SUMS.txt`; nothing published. It first failed because GitHub retired the `macos-14` image; the macOS builds now use `macos-15`.
 - [ ] Gate 1 asks for alerts within 5 minutes of filing. Measured so far: a Form 4 86 s and a Form 144 62 s after acceptance (two filings, 2026-11-20). Run `oe follow --alert` through one full trading day (Monday 2026-11-23 or later) and record the delays.
 - [ ] Optional: try one real Discord webhook (`OE_DISCORD_WEBHOOK_URL`).
 
 ## Releasing
 
-1. Optional dry run: in GitHub Actions, run *Release binaries* (`.github/workflows/release.yml`) manually (`workflow_dispatch`) to verify all five target builds (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and `SHA256SUMS.txt` as workflow artifacts without publishing a release.
+1. Dry run (done 2026-12-11, repeat if the workflow changes): in GitHub Actions, run *Release binaries* (`.github/workflows/release.yml`) manually (`workflow_dispatch`) to verify all five target builds (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and `SHA256SUMS.txt` as workflow artifacts without publishing a release.
 2. In `Cargo.toml`, change `version = "0.1.0-dev"` to `version = "0.1.0"`; run `cargo check` so `Cargo.lock` follows.
 3. In `CHANGELOG.md`, replace "(unreleased)" with the date.
 4. Commit, then tag and push:

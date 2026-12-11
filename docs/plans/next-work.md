@@ -125,7 +125,7 @@ Phase 1 promises email; Discord and webhooks exist, email does not.
 **Done when** the stand-in test passes, a repeat run sends nothing, `--no-default-features` still
 builds, and `docs/how-to-run.md` explains the settings with a common provider as an example.
 
-## 3. Release v0.1 paperwork
+## 3. Release v0.1 paperwork - PARTLY DONE 2026-12-11 (CHANGELOG in line, release dry run green after moving macOS to macos-15; delay figures wait for the M1 day run)
 
 After M1 has produced a full day of delays:
 - Run `oe alert-delays` for that day; write the median, 95th percentile and worst delay per form into
