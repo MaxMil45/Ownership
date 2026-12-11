@@ -22,6 +22,8 @@ It does, in order:
 
 `-Quick` leaves out the quarterly fund data sets (13F and N-PORT) and the companies' former names (about 2 GB together) so the first run stays short; the next run without `-Quick` adds them.
 
+**Measured** on 2026-12-11 on a Windows laptop, from `git clone` to the app answering, following this page: **3 min 14 s** (build 1 min, downloads 2 min for 2026-12-04: 561 Forms 3/4/5, 149 Form 144s, 52 Schedule 13D/Gs, 3 contest filings, 19 periodic reports; loading and building 56 events a few seconds). The Rust and npm package caches were already on that computer; on a new computer add the tool installs and a few more minutes for the first build to download its packages.
+
 Keep the window open while you use the app; **Ctrl+C** stops it. Next time, `.\scripts\start.ps1` alone starts it again in seconds.
 
 ## What you will see
