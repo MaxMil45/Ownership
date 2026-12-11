@@ -605,10 +605,10 @@ mod tests {
     fn nothing_changed_when_today_knows_the_same_rows() {
         let a = row(1, 10, "2026-02-27", "2026-03-02T21:00:00Z");
         let c = compare(
-            &[a.clone()],
+            std::slice::from_ref(&a),
             &HashMap::new(),
             &HashMap::new(),
-            &[a],
+            std::slice::from_ref(&a),
             DAY,
             CUTOFF,
         );
@@ -625,10 +625,10 @@ mod tests {
         let mut after = row(3, 10, "2026-03-05", "2026-03-06T21:00:00Z");
         after.shares_after = Some(9.0);
         let c = compare(
-            &[a.clone()],
+            std::slice::from_ref(&a),
             &HashMap::new(),
             &HashMap::new(),
-            &[a, b.clone(), after],
+            &[a.clone(), b.clone(), after],
             DAY,
             CUTOFF,
         );
@@ -644,10 +644,10 @@ mod tests {
         let on_time = row(1, 10, "2026-03-02", "2026-03-03T04:59:59Z");
         let next_day = row(2, 11, "2026-03-02", "2026-03-03T05:00:00Z");
         let c = compare(
-            &[on_time.clone()],
+            std::slice::from_ref(&on_time),
             &HashMap::new(),
             &HashMap::new(),
-            &[on_time, next_day.clone()],
+            &[on_time.clone(), next_day.clone()],
             DAY,
             CUTOFF,
         );
