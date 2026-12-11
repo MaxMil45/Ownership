@@ -897,6 +897,11 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                 class_title: Some("Common".into()),
                 units: Some(1000.0),
                 market_value: Some(100_000.0),
+                classes: vec![oe_store::Form144Class {
+                    class_title: "Common".into(),
+                    units: Some(1000.0),
+                    market_value: Some(100_000.0),
+                }],
                 plan_adoption_dates: vec!["2026-01-01".into()],
                 relationships: vec!["Officer".into()],
             }],

@@ -11,6 +11,15 @@ use std::collections::{BTreeSet, HashMap};
 /// Rows shown per kind.
 pub const NOTICE_LIMIT: usize = 50;
 
+/// One class of securities named in a Form 144 notice (a notice can name
+/// several: common and preferred, or two series).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Form144Class {
+    pub class_title: String,
+    pub units: Option<f64>,
+    pub market_value: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form144Item {
     pub accession: String,
@@ -20,9 +29,12 @@ pub struct Form144Item {
     pub ticker: Option<String>,
     pub notice_date: Option<String>,
     pub filed_on: Option<String>,
+    /// The first class named, with its units and value (kept for
+    /// compatibility); every class, in the notice's order, is in `classes`.
     pub class_title: Option<String>,
     pub units: Option<f64>,
     pub market_value: Option<f64>,
+    pub classes: Vec<Form144Class>,
     pub plan_adoption_dates: Vec<String>,
     /// As ticked: Officer, Director, 10% Stockholder, ...
     pub relationships: Vec<String>,
@@ -138,6 +150,7 @@ pub fn investor_notices(client: &mut Client, key: &str) -> Result<InvestorNotice
                 class_title: r.get(9),
                 units: r.get(10),
                 market_value: r.get(11),
+                classes: Vec::new(),
                 plan_adoption_dates: r.get(7),
                 relationships: r.get(8),
             });
@@ -145,6 +158,22 @@ pub fn investor_notices(client: &mut Client, key: &str) -> Result<InvestorNotice
         items.sort_by(|a, b| (&b.filed_on, &b.accession).cmp(&(&a.filed_on, &a.accession)));
         out.form144_total = items.len();
         items.truncate(NOTICE_LIMIT);
+        let accessions: Vec<String> = items.iter().map(|i| i.accession.clone()).collect();
+        let mut classes: HashMap<String, Vec<Form144Class>> = HashMap::new();
+        for r in client.query(
+            "SELECT accession, class_title, units::float8, aggregate_market_value::float8
+             FROM form144_security WHERE accession = ANY($1) ORDER BY accession, position",
+            &[&accessions],
+        )? {
+            classes.entry(r.get(0)).or_default().push(Form144Class {
+                class_title: r.get(1),
+                units: r.get(2),
+                market_value: r.get(3),
+            });
+        }
+        for i in &mut items {
+            i.classes = classes.remove(&i.accession).unwrap_or_default();
+        }
         out.form144 = items;
     }
 

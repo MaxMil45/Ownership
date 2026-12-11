@@ -13,6 +13,7 @@ const notice = (o: Partial<Form144Notice>): Form144Notice => ({
   class_title: "Common",
   units: 1000,
   market_value: 250000,
+  classes: [{ class_title: "Common", units: 1000, market_value: 250000 }],
   plan_adoption_dates: [],
   relationships: ["Officer"],
   ...o,
@@ -44,7 +45,18 @@ describe("notice lines", () => {
     expect(line).toContain("Planned to sell 1,000 Common");
     expect(line).toContain("worth about");
     expect(line).toContain("plan adopted 2026-01-15");
-    expect(noticeLine(notice({ units: null, market_value: null }))).toBe("Planned to sell Common");
+    expect(noticeLine(notice({ units: null, market_value: null, classes: [{ class_title: "Common", units: null, market_value: null }] }))).toBe("Planned to sell Common");
+    // A notice that names two classes shows both and the value of both.
+    const two = noticeLine(
+      notice({
+        classes: [
+          { class_title: "Common", units: 1000, market_value: 250000 },
+          { class_title: "Class B", units: 500, market_value: 100000 },
+        ],
+      }),
+    );
+    expect(two).toContain("Planned to sell 1,000 Common and 500 Class B");
+    expect(two).toContain("worth about $350.0K in all");
   });
 
   it("describes an adopted, an ended and an unspecified plan", () => {

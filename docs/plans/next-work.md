@@ -151,7 +151,7 @@ The database holds weeks of downloads and loads (13F alone 5.8 GB). Losing it wo
 ## 5. Data gaps that users will notice
 
 Do one at a time; each is small.
-1. **Form 144 notices with several security classes** show only the first. Parse and store all
+1. **Form 144 notices with several security classes** show only the first. DONE 2026-12-11 (profile line, `/v1/investor/notices` `classes`; alerts already summed them). Parse and store all
    classes (`form144_security` already exists), show them on the profile page and in the alert text.
 2. **Registry P1: renamed companies.** Use `issuer_alias` (former names) and the submissions names
    so a search for an old name finds the company, and 13F rows filed under the old name link.

@@ -87,7 +87,7 @@ pub(crate) fn notices_json(n: &oe_store::InvestorNotices) -> String {
         .iter()
         .map(|i| {
             format!(
-                "{{\"accession\":{},\"url\":{},\"company_cik\":{},\"company\":{},\"ticker\":{},\"notice_date\":{},\"filed_on\":{},\"class_title\":{},\"units\":{},\"market_value\":{},\"plan_adoption_dates\":{},\"relationships\":{}}}",
+                "{{\"accession\":{},\"url\":{},\"company_cik\":{},\"company\":{},\"ticker\":{},\"notice_date\":{},\"filed_on\":{},\"class_title\":{},\"units\":{},\"market_value\":{},\"classes\":[{}],\"plan_adoption_dates\":{},\"relationships\":{}}}",
                 json_string(&i.accession),
                 json_string(&i.url),
                 i.company_cik,
@@ -98,6 +98,16 @@ pub(crate) fn notices_json(n: &oe_store::InvestorNotices) -> String {
                 opt_str(i.class_title.as_deref()),
                 json_number(i.units),
                 json_number(i.market_value),
+                i.classes
+                    .iter()
+                    .map(|c| format!(
+                        "{{\"class_title\":{},\"units\":{},\"market_value\":{}}}",
+                        json_string(&c.class_title),
+                        json_number(c.units),
+                        json_number(c.market_value)
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(","),
                 str_array(&i.plan_adoption_dates),
                 str_array(&i.relationships)
             )

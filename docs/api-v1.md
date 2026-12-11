@@ -309,7 +309,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Auth:** Required.
 - **Query parameters:** `id` (required, 1 to 200 chars: investor ID or identity key).
 - **Response (`200`):**
-  - `form144_total` (integer), `form144`: `{accession, url, company_cik, company, ticker, notice_date, filed_on, class_title, units, market_value, plan_adoption_dates, relationships}[]`.
+  - `form144_total` (integer), `form144`: `{accession, url, company_cik, company, ticker, notice_date, filed_on, class_title, units, market_value, classes, plan_adoption_dates, relationships}[]`. `class_title`, `units` and `market_value` are the notice's first class; `classes` is every class it names, in order: `{class_title, units, market_value}[]` (a notice can name common and preferred stock, or two series).
   - `plans_total` (integer), `plans`: `{accession, url, company_cik, company, ticker, report_type, period_end, filed_on, title, adopted, terminated, rule_10b5_1, adoption_date, termination_date, securities_amount, duration_days}[]`.
 
 ### `GET /v1/review`

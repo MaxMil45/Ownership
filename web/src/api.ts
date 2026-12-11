@@ -727,6 +727,12 @@ export const getFamily = (cik: number, issuer?: number, signal?: AbortSignal) =>
 export const getCompanyHolders = (cik: number, signal?: AbortSignal) =>
   request<CompanyHoldersResponse>(`/holdings/company?cik=${cik}&limit=25`, { signal });
 
+export interface Form144Class {
+  class_title: string;
+  units: number | null;
+  market_value: number | null;
+}
+
 export interface Form144Notice {
   accession: string;
   url: string;
@@ -738,6 +744,8 @@ export interface Form144Notice {
   class_title: string | null;
   units: number | null;
   market_value: number | null;
+  /** Every class the notice names, in order; the three fields above are the first. */
+  classes: Form144Class[];
   plan_adoption_dates: string[];
   relationships: string[];
 }

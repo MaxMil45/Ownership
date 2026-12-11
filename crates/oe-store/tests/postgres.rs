@@ -2674,6 +2674,14 @@ fn the_registry_is_stable_explained_and_corrected_by_review() {
             let n = oe_store::investor_notices(&mut s.client, &investor).unwrap();
             if src == "f144" {
                 assert!(n.form144_total > 0, "an f144 identity points at notices");
+                // Every class a notice names is listed; the first is the old single one.
+                for item in &n.form144 {
+                    assert!(!item.classes.is_empty(), "{}", item.accession);
+                    assert_eq!(
+                        item.classes[0].class_title.as_str(),
+                        item.class_title.as_deref().unwrap_or("")
+                    );
+                }
             } else {
                 assert!(n.plans_total > 0, "an i408 identity points at plans");
             }

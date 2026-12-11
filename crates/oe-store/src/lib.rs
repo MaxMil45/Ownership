@@ -106,7 +106,7 @@ pub use models::{
     TimedInvestorLink, Track1Dataset, MODELS, MODEL_METHOD, MODEL_METHOD_SPEC, MODEL_METHOD_V2,
     MODEL_METHOD_V2_SPEC,
 };
-pub use notices::{investor_notices, Form144Item, InvestorNotices, PlanItem};
+pub use notices::{investor_notices, Form144Class, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{
     company_funds, find_funds, fund_series, link_fund_holdings, load_nport_set, nport_sets,
     rebuild_nport_current, ticker_index, CompanyFunds, FundRow, FundSeries, NportLoadReport,

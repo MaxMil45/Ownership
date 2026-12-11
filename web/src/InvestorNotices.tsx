@@ -6,9 +6,14 @@ import { useAsync } from "./useAsync";
 
 /** One line per Form 144: what the filer said they planned to sell. */
 export function noticeLine(n: Form144Notice): string {
+  // Every class the notice names: "1,000 Common and 500 Preferred, worth about $X in all".
+  const classes = n.classes.length > 0 ? n.classes : [{ class_title: n.class_title ?? "shares", units: n.units, market_value: n.market_value }];
+  const named = classes.map((c) => (c.units !== null ? `${count(c.units)} ${c.class_title}` : c.class_title));
+  const known = classes.map((c) => c.market_value).filter((v): v is number => v !== null);
+  const total = known.length > 0 ? known.reduce((a, b) => a + b, 0) : null;
   const what = [
-    n.units !== null ? `${count(n.units)} ${n.class_title ?? "shares"}` : (n.class_title ?? "shares"),
-    n.market_value !== null ? `worth about ${money(n.market_value)}` : null,
+    named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}` : named[0],
+    total !== null ? `worth about ${money(total)}${classes.length > 1 ? " in all" : ""}` : null,
   ]
     .filter(Boolean)
     .join(" ");
