@@ -139,3 +139,95 @@ def capacity_v2_report(r: dict) -> str:
                 out.append(f"| `{row['feature']}` | {row['mean_abs_shap']:.4f} | {100 * row['share']:.1f}% |")
         out.append("")
     return "\n".join(out) + "\n"
+
+
+def headroom_report(r: dict) -> str:
+    hw = r.get("hardware", {})
+    gpu = hw.get("gpu_name") or "CPU only"
+    out = [
+        f"# {r['study']}: run of {r['started'][:10]}",
+        "",
+        f"Spec SHA-256 `{r['spec_sha256'][:12]}…` · k = {r['k_comparisons']} · "
+        f"calibration `{r.get('calibration')}` · {r['draws']} bootstrap draws · "
+        f"hardware: {gpu} ({hw.get('cpu_count')} CPUs) · "
+        f"complete run: **{'yes' if r['complete_run'] else 'no (partial: not the study result)'}**",
+        "",
+        "100% pure SEC filings (zero price tables, zero derived mutable tables). Walk-forward years only; "
+        "no lockbox case was exported. Adoption requires `>= +0.015` vs `r1_full` benchmark, "
+        "Bonferroni `k = 23` CI > 0, required positive years, `ECE <= 0.02`, and `|Cox intercept| <= 0.20`.",
+        "",
+    ]
+    for target, t in r["targets"].items():
+        out += [
+            f"## {target} (`{t['model_id']}`, {t['rows']:,} cases, {t['positives']:,} pos, "
+            f"lockbox < {t['lockbox_start']}, ledger {t.get('ledger_date')})",
+            "",
+            f"**Decision:** {t['decision']}",
+            "",
+            "### H1: Pure-SEC feature-group ablation (`lgbm_free`)",
+            "",
+            "| Arm | Feats | Skill vs `r1_full` | Adjusted range (k=23) | Skill vs `base` | ROC AUC | ECE [95% CI] | Cox int | Cox slope | Yrs > r1 | Graduates |",
+            "| --- | ---: | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | --- |",
+        ]
+        for arm, ad in t["arms"].items():
+            ld = ad["learners"].get("lgbm_free")
+            if not ld:
+                continue
+            vr1 = ld.get("vs_r1_full")
+            vb = ld.get("vs_base")
+            eb = ld["ece_bootstrap_95"]
+            cox = ld["cox_calibration"]
+            yr_str = (
+                f"{ld['positive_years_vs_r1']}/{len(ld['per_year'])} (need {ld['years_required']})"
+                if arm.startswith("r2_")
+                else f"{ld['positive_years_vs_base']}/{len(ld['per_year'])} vs base"
+            )
+            out.append(
+                f"| `{arm}` | {ad['n_features']} "
+                f"| {_s(vr1['ll_skill'] if vr1 else None)} "
+                f"| [{_s(vr1['skill_ci_low'] if vr1 else None)}, {_s(vr1['skill_ci_high'] if vr1 else None)}] "
+                f"| {_s(vb['ll_skill'] if vb else None)} "
+                f"| {_s(ld['roc_auc'], False)} "
+                f"| {ld['ece']:.4f} [{_s(eb['ci_low'], False, 3)}, {_s(eb['ci_high'], False, 3)}] "
+                f"| {_s(cox['intercept'], True, 3)} | {_s(cox['slope'], False, 2)} "
+                f"| {yr_str} | {'**YES**' if ld['graduates'] else 'no'} |"
+            )
+
+        r2_all = t["arms"].get("r2_all")
+        if r2_all and len(r2_all["learners"]) > 1:
+            out += [
+                "",
+                "### H2: Multi-family GPU benchmark (`r2_all` vs `r1_full` benchmark)",
+                "",
+                "| Learner | `r2_all` vs `r1_full` | Adjusted range (k=23) | `r2_all` vs `base` | `r1_full` vs `base` | ROC AUC | ECE | Cox int | Cox slope | Graduates |",
+                "| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+            ]
+            r1_arm = t["arms"].get("r1_full", {}).get("learners", {})
+            for name, ld in r2_all["learners"].items():
+                vr1 = ld.get("vs_r1_full")
+                vb = ld.get("vs_base")
+                r1_vb = r1_arm.get(name, {}).get("vs_base")
+                cox = ld["cox_calibration"]
+                out.append(
+                    f"| `{name}` | {_s(vr1['ll_skill'] if vr1 else None)} "
+                    f"| [{_s(vr1['skill_ci_low'] if vr1 else None)}, {_s(vr1['skill_ci_high'] if vr1 else None)}] "
+                    f"| {_s(vb['ll_skill'] if vb else None)} "
+                    f"| {_s(r1_vb['ll_skill'] if r1_vb else None)} "
+                    f"| {_s(ld['roc_auc'], False)} | {ld['ece']:.4f} "
+                    f"| {_s(cox['intercept'], True, 3)} | {_s(cox['slope'], False, 2)} "
+                    f"| {'**YES**' if ld['graduates'] else 'no'} |"
+                )
+
+        shap_r2 = t.get("shap_lgbm_free", {}).get("r2_all", {})
+        if shap_r2.get("mean_abs_shap"):
+            out += [
+                "",
+                f"### Top TreeSHAP features (`r2_all`, `lgbm_free`, Spearman ρ mean={_s(shap_r2.get('mean_spearman'), False, 3)}, min={_s(shap_r2.get('min_spearman'), False, 3)})",
+                "",
+                "| Feature | Mean |SHAP| | Share |",
+                "| --- | ---: | ---: |",
+            ]
+            for row in shap_r2["mean_abs_shap"][:12]:
+                out.append(f"| `{row['feature']}` | {row['mean_abs_shap']:.4f} | {100 * row['share']:.1f}% |")
+        out.append("")
+    return "\n".join(out) + "\n"

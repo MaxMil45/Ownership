@@ -11,28 +11,39 @@ use crate::args::folder;
 use crate::dbcmd::database_url;
 use oe_alerts::render::json_string;
 use oe_model::{evaluate_model, EvaluationReport, Sample, SignConstraint, SkillSummary};
-use oe_store::{find_model, load_model_dataset, ModelDef, MODELS};
+use oe_store::{
+    extract_round2_dataset, find_model, load_model_dataset, ModelDef, Round2Dataset, Round2Target,
+    MODELS,
+};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: oe model-export <name>... | --all [--out data/research/exports]";
+const USAGE: &str =
+    "usage: oe model-export <name>... | --all | --round2 [--out data/research/exports]";
 
 pub fn model_export(args: &[String]) -> Result<(), String> {
     let mut names: Vec<String> = Vec::new();
     let mut all = false;
-    let mut out_root = PathBuf::from("data/research/exports");
+    let mut round2 = false;
+    let mut out_root: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--all" => all = true,
-            "--out" => out_root = folder(&mut it, "--out")?,
+            "--round2" => round2 = true,
+            "--out" => out_root = Some(folder(&mut it, "--out")?),
             s if s.starts_with('-') => return Err(format!("unknown option {s:?} ({USAGE})")),
             s => names.push(s.to_string()),
         }
     }
+    if round2 {
+        let root = out_root.unwrap_or_else(|| PathBuf::from("data/research/exports_r2"));
+        return export_round2(&names, &root);
+    }
+    let out_root = out_root.unwrap_or_else(|| PathBuf::from("data/research/exports"));
     let defs: Vec<&'static ModelDef> = if all {
         // The latest version of each exportable model.
         let mut latest: Vec<&'static ModelDef> = Vec::new();
@@ -114,6 +125,129 @@ pub fn model_export(args: &[String]) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn export_round2(names: &[String], out_root: &Path) -> Result<(), String> {
+    let targets: Vec<Round2Target> = if names.is_empty() {
+        Round2Target::ALL.to_vec()
+    } else {
+        names
+            .iter()
+            .map(|n| match n.as_str() {
+                "next_buyer" | "insider.next_buyer" => Ok(Round2Target::NextBuyer),
+                "sale_follows_notice" | "insider.sale_follows_notice" => {
+                    Ok(Round2Target::SaleFollowsNotice)
+                }
+                "distress" | "company.distress" => Ok(Round2Target::Distress),
+                other => Err(format!(
+                    "unknown Round 2 target {other:?} (expected next_buyer, sale_follows_notice, or distress)"
+                )),
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let url = database_url()?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    for target in targets {
+        let started = std::time::Instant::now();
+        let ds =
+            extract_round2_dataset(&mut client, target, None, false).map_err(|e| e.to_string())?;
+        let dir = out_root.join(format!("{}.r2", target.name()));
+        fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        write_round2_csv(&dir.join("data.csv"), &ds)?;
+        let meta = render_round2_meta(&ds);
+        fs::write(dir.join("meta.json"), meta)
+            .map_err(|e| format!("could not write meta.json: {e}"))?;
+        let pos = ds.rows.iter().filter(|r| r.y).count();
+        println!(
+            "r2 {}: {} cases ({} positive), {} pure-SEC features, lockbox < {}, {:.1} s -> {}",
+            target.name(),
+            ds.rows.len(),
+            pos,
+            ds.all_names.len(),
+            target.lockbox_start(),
+            started.elapsed().as_secs_f64(),
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+fn write_round2_csv(path: &Path, ds: &Round2Dataset) -> Result<(), String> {
+    let file = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut w = BufWriter::new(file);
+    let mut header = String::from("case_ref,issuer_cik,known_on,month,y");
+    for i in 0..ds.all_names.len() {
+        let _ = write!(header, ",x{i}");
+    }
+    let io = |e: std::io::Error| format!("{}: {e}", path.display());
+    writeln!(w, "{header}").map_err(io)?;
+    for r in &ds.rows {
+        let mut line = format!(
+            "{},{},{},{},{}",
+            csv_field(&r.case_ref),
+            r.issuer_cik,
+            r.known_on,
+            r.month,
+            u8::from(r.y)
+        );
+        for &v in &r.features {
+            line.push(',');
+            line.push_str(&num(v));
+        }
+        writeln!(w, "{line}").map_err(io)?;
+    }
+    w.flush().map_err(io)
+}
+
+fn render_round2_meta(ds: &Round2Dataset) -> String {
+    let t = ds.target;
+    let years: Vec<String> = t
+        .walkforward_years()
+        .iter()
+        .map(|y| y.to_string())
+        .collect();
+    let feats: Vec<String> = ds
+        .all_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            format!(
+                "{{\"column\":\"x{i}\",\"name\":{},\"price_derived\":false}}",
+                json_string(n)
+            )
+        })
+        .collect();
+    let cols_of = |names: &[&str]| -> String {
+        let mut out = Vec::with_capacity(names.len());
+        for &n in names {
+            if let Some(idx) = ds.all_names.iter().position(|&x| x == n) {
+                out.push(format!("\"x{idx}\""));
+            }
+        }
+        format!("[{}]", out.join(","))
+    };
+    let groups: Vec<String> = ds
+        .r2_groups
+        .iter()
+        .map(|(gname, cols)| format!("{}:{}", json_string(gname), cols_of(cols)))
+        .collect();
+    format!(
+        "{{\n\"schema\":\"round2.v1\",\n\"target\":{},\n\"model_id\":{},\n\"track\":1,\n\"survivors_only\":false,\n\"horizon_days\":{},\n\"embargo_days\":{},\n\"walkforward_years\":[{}],\n\"min_positive_folds\":{},\n\"max_ece\":0.02,\n\"lockbox_start\":\"{}\",\n\"ledger_date\":{},\n\"rows\":{},\n\"positives\":{},\n\"base_columns\":{},\n\"r1_columns\":{},\n\"r2_groups\":{{{}}},\n\"features\":[{}]\n}}\n",
+        json_string(t.name()),
+        json_string(t.model_id()),
+        t.horizon_days(),
+        t.embargo_days(),
+        years.join(","),
+        t.min_positive_folds(),
+        t.lockbox_start(),
+        json_string(&ds.ledger_date),
+        ds.rows.len(),
+        ds.rows.iter().filter(|r| r.y).count(),
+        cols_of(&ds.base_names),
+        cols_of(&ds.r1_names),
+        groups.join(","),
+        feats.join(","),
+    )
 }
 
 /// Price models are never exported (ADR 0003); the reason otherwise.

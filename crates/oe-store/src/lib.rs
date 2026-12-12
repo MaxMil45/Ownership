@@ -30,6 +30,7 @@ pub mod matching;
 pub mod members;
 pub mod mentions;
 pub mod model_distress;
+pub mod model_features;
 pub mod model_notice;
 pub mod models;
 pub mod notices;
@@ -109,6 +110,7 @@ pub use model_distress::{
     build_distress_samples, extract_distress_dataset, DistressDataset, DistressDiagnostics,
     DistressInputs,
 };
+pub use model_features::{extract_round2_dataset, Round2Dataset, Round2Row, Round2Target};
 pub use model_notice::{
     build_notice_samples, extract_notice_dataset, NoticeDataset, RawNotice, SellerRows,
 };

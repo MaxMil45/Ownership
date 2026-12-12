@@ -25,6 +25,7 @@
 param(
     [Parameter(Mandatory)] [string] $Arguments,
     [Parameter(Mandatory)] [string] $OutName,
+    [string] $ExportsDir = "data\research\exports",
     [string] $Session = "oe-research",
     [ValidateSet("", "T4", "L4", "G4", "A100")] [string] $Gpu = "",
     [switch] $Export,
@@ -33,7 +34,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
-$exports = Join-Path $repo "data\research\exports"
+$exports = if ([System.IO.Path]::IsPathRooted($ExportsDir)) { $ExportsDir } else { Join-Path $repo $ExportsDir }
 $outDir = Join-Path $repo "data\research\runs\$OutName"
 if (-not $DryRun -and -not (Test-Path $Colab)) { throw "Colab CLI not found at $Colab" }
 

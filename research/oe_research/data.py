@@ -10,11 +10,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-# Short names for the three Track 1 targets (research.model_capacity@1, "Data").
+# Short names for the Track 1 targets (`research.model_capacity@1/@2` and `research.feature_headroom@1`).
 TARGETS = {
     "insider.next_buyer": "next_buyer",
     "insider.sale_follows_notice": "sale_follows_notice",
     "company.bankruptcy": "bankruptcy",
+    "company.distress": "distress",
 }
 
 _SIGN = {"non_negative": 1, "non_positive": -1, "any": 0}
@@ -233,14 +234,168 @@ def purged_calibration_blocks(known_on: np.ndarray, gap_days: int, min_train: in
     return out
 
 
+def purged_kfold_blocks(
+    known_on: np.ndarray,
+    gap_days: int,
+    n_blocks: int = 4,
+    min_train: int = 100,
+) -> list[tuple[np.ndarray, int, int]]:
+    """Bidirectionally purged and embargoed blocked K-fold splits inside a chronological slice.
+
+    Partitions `0..n` into `n_blocks` equal chronological blocks `[lo, hi)`. For each block `k`,
+    the training indices `tr_k` keep ONLY rows strictly satisfying:
+        `known_on[i] <= known_on[lo] - (gap_days + 1)`
+        OR `known_on[i] >= known_on[hi - 1] + (gap_days + 1)`.
+    Returns a list of `(tr_k, lo, hi)` tuples (each `tr_k` stays in chronological order).
+    """
+    n = len(known_on)
+    if n < max(60, min_train + 20) or n_blocks < 2:
+        return []
+    block = n // n_blocks
+    if block < 1:
+        return []
+    gap = np.timedelta64(gap_days + 1, "D")
+    out: list[tuple[np.ndarray, int, int]] = []
+    for k in range(n_blocks):
+        lo = k * block
+        hi = n if k == n_blocks - 1 else (k + 1) * block
+        if hi <= lo:
+            continue
+        left_cut = known_on[lo] - gap
+        right_cut = known_on[hi - 1] + gap
+        tr_k = np.flatnonzero((known_on <= left_cut) | (known_on >= right_cut))
+        if len(tr_k) < min_train:
+            continue
+        out.append((tr_k, lo, hi))
+    return out
+
+
+@dataclass
+class Round2Export:
+    """Pure-SEC multi-table Round 2 export written by `oe model-export --round2` (`schema: round2.v1`)."""
+
+    path: Path
+    meta: dict
+    case_ref: np.ndarray
+    issuer_cik: np.ndarray
+    known_on: np.ndarray  # datetime64[D]
+    month: np.ndarray  # "YYYY-MM"
+    y: np.ndarray  # bool
+    x_all: np.ndarray  # (n, d) float64
+    col_keys: list[str]  # ["x0", "x1", ...]
+    feature_names: list[str]
+
+    @property
+    def target(self) -> str:
+        raw = self.meta.get("target") or self.meta.get("name", "")
+        return TARGETS.get(raw, raw)
+
+    @property
+    def gap_days(self) -> int:
+        return int(self.meta["horizon_days"]) + int(self.meta["embargo_days"])
+
+    @property
+    def price_derived_columns(self) -> list[str]:
+        name = self.meta.get("target") or self.meta.get("name", "")
+        return sorted({
+            f["name"]
+            for f in self.meta.get("features", [])
+            if is_price_derived_feature(name, f)
+        })
+
+    @property
+    def group_names(self) -> list[str]:
+        return list(self.meta.get("r2_groups", {}).keys())
+
+    @property
+    def arm_names(self) -> list[str]:
+        return ["base", "r1_full"] + self.group_names + ["r2_all"]
+
+    def arm_matrix(self, arm: str) -> tuple[np.ndarray, list[str]]:
+        col_to_i = {c: i for i, c in enumerate(self.col_keys)}
+        if arm == "base":
+            cols = list(self.meta["base_columns"])
+        elif arm == "r1_full":
+            cols = list(self.meta["r1_columns"])
+        elif arm in self.meta.get("r2_groups", {}):
+            cols = list(self.meta["r1_columns"]) + [
+                c for c in self.meta["r2_groups"][arm] if c not in self.meta["r1_columns"]
+            ]
+        elif arm == "r2_all":
+            seen = list(self.meta["r1_columns"])
+            seen_set = set(seen)
+            for gcols in self.meta.get("r2_groups", {}).values():
+                for c in gcols:
+                    if c not in seen_set:
+                        seen.append(c)
+                        seen_set.add(c)
+            cols = seen
+        else:
+            raise ValueError(f"unknown Round 2 arm {arm!r} (valid: {self.arm_names})")
+        idx = [col_to_i[c] for c in cols]
+        return self.x_all[:, idx], [self.feature_names[i] for i in idx]
+
+    def __len__(self) -> int:
+        return len(self.y)
+
+
+def load_round2_export(path, require_pure_sec: bool = True) -> Round2Export:
+    path = Path(path)
+    meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
+    if meta.get("schema") != "round2.v1":
+        raise ValueError(f"{path}: expected schema 'round2.v1', got {meta.get('schema')!r}")
+    if meta.get("track") == 2 or meta.get("survivors_only"):
+        raise ValueError(f"{path}: Track 2 / price-dependent exports are not allowed")
+    feats = meta.get("features", [])
+    tname = meta.get("target") or meta.get("name", "")
+    pd_cols = [f["name"] for f in feats if is_price_derived_feature(tname, f)]
+    if require_pure_sec and pd_cols:
+        raise ValueError(f"{path}: Round 2 export must be pure-SEC, found price-derived {pd_cols}")
+    df = pd.read_csv(
+        path / "data.csv",
+        dtype={"case_ref": str, "month": str, "known_on": str},
+        keep_default_na=True,
+    )
+    df = df.sort_values(["known_on", "case_ref"], kind="stable").reset_index(drop=True)
+    known = df["known_on"].to_numpy().astype("datetime64[D]")
+    lockbox = np.datetime64(meta["lockbox_start"], "D")
+    if (known >= lockbox).any():
+        raise ValueError(f"{path}: export holds cases on or after the lockbox start {lockbox}")
+    col_keys = [f["column"] for f in feats]
+    feature_names = [f["name"] for f in feats]
+    return Round2Export(
+        path=path,
+        meta=meta,
+        case_ref=df["case_ref"].to_numpy(),
+        issuer_cik=df["issuer_cik"].to_numpy(np.int64),
+        known_on=known,
+        month=df["month"].to_numpy(),
+        y=df["y"].to_numpy().astype(bool),
+        x_all=df[col_keys].to_numpy(np.float64),
+        col_keys=col_keys,
+        feature_names=feature_names,
+    )
+
+
+def _is_round2_dir(d: Path) -> bool:
+    mp = d / "meta.json"
+    if not mp.exists():
+        return False
+    try:
+        return json.loads(mp.read_text(encoding="utf-8")).get("schema") == "round2.v1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def preflight_exports(export_dirs, require_pure_sec: bool = True) -> dict:
-    """Audit every export directory for lockbox safety, Track 2 exclusion, and price-derived columns."""
+    """Audit every export directory (legacy or `round2.v1`) for lockbox safety, Track 2 exclusion,
+    and price-derived columns."""
     problems = []
     summary = []
     for d in export_dirs:
         d = Path(d)
         try:
-            ex = load_export(d)
+            ex = load_round2_export(d, require_pure_sec=False) if _is_round2_dir(d) else load_export(d)
         except Exception as exc:  # noqa: BLE001
             problems.append(f"{d}: {exc}")
             continue
@@ -271,6 +426,14 @@ def sanitize_exports_for_remote(export_dirs, dst_root) -> dict:
     stripped_report = {}
     for d in export_dirs:
         d = Path(d)
+        if _is_round2_dir(d):
+            ex_r2 = load_round2_export(d, require_pure_sec=True)
+            out_dir = dst_root / d.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "data.csv").write_bytes((d / "data.csv").read_bytes())
+            (out_dir / "meta.json").write_bytes((d / "meta.json").read_bytes())
+            stripped_report[d.name] = ex_r2.price_derived_columns
+            continue
         ex = load_export(d)  # Enforces lockbox & Track 2 checks.
         meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         df = pd.read_csv(d / "data.csv", dtype={"case_ref": str, "month": str, "known_on": str,

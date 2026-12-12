@@ -5,6 +5,7 @@
     sanitize    --exports DIR... --out DIR  copy exports stripping price-derived columns for remote runs
     capacity    --exports DIR... --out DIR  research.model_capacity@1 (legacy)
     capacity-v2 --exports DIR... --out DIR  research.model_capacity@2 (pure-SEC, matched-arm, GPU-ready)
+    headroom    --exports DIR... --out DIR  research.feature_headroom@1 (Round 2 cross-filing + distress)
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import capacity, capacity_v2
+from . import capacity, capacity_v2, headroom
 from .data import folds, load_export, preflight_exports, sanitize_exports_for_remote
 
 
@@ -62,6 +63,18 @@ def main(argv=None) -> int:
     k2.add_argument("--draws", type=int, default=capacity_v2.DRAWS)
     k2.add_argument("--ece-draws", type=int, default=capacity_v2.ECE_DRAWS)
 
+    h1 = sub.add_parser("headroom")
+    h1.add_argument("--exports", nargs="+", required=True)
+    h1.add_argument("--out", required=True)
+    h1.add_argument("--learners", nargs="+")
+    h1.add_argument("--arms", nargs="+")
+    h1.add_argument("--years", nargs="+", type=int)
+    h1.add_argument("--threads", type=int, default=0)
+    h1.add_argument("--cpu", action="store_true", help="Force CPU even when a GPU is available")
+    h1.add_argument("--draws", type=int, default=headroom.DRAWS)
+    h1.add_argument("--ece-draws", type=int, default=headroom.ECE_DRAWS)
+    h1.add_argument("--kblocks", type=int, default=headroom.N_KBLOCKS)
+
     a = ap.parse_args(argv)
     if a.cmd == "check":
         bad = 0
@@ -106,6 +119,21 @@ def main(argv=None) -> int:
             use_gpu=False if a.cpu else None,
             draws=a.draws,
             ece_draws=a.ece_draws,
+        )
+        return 0
+
+    if a.cmd == "headroom":
+        headroom.run_headroom(
+            _exports(a.exports),
+            a.out,
+            learner_names=a.learners,
+            arms_filter=a.arms,
+            years=a.years,
+            threads=a.threads,
+            use_gpu=False if a.cpu else None,
+            draws=a.draws,
+            ece_draws=a.ece_draws,
+            n_blocks=a.kblocks,
         )
         return 0
 

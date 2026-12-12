@@ -4410,6 +4410,195 @@ fn future_mutation_invariance_gate() {
     s.finish();
 }
 
+/// Round 2 (`research.feature_headroom@1`): full-ledger `up_to = None` invariance across every
+/// cross-filing table (raw 13F originals vs later 13F-HR/A, XBRL financials, 8-K/NT items,
+/// proxy contests, Form 144, Item 408, Form 4/A, and Tier-R `known_on = NULL` links).
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn round2_cross_filing_features_are_invariant_under_up_to_none() {
+    let mut s = Scratch::new("r2invariance");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+
+    let add_filing = |c: &mut Client, acc: &str, form: &str, filer: i64, at: &str| {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+             VALUES ($1, $2, $3, $4::text::timestamptz, 'https://www.sec.gov/test', $1)
+             ON CONFLICT DO NOTHING",
+            &[&acc, &form, &filer, &at],
+        )
+        .unwrap();
+    };
+
+    // Baseline filings strictly before T = 2023-06-30.
+    add_filing(c, "f4-early", "4", 10, "2023-06-15T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+         VALUES ('f4-early', 500, 'Alpha Corp', 'ALPH')",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+                                          transaction_date, known_at, code, shares, price_per_share,
+                                          acquired_disposed)
+         VALUES ('f4-early', 0, 500, 10, false, DATE '2023-06-14', '2023-06-15T15:00:00-04:00'::timestamptz,
+                 'P', 1000, 20.0, 'A')",
+        &[],
+    )
+    .unwrap();
+    // Form 144 before T.
+    add_filing(c, "n144-early", "144", 10, "2023-06-20T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships, plan_adoption_dates)
+         VALUES ('n144-early', 500, 'Alpha Corp', 'Seller Ten', ARRAY['Officer']::text[], ARRAY[DATE '2023-01-01'])",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO form144_security (accession, position, class_title, units, aggregate_market_value, units_outstanding, approx_sale_date)
+         VALUES ('n144-early', 0, 'Common', 500, 10000, 1000000, DATE '2023-06-21')",
+        &[],
+    )
+    .unwrap();
+    // Financial fact known before T.
+    c.execute(
+        "INSERT INTO financial_fact (cik, concept, period_start, period_end, filed, value, accession)
+         VALUES (500, 'Assets', '', DATE '2023-03-31', DATE '2023-05-05', 500000000, 'x-early-a'),
+                (500, 'Liabilities', '', DATE '2023-03-31', DATE '2023-05-05', 250000000, 'x-early-l')",
+        &[],
+    )
+    .unwrap();
+    // Raw 13F original known before T (Q1 2023 filed 2023-05-12).
+    c.execute(
+        "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+         VALUES ('2023q2', 'https://www.sec.gov/13f', DATE '2023-03-01', DATE '2023-05-31', 1, 1, 1)",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, data_set)
+         VALUES ('f13-orig', 9001, 'Fund A', DATE '2023-03-31', DATE '2023-05-12', '13F-HR', '13F HOLDINGS REPORT', false, '2023q2')",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO f13_holding (accession, line, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, security_key)
+         VALUES ('f13-orig', 1, 500, 'ALPHA CORP', 'COM', 'SH', 100000, 2000000, 'cik:500:COM:SH')",
+        &[],
+    )
+    .unwrap();
+    // Ledger horizon marker so cases before T are labelled if needed.
+    add_filing(c, "end-marker", "4", 999, "2024-07-15T15:00:00-04:00");
+
+    let snap = |c: &mut Client, tgt: oe_store::Round2Target| {
+        oe_store::extract_round2_dataset(c, tgt, None, true)
+            .unwrap()
+            .rows
+            .into_iter()
+            .filter(|r| r.known_on.as_str() <= "2023-06-30")
+            .map(|r| (r.case_ref, r.known_on, r.features))
+            .collect::<Vec<_>>()
+    };
+
+    let nb_before = snap(c, oe_store::Round2Target::NextBuyer);
+    let sfn_before = snap(c, oe_store::Round2Target::SaleFollowsNotice);
+    let dis_before = snap(c, oe_store::Round2Target::Distress);
+    assert!(!nb_before.is_empty() && !sfn_before.is_empty() && !dis_before.is_empty());
+
+    // Mutate EVERY cross-filing table strictly AFTER T = 2023-06-30:
+    // 1. Future 13F-HR/A restating Q1 2023 holdings + future original 13F filed after T.
+    c.execute(
+        "INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, data_set)
+         VALUES ('f13-amend', 9001, 'Fund A', DATE '2023-03-31', DATE '2023-07-10', '13F-HR/A', '13F HOLDINGS REPORT', true, '2023q2'),
+                ('f13-late-orig', 9002, 'Fund B', DATE '2023-03-31', DATE '2023-07-11', '13F-HR', '13F HOLDINGS REPORT', false, '2023q2')",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO f13_holding (accession, line, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, security_key)
+         VALUES ('f13-amend', 1, 500, 'ALPHA CORP', 'COM', 'SH', 9999999, 999999999, 'cik:500:COM:SH'),
+                ('f13-late-orig', 1, 500, 'ALPHA CORP', 'COM', 'SH', 888888, 88888888, 'cik:500:COM:SH')",
+        &[],
+    )
+    .unwrap();
+    // 2. Future XBRL financial fact filed after T for an earlier balance-sheet date.
+    c.execute(
+        "INSERT INTO financial_fact (cik, concept, period_start, period_end, filed, value, accession)
+         VALUES (500, 'CashAndCashEquivalentsAtCarryingValue', '', DATE '2023-03-31', DATE '2023-07-20', 400000000, 'x-late-c'),
+                (500, 'Assets', '', DATE '2023-06-30', DATE '2023-08-05', 900000000, 'x-late-q2')",
+        &[],
+    )
+    .unwrap();
+    // 3. Future 8-K items (2.02, 5.02, 2.03) and NT 10-Q after T.
+    c.execute(
+        "INSERT INTO issuer_filing_item (issuer_cik, known_on, form, accession, item)
+         VALUES (500, DATE '2023-07-05', '8-K', '8k-late', '2.02'),
+                (500, DATE '2023-07-05', '8-K', '8k-late', '5.02'),
+                (500, DATE '2023-07-05', '8-K', '8k-late', '2.03'),
+                (500, DATE '2023-07-06', 'NT 10-Q', 'nt-late', '')",
+        &[],
+    )
+    .unwrap();
+    // 4. Future proxy contest, Form 144, and Item 408 arrangement after T.
+    add_filing(c, "proxy-late", "PREC14A", 777, "2023-07-08T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO contest_filing (accession, form, subject_cik, subject_name)
+         VALUES ('proxy-late', 'PREC14A', 500, 'Alpha Corp')",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "n144-late", "144", 11, "2023-07-09T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships, plan_adoption_dates)
+         VALUES ('n144-late', 500, 'Alpha Corp', 'Other Seller', ARRAY['Director']::text[], ARRAY[]::date[])",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "i408-late", "10-Q", 500, "2023-07-12T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO trading_arrangement (accession, position, registrant_cik, rule_10b5_1_adopted,
+                                          rule_10b5_1_terminated, non_rule_adopted, non_rule_terminated)
+         VALUES ('i408-late', 0, 500, true, true, false, false)",
+        &[],
+    )
+    .unwrap();
+    // 5. Future Form 4/A + future Form 4 sale + Tier-R NULL link.
+    add_filing(c, "f4-late-sell", "4", 12, "2023-07-04T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+                                          transaction_date, known_at, code, shares, price_per_share,
+                                          acquired_disposed)
+         VALUES ('f4-late-sell', 0, 500, 12, false, DATE '2023-07-03', '2023-07-04T15:00:00-04:00'::timestamptz,
+                 'S', 50000, 20.0, 'D')",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO investor_link (investor_id, identity_key, rule_id, tier, known_on, note)
+         VALUES ('inv:future', 'cik:10', 'registry.correction@1', 'R', NULL, 'null test')",
+        &[],
+    )
+    .unwrap();
+
+    assert_eq!(
+        nb_before,
+        snap(c, oe_store::Round2Target::NextBuyer),
+        "next_buyer R2 leaked future data"
+    );
+    assert_eq!(
+        sfn_before,
+        snap(c, oe_store::Round2Target::SaleFollowsNotice),
+        "sale_follows_notice R2 leaked future data"
+    );
+    assert_eq!(
+        dis_before,
+        snap(c, oe_store::Round2Target::Distress),
+        "distress R2 leaked future data"
+    );
+    s.finish();
+}
+
 /// Finding #19: verify `scan_bulk` and `scan_targeted` in `f13_position_changes`
 /// produce identical events on the same periods.
 #[test]

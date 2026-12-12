@@ -121,6 +121,9 @@ class LogitIso(Learner):
         best.tried = tried
         return best
 
+    def tune_rounds(self, choice: Choice, x_fit, y_fit, x_val, y_val, monotone) -> int:
+        return 1
+
     def refit(self, choice: Choice, x, y, monotone) -> Callable[[np.ndarray], np.ndarray]:
         from sklearn.linear_model import LogisticRegression
 
@@ -140,7 +143,23 @@ class LogitIso(Learner):
 # ---------------------------------------------------------------- LightGBM with TreeSHAP
 
 class LGBMWithShap(LGBM):
-    """Extends `LGBM` with exact TreeSHAP feature contributions on test folds."""
+    """Extends `LGBM` with exact TreeSHAP feature contributions on test folds and per-block
+    early stopping for Purged Blocked K-Fold Ensemble calibration."""
+
+    def tune_rounds(self, choice: Choice, x_fit, y_fit, x_val, y_val, monotone) -> int:
+        import lightgbm as lgb
+        from .learners import LGBM_MAX_ROUNDS, LGBM_PATIENCE
+
+        if len(x_val) == 0 or len(np.unique(y_fit)) < 2 or len(np.unique(y_val)) < 2:
+            return choice.rounds
+        params = self._params(choice.params, monotone)
+        dtr = lgb.Dataset(x_fit, label=y_fit.astype(np.float64))
+        dva = lgb.Dataset(x_val, label=y_val.astype(np.float64), reference=dtr)
+        bst = lgb.train(
+            params, dtr, num_boost_round=LGBM_MAX_ROUNDS,
+            valid_sets=[dva], callbacks=[lgb.early_stopping(LGBM_PATIENCE, verbose=False)],
+        )
+        return max(int(bst.best_iteration), 1)
 
     def refit_with_booster(self, choice: Choice, x, y, monotone):
         import lightgbm as lgb
@@ -221,6 +240,21 @@ class XGBLearner(Learner):
                 best = Choice(self.name, g, rounds, ll)
         best.tried = tried
         return best
+
+    def tune_rounds(self, choice: Choice, x_fit, y_fit, x_val, y_val, monotone) -> int:
+        import xgboost as xgb
+
+        if len(x_val) == 0 or len(np.unique(y_fit)) < 2 or len(np.unique(y_val)) < 2:
+            return choice.rounds
+        params = self._params(choice.params)
+        dtr = xgb.DMatrix(x_fit, label=y_fit.astype(np.float32))
+        dva = xgb.DMatrix(x_val, label=y_val.astype(np.float32))
+        bst = xgb.train(
+            params, dtr, num_boost_round=XGB_MAX_ROUNDS,
+            evals=[(dva, "val")], early_stopping_rounds=XGB_PATIENCE,
+            verbose_eval=False,
+        )
+        return max(int(bst.best_iteration) + 1, 1)
 
     def refit(self, choice: Choice, x, y, monotone) -> Callable[[np.ndarray], np.ndarray]:
         import xgboost as xgb
@@ -308,6 +342,13 @@ class CatBoostLearner(Learner):
                 best = Choice(self.name, g, rounds, ll)
         best.tried = tried
         return best
+
+    def tune_rounds(self, choice: Choice, x_fit, y_fit, x_val, y_val, monotone) -> int:
+        if len(x_val) == 0 or len(np.unique(y_fit)) < 2 or len(np.unique(y_val)) < 2:
+            return choice.rounds
+        m = self._fit_cb(choice.params, x_fit, y_fit, x_val, y_val, iterations=CAT_MAX_ROUNDS)
+        bi = m.get_best_iteration()
+        return max(int(bi) + 1 if bi is not None else int(m.tree_count_), 1)
 
     def refit(self, choice: Choice, x, y, monotone) -> Callable[[np.ndarray], np.ndarray]:
         m = self._fit_cb(choice.params, x, y, iterations=choice.rounds)
@@ -466,6 +507,15 @@ class PeriodicResNetLearner(Learner):
                 best = Choice(self.name, g, ep, ll)
         best.tried = tried
         return best
+
+    def tune_rounds(self, choice: Choice, x_fit, y_fit, x_val, y_val, monotone) -> int:
+        if len(x_val) == 0 or len(np.unique(y_fit)) < 2 or len(np.unique(y_val)) < 2:
+            return choice.rounds
+        sc = _Standardizer(x_fit, signed_log1p=True, clip=10.0)
+        _, ep, _ = self._train_model(
+            choice.params, sc(x_fit), y_fit, sc(x_val), y_val, epochs=self.max_epochs
+        )
+        return max(int(ep), 1)
 
     def refit(self, choice: Choice, x, y, monotone) -> Callable[[np.ndarray], np.ndarray]:
         import torch
