@@ -88,6 +88,19 @@ pub fn model_export(args: &[String]) -> Result<(), String> {
         let meta = render_meta(def, &ds, &kept, dropped, &report);
         fs::write(dir.join("meta.json"), meta)
             .map_err(|e| format!("could not write meta.json: {e}"))?;
+        let price_cols: Vec<&str> = ds
+            .full_names
+            .iter()
+            .copied()
+            .filter(|n| is_price_derived(def.name, n))
+            .collect();
+        if !price_cols.is_empty() {
+            eprintln!(
+                "warning: {} has price-derived feature(s) {:?}; strip them before uploading off this machine (ADR 0003)",
+                def.id(),
+                price_cols
+            );
+        }
         println!(
             "{}: {} cases ({} positive), {} on or after the lockbox start {} left out, reference wf_skill={:+.4}, {:.1} s -> {}",
             def.id(),
@@ -181,14 +194,30 @@ fn write_data_csv(path: &Path, kept: &[Sample], report: &EvaluationReport) -> Re
     w.flush().map_err(io)
 }
 
-fn features_json(names: &[&str], constraints: &[SignConstraint], prefix: char) -> String {
+/// True when a feature column in a Track 1 model reads local price tables (e.g. Stooq
+/// `price_daily` via `size_band_ord` in `insider.next_buyer@1`). Marked in `meta.json` so
+/// downstream runners strip it before any remote upload (ADR 0003).
+fn is_price_derived(model_name: &str, feature_name: &str) -> bool {
+    matches!(
+        (model_name, feature_name),
+        ("insider.next_buyer", "size_band_ord")
+    )
+}
+
+fn features_json(
+    model_name: &str,
+    names: &[&str],
+    constraints: &[SignConstraint],
+    prefix: char,
+) -> String {
     let items: Vec<String> = names
         .iter()
         .enumerate()
         .map(|(i, n)| {
             let c = constraints.get(i).copied().unwrap_or(SignConstraint::Any);
+            let pd = is_price_derived(model_name, n);
             format!(
-                "{{\"column\":\"{prefix}{i}\",\"name\":{},\"constraint\":\"{}\"}}",
+                "{{\"column\":\"{prefix}{i}\",\"name\":{},\"constraint\":\"{}\",\"price_derived\":{pd}}}",
                 json_string(n),
                 c.as_str()
             )
@@ -277,8 +306,8 @@ fn render_meta(
         kept.len(),
         kept.iter().filter(|s| s.y).count(),
         dropped,
-        features_json(ds.base_names, ds.base_constraints, 'b'),
-        features_json(ds.full_names, ds.full_constraints, 'f'),
+        features_json(def.name, ds.base_names, ds.base_constraints, 'b'),
+        features_json(def.name, ds.full_names, ds.full_constraints, 'f'),
         folds.join(","),
         summary_json(&report.pooled_walkforward),
         report.positive_folds,
@@ -306,5 +335,19 @@ mod tests {
             assert_eq!(exportable(m).is_err(), m.track == 2 || m.survivors_only);
         }
         assert!(MODELS.iter().any(|m| exportable(m).is_err()));
+    }
+
+    #[test]
+    fn price_derived_features_are_flagged_in_metadata() {
+        assert!(is_price_derived("insider.next_buyer", "size_band_ord"));
+        assert!(!is_price_derived(
+            "insider.next_buyer",
+            "prior_90d_other_buyers"
+        ));
+        assert!(!is_price_derived(
+            "insider.sale_follows_notice",
+            "log_notice_value"
+        ));
+        assert!(!is_price_derived("company.bankruptcy", "log_assets"));
     }
 }

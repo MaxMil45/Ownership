@@ -19,6 +19,18 @@ TARGETS = {
 
 _SIGN = {"non_negative": 1, "non_positive": -1, "any": 0}
 
+# Features in legacy Track 1 models that read local price tables (e.g. Stooq `price_daily`).
+# Always stripped before Colab upload and excluded from pure-SEC studies (ADR 0003).
+PRICE_DERIVED_FEATURES = {
+    ("insider.next_buyer", "size_band_ord"),
+}
+
+
+def is_price_derived_feature(model_name: str, feature_meta: dict) -> bool:
+    if feature_meta.get("price_derived") is True:
+        return True
+    return (model_name, feature_meta["name"]) in PRICE_DERIVED_FEATURES
+
 
 @dataclass
 class Export:
@@ -40,12 +52,61 @@ class Export:
         return TARGETS.get(self.meta["name"], self.meta["name"])
 
     @property
+    def base_names(self) -> list[str]:
+        return [f["name"] for f in self.meta["base_features"]]
+
+    @property
     def full_names(self) -> list[str]:
         return [f["name"] for f in self.meta["full_features"]]
 
     @property
+    def base_monotone(self) -> list[int]:
+        return [_SIGN[f["constraint"]] for f in self.meta["base_features"]]
+
+    @property
     def monotone(self) -> list[int]:
         return [_SIGN[f["constraint"]] for f in self.meta["full_features"]]
+
+    @property
+    def price_derived_base_mask(self) -> np.ndarray:
+        name = self.meta["name"]
+        return np.array([is_price_derived_feature(name, f) for f in self.meta["base_features"]], dtype=bool)
+
+    @property
+    def price_derived_full_mask(self) -> np.ndarray:
+        name = self.meta["name"]
+        return np.array([is_price_derived_feature(name, f) for f in self.meta["full_features"]], dtype=bool)
+
+    @property
+    def price_derived_columns(self) -> list[str]:
+        name = self.meta["name"]
+        cols = [f["name"] for f in self.meta["base_features"] if is_price_derived_feature(name, f)]
+        cols += [f["name"] for f in self.meta["full_features"] if is_price_derived_feature(name, f)]
+        return sorted(set(cols))
+
+    @property
+    def pure_sec_base(self) -> np.ndarray:
+        return self.x_base[:, ~self.price_derived_base_mask]
+
+    @property
+    def pure_sec_full(self) -> np.ndarray:
+        return self.x_full[:, ~self.price_derived_full_mask]
+
+    @property
+    def pure_sec_base_names(self) -> list[str]:
+        return [n for n, pd_flag in zip(self.base_names, self.price_derived_base_mask) if not pd_flag]
+
+    @property
+    def pure_sec_full_names(self) -> list[str]:
+        return [n for n, pd_flag in zip(self.full_names, self.price_derived_full_mask) if not pd_flag]
+
+    @property
+    def pure_sec_base_monotone(self) -> list[int]:
+        return [m for m, pd_flag in zip(self.base_monotone, self.price_derived_base_mask) if not pd_flag]
+
+    @property
+    def pure_sec_monotone(self) -> list[int]:
+        return [m for m, pd_flag in zip(self.monotone, self.price_derived_full_mask) if not pd_flag]
 
     @property
     def gap_days(self) -> int:
@@ -66,6 +127,8 @@ def load_export(path) -> Export:
     f_cols = [f["column"] for f in meta["full_features"]]
     known = df["known_on"].to_numpy().astype("datetime64[D]")
     lockbox = np.datetime64(meta["lockbox_start"], "D")
+    if meta.get("track") == 2 or meta.get("survivors_only"):
+        raise ValueError(f"{path}: Track 2 / price-dependent exports are not allowed in research runs")
     if (known >= lockbox).any():
         raise ValueError(f"{path}: export holds cases on or after the lockbox start {lockbox}")
     return Export(
@@ -125,7 +188,11 @@ def inner_split(known_on: np.ndarray, gap_days: int, share: float = 0.25):
 
 def calibration_blocks(n: int):
     """`fit_calibrated`'s out-of-fold scheme: four time-ordered blocks; block k (1..3) is
-    scored by a model fitted on blocks before it. Yields (cut, end)."""
+    scored by a model fitted on blocks before it. Yields (cut, end).
+
+    Kept for exact parity with `oe-model` (`model_method@2`). New studies should prefer
+    `purged_calibration_blocks`, which enforces the horizon + embargo gap before each block.
+    """
     if n < 60:
         return []
     block = n // 4
@@ -137,3 +204,105 @@ def calibration_blocks(n: int):
             continue
         out.append((cut, end))
     return out
+
+
+def purged_calibration_blocks(known_on: np.ndarray, gap_days: int, min_train: int = 100):
+    """Purged and embargoed out-of-fold calibration blocks inside a chronological training slice.
+
+    Splits into 4 equal chronological blocks. For each block `k` in 1..3 covering `[cut, end)`,
+    training uses ONLY rows strictly satisfying `known_on <= known_on[cut] - (gap_days + 1)`.
+    Returns a list of `(fit_end, cut, end)` tuples where `0..fit_end` are the purged training
+    positions (contiguous because `known_on` is sorted non-decreasing).
+    """
+    n = len(known_on)
+    if n < max(60, min_train * 2):
+        return []
+    block = n // 4
+    out = []
+    gap = np.timedelta64(gap_days + 1, "D")
+    for k in range(1, 4):
+        cut = k * block
+        end = n if k == 3 else (k + 1) * block
+        if cut < 20 or end <= cut:
+            continue
+        cutoff = known_on[cut] - gap
+        fit_end = int(np.searchsorted(known_on, cutoff, side="right"))
+        if fit_end < min_train:
+            continue
+        out.append((fit_end, cut, end))
+    return out
+
+
+def preflight_exports(export_dirs, require_pure_sec: bool = True) -> dict:
+    """Audit every export directory for lockbox safety, Track 2 exclusion, and price-derived columns."""
+    problems = []
+    summary = []
+    for d in export_dirs:
+        d = Path(d)
+        try:
+            ex = load_export(d)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"{d}: {exc}")
+            continue
+        pd_cols = ex.price_derived_columns
+        if require_pure_sec and pd_cols:
+            problems.append(
+                f"{d.name}: contains price-derived feature(s) {pd_cols} (strip via sanitize before remote upload)"
+            )
+        summary.append({
+            "dir": str(d),
+            "target": ex.target,
+            "model_id": ex.meta["model_id"],
+            "rows": len(ex),
+            "max_known_on": str(ex.known_on.max()) if len(ex) else None,
+            "lockbox_start": ex.meta["lockbox_start"],
+            "price_derived_columns": pd_cols,
+            "pure_sec": len(pd_cols) == 0,
+        })
+    return {"ok": len(problems) == 0, "problems": problems, "exports": summary}
+
+
+def sanitize_exports_for_remote(export_dirs, dst_root) -> dict:
+    """Copy exports into `dst_root`, stripping every `price_derived` column from both CSV and
+    `meta.json` and verifying zero lockbox rows and zero Track 2 exports.
+    """
+    dst_root = Path(dst_root)
+    dst_root.mkdir(parents=True, exist_ok=True)
+    stripped_report = {}
+    for d in export_dirs:
+        d = Path(d)
+        ex = load_export(d)  # Enforces lockbox & Track 2 checks.
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        df = pd.read_csv(d / "data.csv", dtype={"case_ref": str, "month": str, "known_on": str,
+                                                "wf_year": "Int64"}, keep_default_na=True)
+        name = meta["name"]
+        drop_cols = []
+        new_base = []
+        for f in meta["base_features"]:
+            if is_price_derived_feature(name, f):
+                drop_cols.append(f["column"])
+            else:
+                new_base.append(f)
+        new_full = []
+        for f in meta["full_features"]:
+            if is_price_derived_feature(name, f):
+                drop_cols.append(f["column"])
+            else:
+                new_full.append(f)
+        if drop_cols:
+            df = df.drop(columns=[c for c in drop_cols if c in df.columns])
+            meta["base_features"] = new_base
+            meta["full_features"] = new_full
+            meta["stripped_price_derived"] = sorted(set(
+                meta.get("stripped_price_derived", []) + ex.price_derived_columns
+            ))
+        out_dir = dst_root / d.name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        df.to_csv(out_dir / "data.csv", index=False)
+        (out_dir / "meta.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
+        stripped_report[d.name] = ex.price_derived_columns
+    # Re-verify every sanitized directory strictly passes pure-SEC preflight.
+    check = preflight_exports([dst_root / Path(d).name for d in export_dirs], require_pure_sec=True)
+    if not check["ok"]:
+        raise ValueError("Sanitized exports failed preflight: " + "; ".join(check["problems"]))
+    return {"stripped": stripped_report, "preflight": check}

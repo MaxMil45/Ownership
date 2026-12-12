@@ -1,7 +1,8 @@
 """Runs on the Colab VM (sent by `research/colab/run.ps1` with `colab exec -f`).
 
-Unpacks /content/oe_bundle.zip, installs what is missing, runs
-`python -m oe_research $OE_ARGS` with its output streamed, and packs
+Unpacks /content/oe_bundle.zip, checks GPU/CPU hardware, installs any missing ML
+libraries (`lightgbm`, `xgboost`, `catboost`; PyTorch+CUDA & sklearn ship on Colab),
+runs `python -m oe_research $OE_ARGS` with streamed output, and packs
 /content/oe_out into /content/oe_out.zip for download.
 """
 
@@ -22,19 +23,41 @@ with zipfile.ZipFile("/content/oe_bundle.zip") as z:
     z.extractall(ROOT)
 
 need = []
-for mod, pkg in (("lightgbm", "lightgbm"), ("sklearn", "scikit-learn"), ("pandas", "pandas")):
+for mod, pkg in (
+    ("lightgbm", "lightgbm"),
+    ("xgboost", "xgboost"),
+    ("catboost", "catboost"),
+    ("sklearn", "scikit-learn"),
+    ("pandas", "pandas"),
+    ("scipy", "scipy"),
+):
     try:
         __import__(mod)
     except ImportError:
         need.append(pkg)
 if need:
+    print("colab: installing", " ".join(need), flush=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
+
+gpu_desc = "none"
+try:
+    import torch
+    if torch.cuda.is_available():
+        props = torch.cuda.get_device_properties(0)
+        gpu_desc = f"{props.name} ({props.total_memory / 1e9:.1f} GB VRAM, CUDA {torch.version.cuda})"
+except Exception as exc:  # noqa: BLE001
+    gpu_desc = f"unavailable ({exc})"
 
 args = shlex.split(os.environ.get("OE_ARGS", ""))
 args = [a.replace("{EXPORTS}", f"{ROOT}/exports").replace("{OUT}", OUT) for a in args]
-print("colab:", os.cpu_count(), "CPUs; running oe_research", " ".join(args), flush=True)
-proc = subprocess.Popen([sys.executable, "-u", "-m", "oe_research", *args], cwd=f"{ROOT}/research",
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+print(f"colab: {os.cpu_count()} CPUs, GPU={gpu_desc}; running oe_research {' '.join(args)}", flush=True)
+proc = subprocess.Popen(
+    [sys.executable, "-u", "-m", "oe_research", *args],
+    cwd=f"{ROOT}/research",
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    text=True,
+)
 for line in proc.stdout:
     print(line, end="", flush=True)
 code = proc.wait()

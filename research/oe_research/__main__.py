@@ -1,8 +1,10 @@
 """`python -m oe_research <command>`
 
-    check     --exports DIR...            the Python method reproduces each export's Rust run
-    capacity  --exports DIR... --out DIR  research.model_capacity@1 (optionally --learners,
-                                          --years for a partial, non-study run; --threads N)
+    check       --exports DIR...            the Python method reproduces each export's Rust run
+    preflight   --exports DIR...            verify lockbox exclusion, Track 2 refusal, pure-SEC status
+    sanitize    --exports DIR... --out DIR  copy exports stripping price-derived columns for remote runs
+    capacity    --exports DIR... --out DIR  research.model_capacity@1 (legacy)
+    capacity-v2 --exports DIR... --out DIR  research.model_capacity@2 (pure-SEC, matched-arm, GPU-ready)
 """
 
 from __future__ import annotations
@@ -11,8 +13,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import capacity
-from .data import folds, load_export
+from . import capacity, capacity_v2
+from .data import folds, load_export, preflight_exports, sanitize_exports_for_remote
 
 
 def _exports(paths):
@@ -31,14 +33,35 @@ def _exports(paths):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oe_research")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
     c = sub.add_parser("check")
     c.add_argument("--exports", nargs="+", required=True)
+
+    pf = sub.add_parser("preflight")
+    pf.add_argument("--exports", nargs="+", required=True)
+    pf.add_argument("--allow-price-derived", action="store_true")
+
+    san = sub.add_parser("sanitize")
+    san.add_argument("--exports", nargs="+", required=True)
+    san.add_argument("--out", required=True)
+
     k = sub.add_parser("capacity")
     k.add_argument("--exports", nargs="+", required=True)
     k.add_argument("--out", required=True)
     k.add_argument("--learners", nargs="+")
     k.add_argument("--years", nargs="+", type=int)
     k.add_argument("--threads", type=int, default=0)
+
+    k2 = sub.add_parser("capacity-v2")
+    k2.add_argument("--exports", nargs="+", required=True)
+    k2.add_argument("--out", required=True)
+    k2.add_argument("--learners", nargs="+")
+    k2.add_argument("--years", nargs="+", type=int)
+    k2.add_argument("--threads", type=int, default=0)
+    k2.add_argument("--cpu", action="store_true", help="Force CPU even when a GPU is available")
+    k2.add_argument("--draws", type=int, default=capacity_v2.DRAWS)
+    k2.add_argument("--ece-draws", type=int, default=capacity_v2.ECE_DRAWS)
+
     a = ap.parse_args(argv)
     if a.cmd == "check":
         bad = 0
@@ -51,9 +74,41 @@ def main(argv=None) -> int:
                 print("   ", p)
             bad += not r["ok"]
         return 1 if bad else 0
+
+    if a.cmd == "preflight":
+        r = preflight_exports(_exports(a.exports), require_pure_sec=not a.allow_price_derived)
+        for e in r["exports"]:
+            print(f"{e['target']} ({e['model_id']}): {e['rows']:,} rows, max_known_on={e['max_known_on']} "
+                  f"< lockbox {e['lockbox_start']}, pure_sec={e['pure_sec']}, "
+                  f"price_derived={e['price_derived_columns']}")
+        for p in r["problems"]:
+            print("PROBLEM:", p)
+        return 0 if r["ok"] else 1
+
+    if a.cmd == "sanitize":
+        r = sanitize_exports_for_remote(_exports(a.exports), a.out)
+        for name, stripped in r["stripped"].items():
+            print(f"sanitized {name}: stripped={stripped}")
+        print("preflight pure-SEC check: OK")
+        return 0
+
     if a.cmd == "capacity":
         capacity.run(_exports(a.exports), a.out, a.learners, a.years, a.threads)
         return 0
+
+    if a.cmd == "capacity-v2":
+        capacity_v2.run_v2(
+            _exports(a.exports),
+            a.out,
+            learner_names=a.learners,
+            years=a.years,
+            threads=a.threads,
+            use_gpu=False if a.cpu else None,
+            draws=a.draws,
+            ece_draws=a.ece_draws,
+        )
+        return 0
+
     return 2
 
 
