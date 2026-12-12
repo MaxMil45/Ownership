@@ -183,3 +183,22 @@ def test_playground_matched_base_and_purged_calibration(tmp_path):
     )
     assert r.matched_vs_own_base is not None
     assert "matched vs own base" in r.summary()
+
+
+def test_recent_window_calibrator_tracks_base_rate_shift():
+    from oe_research.calibrate import fit_logit_recalibration, fit_recent_isotonic
+
+    rng = np.random.default_rng(9)
+    n = 3000
+    days = np.datetime64("2023-01-01", "D") + np.arange(n).astype("timedelta64[D]") // 3
+    z = rng.normal(size=n)
+    # Regime shift in the last 365 days: base rate jumps (+1.2 logit shift).
+    cutoff = days.max() - np.timedelta64(365, "D")
+    shift = np.where(days > cutoff, 1.2, 0.0)
+    y = rng.random(n) < 1.0 / (1.0 + np.exp(-(z + shift)))
+
+    iso_recent = fit_recent_isotonic(z, y, days, window_days=365, min_cases=500)
+    a, b = fit_logit_recalibration(z, y, days, window_days=365, min_cases=500)
+    # Recent calibrator should track the +1.2 shifted regime near z=0 (~0.77 vs unshifted 0.50).
+    assert float(iso_recent.apply(0.0)) > 0.68
+    assert a > 0.8 and 0.7 < b < 1.3

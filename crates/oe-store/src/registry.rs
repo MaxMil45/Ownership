@@ -1130,6 +1130,20 @@ pub fn build_registry_checked(
         &former,
         &corrections,
     );
+    // Stamp every reviewed Tier-R correction link with its `decided_on` date so point-in-time
+    // model queries never apply future human reviews retroactively (ADR 0016 §3).
+    for l in &mut reg.links {
+        if l.tier == 'R' && l.known_on.is_none() {
+            if let Some(d) = correction_lines.iter().find_map(|cl| match &cl.correction {
+                Correction::Link { a, b, .. } if a == &l.identity_key || b == &l.identity_key => {
+                    Some(cl.decided_on.as_str())
+                }
+                _ => None,
+            }) {
+                l.known_on = Some(d.to_string());
+            }
+        }
+    }
     let splits = split_pairs(&corrections);
     let (mentions, known_mentions) =
         crate::mentions::apply_mentions(client, &mut reg, &splits, &mention_links(&corrections))?;

@@ -805,13 +805,16 @@ pub fn extract_track1_dataset(
     }
 
     // Load point-in-time investor_link entries for CIK identities.
+    // Only Tier A (`same_cik`) may treat a NULL `known_on` as always known; Tier B/R links
+    // without an explicit `known_on` are excluded so future reviews cannot rewrite history.
     let mut links = Vec::new();
     for row in client.query(
         "SELECT substring(identity_key FROM 5)::bigint, investor_id,
                 COALESCE(known_on::text, '1900-01-01')
          FROM investor_link
          WHERE identity_key LIKE 'cik:%'
-           AND (known_on IS NULL OR known_on <= $1::text::date)",
+           AND ((tier = 'A' AND known_on IS NULL)
+             OR (known_on IS NOT NULL AND known_on <= $1::text::date))",
         &[&ledger_end],
     )? {
         links.push(TimedInvestorLink {
@@ -1201,8 +1204,13 @@ pub fn run_model(
     let cfg = def.eval_config();
     let report = evaluate_model(&samples, base_n, base_c, full_n, full_c, &cfg, open_lockbox);
 
-    // Live scorecard check on any post-lockbox quarters in `samples`.
-    let no_live_edge = compute_live_decay(&samples, &report, def.lockbox_end);
+    // Live scorecard check on post-lockbox quarters ONLY after the lockbox has been opened
+    // (never peek at post-lockbox outcomes while the lockbox is still closed).
+    let no_live_edge = if report.lockbox_opened {
+        compute_live_decay(&samples, &report, def.lockbox_end)
+    } else {
+        false
+    };
 
     let train_start = samples
         .iter()
@@ -1312,11 +1320,14 @@ pub fn run_model(
     Ok((stored, report, diag))
 }
 
+/// Minimum labelled post-lockbox cases in the rolling 12-month window before
+/// `rolling_12m_ece > 0.06` can trigger `No live edge` (prevents tiny-sample noise).
+const LIVE_ECE_MIN_CASES: usize = 200;
+
 fn compute_live_decay(samples: &[Sample], report: &EvaluationReport, lockbox_end: &str) -> bool {
     type QuarterSeries = (Vec<bool>, Vec<f64>, Vec<f64>);
     let mut by_q: BTreeMap<String, QuarterSeries> = BTreeMap::new();
-    let mut all_y = Vec::new();
-    let mut all_pm = Vec::new();
+    let mut scored_post: Vec<(&str, bool, f64)> = Vec::new();
     for s in samples {
         if s.known_on.as_str() <= lockbox_end {
             continue;
@@ -1331,13 +1342,14 @@ fn compute_live_decay(samples: &[Sample], report: &EvaluationReport, lockbox_end
         let pm = report
             .calibrator
             .apply(report.final_model.predict_logit(&s.full_features));
-        let pb = report.final_baseline.predict_proba(&s.base_features);
+        let pb = report
+            .base_calibrator
+            .apply(report.final_baseline.predict_logit(&s.base_features));
         let entry = by_q.entry(q).or_default();
         entry.0.push(s.y);
         entry.1.push(pm);
         entry.2.push(pb);
-        all_y.push(s.y);
-        all_pm.push(pm);
+        scored_post.push((s.known_on.as_str(), s.y, pm));
     }
     if by_q.is_empty() {
         return false;
@@ -1355,7 +1367,26 @@ fn compute_live_decay(samples: &[Sample], report: &EvaluationReport, lockbox_end
             }
         })
         .collect();
-    let (rolling_ece, _) = oe_model::ece_and_reliability(&all_y, &all_pm, 10);
+    // Rolling 12-month window ending at the latest labelled post-lockbox case.
+    let max_day = scored_post
+        .iter()
+        .map(|(d, _, _)| *d)
+        .max()
+        .unwrap_or(lockbox_end);
+    let win_start = add_days_ymd(max_day, -365);
+    let mut roll_y = Vec::new();
+    let mut roll_pm = Vec::new();
+    for &(day, y, pm) in &scored_post {
+        if day > win_start.as_str() {
+            roll_y.push(y);
+            roll_pm.push(pm);
+        }
+    }
+    let rolling_ece = if roll_y.len() >= LIVE_ECE_MIN_CASES {
+        oe_model::ece_and_reliability(&roll_y, &roll_pm, 10).0
+    } else {
+        0.0
+    };
     live_scorecard_no_edge(&quarters, rolling_ece)
 }
 
@@ -1782,5 +1813,87 @@ mod tests {
 
         let s200 = ds.samples.iter().find(|s| s.issuer_cik == 200).unwrap();
         assert!(!s200.y, "deregistered issuer stays y = false");
+    }
+
+    #[test]
+    fn compute_live_decay_requires_min_cases_for_ece_and_uses_rolling_12m() {
+        use oe_model::{
+            Calibrator, EvaluationReport, LogisticModel, PlattCalibrator, SkillSummary, Verdict,
+        };
+
+        let dummy_model = LogisticModel {
+            feature_names: vec!["x".into()],
+            means: vec![0.0],
+            stds: vec![1.0],
+            weights: vec![0.0],
+            intercept: 0.0,
+            lambda: 1.0,
+        };
+        // Full model predicts ~0.9 (Platt shifted) so ECE is high when y alternates,
+        // while baseline is calibrated to ~0.5 via base_calibrator.
+        let report = EvaluationReport {
+            folds: vec![],
+            positive_folds: 0,
+            total_folds: 0,
+            pooled_walkforward: SkillSummary {
+                n: 0,
+                positives: 0,
+                months: 0,
+                companies: 0,
+                ll_baseline: 0.0,
+                ll_model: 0.0,
+                delta_ll: 0.0,
+                ll_skill: 0.0,
+                skill_ci_low: None,
+                skill_ci_high: None,
+                delta_ci_low: None,
+                delta_ci_high: None,
+                brier_baseline: 0.0,
+                brier_model: 0.0,
+                brier_skill: 0.0,
+                roc_auc: None,
+                ece: 0.0,
+            },
+            lockbox: None,
+            reliability: vec![],
+            verdict: Verdict::NotShown,
+            lockbox_opened: true,
+            lockbox_withheld: None,
+            survivors_only: false,
+            final_model: dummy_model.clone(),
+            final_baseline: dummy_model,
+            calibrator: Calibrator::Platt(PlattCalibrator { a: 1.0, b: 2.0 }),
+            base_calibrator: Calibrator::Platt(PlattCalibrator { a: 1.0, b: 0.0 }),
+            predictions: vec![],
+        };
+
+        // 1. Only 40 post-lockbox cases in one quarter -> below LIVE_ECE_MIN_CASES (200),
+        //    so tiny-sample ECE noise does NOT trigger No live edge.
+        let small: Vec<Sample> = (0..40)
+            .map(|i| Sample {
+                case_ref: format!("s{i}"),
+                issuer_cik: i as i64 + 1,
+                known_on: "2026-11-02".into(),
+                month: "2026-11".into(),
+                y: i % 2 == 0,
+                base_features: vec![0.0],
+                full_features: vec![0.0],
+            })
+            .collect();
+        assert!(!compute_live_decay(&small, &report, "2026-10-31"));
+
+        // 2. 220 post-lockbox cases in one quarter with miscalibrated full model -> triggers ECE > 0.06.
+        let large: Vec<Sample> = (0..220)
+            .map(|i| Sample {
+                case_ref: format!("l{i}"),
+                issuer_cik: i as i64 + 1,
+                known_on: "2026-11-05".into(),
+                month: "2026-11".into(),
+                y: i % 2 == 0,
+                base_features: vec![0.0],
+                full_features: vec![0.0],
+            })
+            .collect();
+        assert!(compute_live_decay(&large, &report, "2026-10-31"));
     }
 }

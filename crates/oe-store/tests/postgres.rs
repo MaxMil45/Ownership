@@ -4254,6 +4254,15 @@ fn future_mutation_invariance_gate() {
         .into_iter()
         .map(|sm| (sm.case_ref, sm.known_on, sm.base_features, sm.full_features))
         .collect();
+    // Also snapshot with `up_to = None` (the real `run_model` / `model-export` code path),
+    // filtered to `known_on <= t_cutoff`, so any query that only filtered by `$1` would be caught.
+    let t1_full_before: Vec<_> = oe_store::extract_track1_dataset(&mut s.client, None, true)
+        .unwrap()
+        .samples
+        .into_iter()
+        .filter(|sm| sm.known_on.as_str() <= t_str.as_str())
+        .map(|sm| (sm.case_ref, sm.known_on, sm.base_features, sm.full_features))
+        .collect();
 
     // 1. 10:1 forward split rewrites `price_daily` backwards (/10) with price_adjustment factor = 10.
     let post_split: Vec<_> = days.iter().map(|d| (*d, 10.0)).collect();
@@ -4327,6 +4336,38 @@ fn future_mutation_invariance_gate() {
             &[&format!("cik:{owner}"), &after_t],
         )
         .unwrap();
+    // 6. Tier-R correction links (both NULL known_on and future known_on) must NOT retroactively
+    //    rewrite earlier historical features even under `up_to = None`.
+    s.client
+        .execute(
+            "INSERT INTO investor_link (investor_id, identity_key, rule_id, tier, known_on, note)
+             VALUES ('inv:future', $1, 'registry.correction@1', 'R', NULL, 'legacy null test')
+             ON CONFLICT DO NOTHING",
+            &[&format!("cik:{owner}")],
+        )
+        .unwrap();
+    // 7. A second Form 4 purchase by another insider arriving after T must NOT leak into
+    //    `<= T` features under the full-ledger `up_to = None` path.
+    let future_buy_day = t_cutoff.add_days(4).to_string();
+    s.client
+        .execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+             VALUES ('future-buy-acc', '4', 999888, ($1::text::timestamp AT TIME ZONE 'America/New_York'), 'https://www.sec.gov/test', 'future-buy-acc')
+             ON CONFLICT DO NOTHING",
+            &[&format!("{future_buy_day} 15:00:00")],
+        )
+        .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+                                              transaction_date, known_at, code, shares, price_per_share,
+                                              acquired_disposed)
+             VALUES ('future-buy-acc', 0, $1, 999888, false, $2::text::date,
+                     ($3::text::timestamp AT TIME ZONE 'America/New_York'), 'P', 5000, 100.0, 'A')
+             ON CONFLICT DO NOTHING",
+            &[&issuer, &future_buy_day, &format!("{future_buy_day} 15:00:00")],
+        )
+        .unwrap();
 
     oe_store::build_outcomes(&mut s.client).unwrap();
     let role_after = snap(&mut s.client, role_def);
@@ -4336,6 +4377,13 @@ fn future_mutation_invariance_gate() {
         .unwrap()
         .samples
         .into_iter()
+        .map(|sm| (sm.case_ref, sm.known_on, sm.base_features, sm.full_features))
+        .collect();
+    let t1_full_after: Vec<_> = oe_store::extract_track1_dataset(&mut s.client, None, true)
+        .unwrap()
+        .samples
+        .into_iter()
+        .filter(|sm| sm.known_on.as_str() <= t_str.as_str())
         .map(|sm| (sm.case_ref, sm.known_on, sm.base_features, sm.full_features))
         .collect();
 
@@ -4353,7 +4401,11 @@ fn future_mutation_invariance_gate() {
     );
     assert_eq!(
         t1_before, t1_after,
-        "Track 1 features <= T must be invariant to all 5 future mutations"
+        "Track 1 features <= T (up_to=Some) must be invariant to all 7 future mutations"
+    );
+    assert_eq!(
+        t1_full_before, t1_full_after,
+        "Track 1 features <= T (up_to=None, real run_model path) must be invariant to all 7 future mutations"
     );
     s.finish();
 }

@@ -75,3 +75,57 @@ class Isotonic:
             return _sigmoid(raw)
         # np.interp is flat beyond the ends and linear between block means, as in Rust.
         return np.interp(raw, self.mean_logit, self.prob)
+
+
+def fit_recent_isotonic(raw, y, known_on, window_days: int = 365,
+                        min_cases: int = 1000) -> "Isotonic":
+    """Fit isotonic calibration on the most recent `window_days` of OOF cases (falling back
+    to all OOF cases when fewer than `min_cases` lie inside the recent window).
+
+    Candidate building block for `model_method@3` to handle base-rate drift on short-history
+    targets such as `insider.sale_follows_notice`.
+    """
+    raw = np.asarray(raw, dtype=np.float64)
+    y = np.asarray(y, dtype=bool)
+    known = np.asarray(known_on, dtype="datetime64[D]")
+    if len(raw) == 0:
+        return Isotonic()
+    cutoff = known.max() - np.timedelta64(window_days, "D")
+    recent = known > cutoff
+    if int(recent.sum()) >= min_cases and 0 < int(y[recent].sum()) < int(recent.sum()):
+        return Isotonic.fit(raw[recent], y[recent])
+    return Isotonic.fit(raw, y)
+
+
+def fit_logit_recalibration(raw, y, known_on, window_days: int = 365,
+                            min_cases: int = 500) -> tuple[float, float]:
+    """Fit 2-parameter Cox / Platt recalibration `(intercept, slope)` on the most recent
+    `window_days` of OOF logits (or all OOF logits if fewer than `min_cases`), returning
+    `(a, b)` for `sigmoid(a + b * z)`.
+    """
+    from scipy.optimize import minimize
+
+    raw = np.asarray(raw, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    known = np.asarray(known_on, dtype="datetime64[D]")
+    if len(raw) < ISOTONIC_MIN_CASES:
+        return 0.0, 1.0
+    cutoff = known.max() - np.timedelta64(window_days, "D")
+    m = known > cutoff
+    if int(m.sum()) >= min_cases and 0 < y[m].sum() < int(m.sum()):
+        z, yy = raw[m], y[m]
+    else:
+        z, yy = raw, y
+    if yy.sum() == 0 or yy.sum() == len(yy) or float(np.std(z)) < 1e-12:
+        return 0.0, 1.0
+
+    def nll_and_grad(theta):
+        a, b = theta
+        eta = np.clip(a + b * z, -35.0, 35.0)
+        q = 1.0 / (1.0 + np.exp(-eta))
+        nll = float(np.mean(np.logaddexp(0.0, eta) - yy * eta) + 0.5e-6 * (a * a + (b - 1.0) ** 2))
+        diff = (q - yy) / len(yy)
+        return nll, np.array([float(diff.sum() + 1e-6 * a), float((diff * z).sum() + 1e-6 * (b - 1.0))])
+
+    res = minimize(nll_and_grad, np.array([0.0, 1.0]), jac=True, method="BFGS")
+    return float(res.x[0]), float(res.x[1])

@@ -149,6 +149,9 @@ pub struct EvaluationReport {
     pub final_model: LogisticModel,
     pub final_baseline: LogisticModel,
     pub calibrator: Calibrator,
+    /// Calibrator fitted on the baseline arm's out-of-fold logits (for like-for-like
+    /// live scorecard comparisons).
+    pub base_calibrator: Calibrator,
     pub predictions: Vec<CasePrediction>,
 }
 
@@ -496,6 +499,7 @@ pub fn evaluate_model(
         final_model,
         final_baseline,
         calibrator,
+        base_calibrator: base_cal,
         predictions,
     }
 }
