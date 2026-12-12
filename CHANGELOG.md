@@ -137,7 +137,7 @@ What it does, in short:
 - `oe events-build` stores every rule's events in the database (migration `0008_event_feed`, rebuilt whole each time); `oe serve` lists them at `/v1/events` with date, rule, ticker, company, amount and text filters, and per-day counts at `/v1/events/counts`.
 
 ### Known limits
-- Alert delay: measured over one full trading day on 2026-12-11 (GitHub Actions); the figures are in `docs/release-checklist.md`.
+- Alert delay: measured on 2026-12-11 from 11:18 to 18:00 New York (GitHub Actions): 26 alerts, median about 1 minute after SEC acceptance, slowest 1m59s, all within 5 minutes; 559 of 560 filings saved within 5 minutes (one Form 4 took 5m56s). The morning before 11:18 was not measured. Figures in `docs/release-checklist.md`.
 - Email delivery is checked against a stand-in mail server and a real server's TLS handshake, not yet with a real account; Discord not yet with a real channel.
 - 10-Q/10-K plan terminations come from the next day's index, not live.
 - Bulk-data numbers have two decimals and no time of day (they count as known at 23:59:59 US Eastern of the filing date); dollar totals leave out implausible amounts as filed (ADR 0008).

@@ -15,7 +15,13 @@ Prepared 2026-11-21. Publishing is done by the maintainer, not by tools.
 
 - [x] All eight CI jobs green on `main` (2026-12-11, run 48863578062): tests on Linux and Windows, PostgreSQL tests, minimum Rust version, Docker image, web app, browser extension, dependency audit.
 - [x] *Release binaries* dry run green (2026-12-11, run 48864389493): all five builds, smoke tests (`oe 0.1.0-dev`) and `SHA256SUMS.txt`; nothing published. It first failed because GitHub retired the `macos-14` image; the macOS builds now use `macos-15`.
-- [ ] Gate 1 asks for alerts within 5 minutes of filing. Measured so far: a Form 4 86 s and a Form 144 62 s after acceptance (two filings, 2026-11-20). Run `oe follow --alert` through one full trading day (Monday 2026-11-23 or later) and record the delays.
+- [x] Gate 1 asks for alerts within 5 minutes of filing. Measured on GitHub Actions on Friday 2026-12-11 (run 48823047062, `oe follow --alert` on every live feed from 11:18 to 18:00 New York, in two parts; the morning before 11:18 was not covered because the run started then). Times are from SEC acceptance:
+  - **Alerts delivered: 26, all within 5 minutes.** Median 0m59s (11:18-16:50) and 0m48s (16:50-18:00); 95th percentile 1m46s; slowest 1m59s (a Form 144 planned sale). 54 more deliveries rested on filings accepted before the follower started and are not counted.
+  - **Filings saved: 560, 559 within 5 minutes (99.8%).** The report gives median / 90% / slowest per part:
+    - Form 4: 313 + 153; median 0m54s / 0m59s; 90% within 1m25s / 1m28s; slowest 5m56s (one filing) / 1m59s.
+    - Form 144: 78 + 10; median 0m52s / 0m46s; 90% within 1m15s / 1m24s; slowest 1m36s / 1m30s.
+    - Schedule 13D/G: 3 + 1; slowest 1m30s. Contest filings: 1 + 1; slowest 0m31s.
+  - The 95th percentile per form is not in the report (it prints 90%); with 559 of 560 within 5 minutes it is below 5 minutes for every form. The one late Form 4 (5m56s) alerted nothing; the alert pass itself takes milliseconds (6-16 ms in the log), so the time is the SEC feed plus the 30 s poll.
 - [ ] Optional: try one real Discord webhook (`OE_DISCORD_WEBHOOK_URL`).
 
 ## Releasing
