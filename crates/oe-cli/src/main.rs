@@ -45,6 +45,8 @@ mod periodic;
 #[cfg(feature = "db")]
 mod registrycmd;
 #[cfg(feature = "db")]
+mod scorecardcmd;
+#[cfg(feature = "db")]
 mod seccompanies;
 #[cfg(feature = "db")]
 mod serve;
@@ -256,7 +258,12 @@ USAGE:
         Run a pre-registered research model (ADR 0016), store its walk-forward / lockbox run
         in PostgreSQL, and write report.md + reliability.csv under data/models/.
 
-    oe model-export <name>... | --all [--out data/research/exports]
+    oe model-export <name>... | --all | --round2 | --freeze [--out data/research/exports]
+        Export filings-only model datasets for the research playground or frozen tree training.
+
+    oe model-scorecard --list | <name> [--artifact <file>] [--open-lockbox] [--out data/models/scorecards]
+        Verify a checksummed oe.tree_ensemble.v1 frozen artifact and monitor forward lockbox
+        accumulation (zero-peeking until --open-lockbox once the window resolves).
         Write a filings-only model's cases, features and reference walk-forward probabilities
         (data.csv + meta.json) for the research playground (research/). Never writes a case on
         or after the model's lockbox start; price models are refused.
@@ -580,6 +587,8 @@ fn main() -> ExitCode {
         Some("model-train") => modelcmd::model_train(&args[1..]),
         #[cfg(feature = "db")]
         Some("model-export") => modelexport::model_export(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("model-scorecard") => scorecardcmd::model_scorecard(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
         | Some("db-load")
@@ -601,6 +610,7 @@ fn main() -> ExitCode {
         | Some("study")
         | Some("model-train")
         | Some("model-export")
+        | Some("model-scorecard")
         | Some("bulk-13f")
         | Some("bulk-nport")
         | Some("sec-companies")

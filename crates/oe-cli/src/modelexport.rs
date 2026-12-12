@@ -12,7 +12,8 @@ use crate::dbcmd::database_url;
 use oe_alerts::render::json_string;
 use oe_model::{evaluate_model, EvaluationReport, Sample, SignConstraint, SkillSummary};
 use oe_store::{
-    extract_round2_dataset, find_model, load_model_dataset, ModelDef, Round2Dataset, Round2Target,
+    extract_frozen_model_dataset, extract_round2_dataset, find_frozen_model, find_model,
+    load_model_dataset, FrozenDataset, ModelDef, Round2Dataset, Round2Target, FROZEN_MODELS,
     MODELS,
 };
 use std::collections::HashMap;
@@ -22,22 +23,28 @@ use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 const USAGE: &str =
-    "usage: oe model-export <name>... | --all | --round2 [--out data/research/exports]";
+    "usage: oe model-export <name>... | --all | --round2 | --freeze [--out data/research/exports]";
 
 pub fn model_export(args: &[String]) -> Result<(), String> {
     let mut names: Vec<String> = Vec::new();
     let mut all = false;
     let mut round2 = false;
+    let mut freeze = false;
     let mut out_root: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--all" => all = true,
             "--round2" => round2 = true,
+            "--freeze" => freeze = true,
             "--out" => out_root = Some(folder(&mut it, "--out")?),
             s if s.starts_with('-') => return Err(format!("unknown option {s:?} ({USAGE})")),
             s => names.push(s.to_string()),
         }
+    }
+    if freeze {
+        let root = out_root.unwrap_or_else(|| PathBuf::from("data/research/exports_freeze"));
+        return export_freeze(&names, &root);
     }
     if round2 {
         let root = out_root.unwrap_or_else(|| PathBuf::from("data/research/exports_r2"));
@@ -170,6 +177,122 @@ fn export_round2(names: &[String], out_root: &Path) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn export_freeze(names: &[String], out_root: &Path) -> Result<(), String> {
+    let defs: Vec<&'static oe_store::FrozenModelDef> = if names.is_empty() {
+        FROZEN_MODELS.iter().collect()
+    } else {
+        names
+            .iter()
+            .map(|n| find_frozen_model(n).ok_or_else(|| format!("unknown frozen model {n:?}")))
+            .collect::<Result<_, _>>()?
+    };
+    let url = database_url()?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    for def in defs {
+        let started = std::time::Instant::now();
+        let ds = extract_frozen_model_dataset(&mut client, def, None, false)
+            .map_err(|e| e.to_string())?;
+        let dir = out_root.join(format!("{}.v{}", def.name, def.version));
+        fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        write_freeze_csv(&dir.join("data.csv"), &ds)?;
+        let meta = render_freeze_meta(&ds);
+        fs::write(dir.join("meta.json"), meta)
+            .map_err(|e| format!("could not write meta.json: {e}"))?;
+        let pos = ds.rows.iter().filter(|r| r.y).count();
+        let max_d = ds.rows.last().map_or("none", |r| r.known_on.as_str());
+        println!(
+            "freeze {}: {} cases ({} positive), {}->{} pure-SEC features, max_known_on={} < lockbox {}, {:.1} s -> {}",
+            def.id(),
+            ds.rows.len(),
+            pos,
+            def.base_names.len(),
+            def.full_names.len(),
+            max_d,
+            def.lockbox_start,
+            started.elapsed().as_secs_f64(),
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+fn write_freeze_csv(path: &Path, ds: &FrozenDataset) -> Result<(), String> {
+    let file = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut w = BufWriter::new(file);
+    let mut header = String::from("case_ref,issuer_cik,known_on,month,y");
+    for i in 0..ds.def.full_names.len() {
+        let _ = write!(header, ",x{i}");
+    }
+    let io = |e: std::io::Error| format!("{}: {e}", path.display());
+    writeln!(w, "{header}").map_err(io)?;
+    for r in &ds.rows {
+        let mut line = format!(
+            "{},{},{},{},{}",
+            csv_field(&r.case_ref),
+            r.issuer_cik,
+            r.known_on,
+            r.month,
+            u8::from(r.y)
+        );
+        for &v in &r.full_features {
+            line.push(',');
+            line.push_str(&num(v));
+        }
+        writeln!(w, "{line}").map_err(io)?;
+    }
+    w.flush().map_err(io)
+}
+
+fn render_freeze_meta(ds: &FrozenDataset) -> String {
+    let d = ds.def;
+    let feats: Vec<String> = d
+        .full_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            format!(
+                "{{\"column\":\"x{i}\",\"name\":{},\"price_derived\":false}}",
+                json_string(n)
+            )
+        })
+        .collect();
+    let base_cols: Vec<String> = d
+        .base_names
+        .iter()
+        .filter_map(|&n| d.full_names.iter().position(|&x| x == n))
+        .map(|i| format!("\"x{i}\""))
+        .collect();
+    let extra_cols: Vec<String> = d
+        .full_names
+        .iter()
+        .enumerate()
+        .filter(|(_, &n)| !d.base_names.contains(&n))
+        .map(|(i, _)| format!("\"x{i}\""))
+        .collect();
+    format!(
+        "{{\n\"schema\":\"round2.v1\",\n\"target\":{},\n\"model_id\":{},\n\"spec_sha256\":{},\n\"method\":{},\n\"freeze_arm\":{},\n\"default_artifact_path\":{},\n\"track\":1,\n\"survivors_only\":false,\n\"horizon_days\":{},\n\"embargo_days\":{},\n\"walkforward_years\":[],\n\"min_positive_folds\":0,\n\"max_ece\":{},\n\"lockbox_start\":\"{}\",\n\"lockbox_end\":\"{}\",\n\"ledger_date\":{},\n\"rows\":{},\n\"positives\":{},\n\"base_columns\":[{}],\n\"r1_columns\":[{}],\n\"r2_groups\":{{{}:[{}]}},\n\"features\":[{}]\n}}\n",
+        json_string(d.target.name()),
+        json_string(&d.id()),
+        json_string(&d.spec_sha256()),
+        json_string(d.method),
+        json_string(d.arm),
+        json_string(d.default_artifact_path),
+        d.horizon_days,
+        d.embargo_days,
+        num(d.max_ece),
+        d.lockbox_start,
+        d.lockbox_end,
+        json_string(&ds.ledger_date),
+        ds.rows.len(),
+        ds.rows.iter().filter(|r| r.y).count(),
+        base_cols.join(","),
+        base_cols.join(","),
+        json_string(d.arm),
+        extra_cols.join(","),
+        feats.join(","),
+    )
 }
 
 fn write_round2_csv(path: &Path, ds: &Round2Dataset) -> Result<(), String> {

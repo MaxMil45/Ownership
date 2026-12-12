@@ -6,6 +6,7 @@
     capacity    --exports DIR... --out DIR  research.model_capacity@1 (legacy)
     capacity-v2 --exports DIR... --out DIR  research.model_capacity@2 (pure-SEC, matched-arm, GPU-ready)
     headroom    --exports DIR... --out DIR  research.feature_headroom@1 (Round 2 cross-filing + distress)
+    freeze      --exports DIR... [--out DIR] train and freeze checksummed oe.tree_ensemble.v1 artifacts
 """
 
 from __future__ import annotations
@@ -14,8 +15,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import capacity, capacity_v2, headroom
-from .data import folds, load_export, preflight_exports, sanitize_exports_for_remote
+from . import artifact, capacity, capacity_v2, headroom
+from .data import (folds, load_export, load_round2_export, preflight_exports,
+                   sanitize_exports_for_remote)
 
 
 def _exports(paths):
@@ -74,6 +76,12 @@ def main(argv=None) -> int:
     h1.add_argument("--draws", type=int, default=headroom.DRAWS)
     h1.add_argument("--ece-draws", type=int, default=headroom.ECE_DRAWS)
     h1.add_argument("--kblocks", type=int, default=headroom.N_KBLOCKS)
+
+    fz = sub.add_parser("freeze")
+    fz.add_argument("--exports", nargs="+", required=True)
+    fz.add_argument("--out", help="Output folder (defaults to each export's default_artifact_path)")
+    fz.add_argument("--threads", type=int, default=0)
+    fz.add_argument("--kblocks", type=int, default=headroom.N_KBLOCKS)
 
     a = ap.parse_args(argv)
     if a.cmd == "check":
@@ -135,6 +143,37 @@ def main(argv=None) -> int:
             ece_draws=a.ece_draws,
             n_blocks=a.kblocks,
         )
+        return 0
+
+    if a.cmd == "freeze":
+        dirs = _exports(a.exports)
+        pf = preflight_exports(dirs, require_pure_sec=True)
+        if not pf["ok"]:
+            raise SystemExit("preflight failed: " + "; ".join(pf["problems"]))
+        for d in dirs:
+            ex = load_round2_export(d, require_pure_sec=True)
+            m = ex.meta
+            out_path = (
+                Path(a.out) / f"{m['model_id'].replace('@', '.v')}.artifact"
+                if a.out
+                else Path(m["default_artifact_path"])
+            )
+            info = artifact.freeze_from_round2_export(
+                ex,
+                model_id=m["model_id"],
+                spec_sha256=m["spec_sha256"],
+                full_arm_name=m["freeze_arm"],
+                lockbox_start=m["lockbox_start"],
+                lockbox_end=m["lockbox_end"],
+                out_path=out_path,
+                method=m.get("method", "model_method@3"),
+                n_blocks=a.kblocks,
+                threads=a.threads,
+            )
+            print(
+                f"froze {info['model_id']}: rows={info['train_rows']:,} pos={info['train_positives']:,} "
+                f"trained_through={info['trained_through']} sha256={info['sha256'][:12]} -> {info['path']}"
+            )
         return 0
 
     return 2

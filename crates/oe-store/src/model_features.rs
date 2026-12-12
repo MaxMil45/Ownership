@@ -332,6 +332,7 @@ fn load_cross_context(
     client: &mut Client,
     ledger_end: &str,
     need_fin: bool,
+    need_f13: bool,
 ) -> Result<CrossContext, StoreError> {
     let mut ctx = CrossContext::default();
 
@@ -411,34 +412,36 @@ fn load_cross_context(
     }
 
     // Raw append-only original 13F filings only (NEVER `f13_position`).
-    for r in client.query(
-        "WITH orig AS (
-             SELECT h.issuer_cik, f.period, f.filed_on, f.filer_cik,
-                    sum(h.shares)::float8 AS sh, sum(h.value_usd)::float8 AS val
-             FROM f13_filing f
-             JOIN f13_holding h ON h.accession = f.accession
-             WHERE NOT f.is_amendment
-               AND h.issuer_cik IS NOT NULL
-               AND h.share_type = 'SH'
-               AND h.put_call IS NULL
-               AND f.filed_on <= $1::text::date
-             GROUP BY 1, 2, 3, 4
-         )
-         SELECT issuer_cik, period - DATE '1970-01-01', filed_on - DATE '1970-01-01',
-                count(*)::int, sum(sh)::float8, sum(val)::float8
-         FROM orig
-         GROUP BY 1, 2, 3",
-        &[&ledger_end],
-    )? {
-        let cik: i64 = r.get(0);
-        let h: i32 = r.get(3);
-        ctx.f13.entry(cik).or_default().push(F13Bucket {
-            period: r.get(1),
-            filed: r.get(2),
-            holders: u32::try_from(h).unwrap_or(0),
-            shares: r.get(4),
-            value_usd: r.get(5),
-        });
+    if need_f13 {
+        for r in client.query(
+            "WITH orig AS (
+                 SELECT h.issuer_cik, f.period, f.filed_on, f.filer_cik,
+                        sum(h.shares)::float8 AS sh, sum(h.value_usd)::float8 AS val
+                 FROM f13_filing f
+                 JOIN f13_holding h ON h.accession = f.accession
+                 WHERE NOT f.is_amendment
+                   AND h.issuer_cik IS NOT NULL
+                   AND h.share_type = 'SH'
+                   AND h.put_call IS NULL
+                   AND f.filed_on <= $1::text::date
+                 GROUP BY 1, 2, 3, 4
+             )
+             SELECT issuer_cik, period - DATE '1970-01-01', filed_on - DATE '1970-01-01',
+                    count(*)::int, sum(sh)::float8, sum(val)::float8
+             FROM orig
+             GROUP BY 1, 2, 3",
+            &[&ledger_end],
+        )? {
+            let cik: i64 = r.get(0);
+            let h: i32 = r.get(3);
+            ctx.f13.entry(cik).or_default().push(F13Bucket {
+                period: r.get(1),
+                filed: r.get(2),
+                holders: u32::try_from(h).unwrap_or(0),
+                shares: r.get(4),
+                value_usd: r.get(5),
+            });
+        }
     }
 
     for map in [
@@ -463,6 +466,7 @@ fn extract_next_buyer_r2(
     client: &mut Client,
     ledger_end: &str,
     include_unlabelled: bool,
+    need_fin_and_f13: bool,
 ) -> Result<Round2Dataset, StoreError> {
     // Load as-first-reported Form 4 open-market buys & sales strictly from SEC tables (no price join).
     let sql = "WITH raw_tx AS (
@@ -586,7 +590,7 @@ fn extract_next_buyer_r2(
         include_unlabelled,
     );
 
-    let ctx = load_cross_context(client, ledger_end, true)?;
+    let ctx = load_cross_context(client, ledger_end, need_fin_and_f13, need_fin_and_f13)?;
 
     let base_names = vec![
         "prior_90d_other_buyers",
@@ -720,9 +724,10 @@ fn extract_notice_r2(
     client: &mut Client,
     ledger_end: &str,
     include_unlabelled: bool,
+    need_fin_and_f13: bool,
 ) -> Result<Round2Dataset, StoreError> {
     let base_ds = extract_notice_dataset(client, Some(ledger_end), include_unlabelled)?;
-    let ctx = load_cross_context(client, ledger_end, true)?;
+    let ctx = load_cross_context(client, ledger_end, need_fin_and_f13, need_fin_and_f13)?;
 
     // Notice-ecosystem tables: original Form 144 notices by issuer + Item 408 arrangements.
     let mut notice_by_issuer: HashMap<i64, Vec<(i32, i64)>> = HashMap::new();
@@ -850,7 +855,7 @@ fn extract_distress_r2(
     ledger_end: &str,
     include_unlabelled: bool,
 ) -> Result<Round2Dataset, StoreError> {
-    let ctx = load_cross_context(client, ledger_end, true)?;
+    let ctx = load_cross_context(client, ledger_end, true, true)?;
 
     #[derive(Default)]
     struct Iss {
@@ -1194,9 +1199,11 @@ pub fn extract_round2_dataset(
             .get(0),
     };
     let mut ds = match target {
-        Round2Target::NextBuyer => extract_next_buyer_r2(client, &ledger_end, include_unlabelled)?,
+        Round2Target::NextBuyer => {
+            extract_next_buyer_r2(client, &ledger_end, include_unlabelled, true)?
+        }
         Round2Target::SaleFollowsNotice => {
-            extract_notice_r2(client, &ledger_end, include_unlabelled)?
+            extract_notice_r2(client, &ledger_end, include_unlabelled, true)?
         }
         Round2Target::Distress => extract_distress_r2(client, &ledger_end, include_unlabelled)?,
     };
@@ -1207,4 +1214,265 @@ pub fn extract_round2_dataset(
     let expected = ds.all_names.len();
     debug_assert!(ds.rows.iter().all(|r| r.features.len() == expected));
     Ok(ds)
+}
+
+// ------------------------------------------------------------------ Frozen `model_method@3` specs
+
+const NEXT_BUYER_V2_SPEC: &str = include_str!("../../../models/specs/insider.next_buyer.v2.md");
+const SALE_FOLLOWS_NOTICE_V3_SPEC: &str =
+    include_str!("../../../models/specs/insider.sale_follows_notice.v3.md");
+
+pub const NB_V2_BASE_NAMES: &[&str] = &[
+    "prior_90d_other_buyers",
+    "same_day_other_buyers",
+    "prior_365d_other_buyers",
+    "month_sin",
+    "month_cos",
+];
+
+pub const NB_V2_FULL_NAMES: &[&str] = &[
+    "prior_90d_other_buyers",
+    "same_day_other_buyers",
+    "prior_365d_other_buyers",
+    "month_sin",
+    "month_cos",
+    "is_ceo_or_cfo",
+    "is_director",
+    "is_ten_pct",
+    "log1p_dollar_value",
+    "bounded_stake_change",
+    "filing_delay_days",
+    "routine_opportunistic",
+    "routine_regular",
+    "is_10b5_1",
+    "net_insider_flow_180d",
+    "eight_k_90d_log",
+    "item_202_earnings_30d",
+    "item_502_leadership_180d",
+    "item_101_203_302_180d_log",
+    "late_notices_365d_log",
+    "proxy_contest_365d",
+    "issuer_unique_insiders_365d_log",
+    "issuer_sells_90d_log",
+    "buyer_prior_buys_365d_log",
+    "buyer_prior_sells_365d_log",
+];
+
+pub const SFN_V3_BASE_NAMES: &[&str] = &[
+    "seller_prior_logit",
+    "seller_prior_notices_log",
+    "seller_form4_rows_365d_log",
+    "month_sin",
+    "month_cos",
+];
+
+pub const SFN_V3_FULL_NAMES: &[&str] = &[
+    "seller_prior_logit",
+    "seller_prior_notices_log",
+    "seller_form4_rows_365d_log",
+    "month_sin",
+    "month_cos",
+    "log_notice_value",
+    "log_pct_outstanding",
+    "is_officer",
+    "is_director",
+    "is_ten_pct",
+    "has_plan",
+    "plan_age_log",
+    "sale_lag_days",
+    "eight_k_90d_log",
+    "item_202_earnings_30d",
+    "item_502_leadership_180d",
+    "item_101_203_302_180d_log",
+    "late_notices_365d_log",
+    "proxy_contest_365d",
+    "issuer_form144_90d_log",
+    "item408_adopted_365d",
+    "item408_terminated_365d",
+];
+
+/// Pre-registered `model_method@3` pure-SEC frozen tree model definition.
+#[derive(Debug, Clone, Copy)]
+pub struct FrozenModelDef {
+    pub name: &'static str,
+    pub version: i32,
+    pub target: Round2Target,
+    pub arm: &'static str,
+    pub method: &'static str,
+    pub spec: &'static str,
+    pub horizon_days: i32,
+    pub embargo_days: i32,
+    pub lockbox_start: &'static str,
+    pub lockbox_end: &'static str,
+    pub pass_min_skill: f64,
+    pub kill_below_skill: f64,
+    pub max_ece: f64,
+    pub max_abs_cox_intercept: f64,
+    pub default_artifact_path: &'static str,
+    pub base_names: &'static [&'static str],
+    pub full_names: &'static [&'static str],
+}
+
+impl FrozenModelDef {
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.name, self.version)
+    }
+
+    pub fn spec_sha256(&self) -> String {
+        oe_core::sha256_hex(self.spec.replace('\r', "").as_bytes())
+    }
+}
+
+pub const FROZEN_MODELS: &[FrozenModelDef] = &[
+    FrozenModelDef {
+        name: "insider.next_buyer",
+        version: 2,
+        target: Round2Target::NextBuyer,
+        arm: "r2_filings",
+        method: crate::models::MODEL_METHOD_V3,
+        spec: NEXT_BUYER_V2_SPEC,
+        horizon_days: 30,
+        embargo_days: 30,
+        lockbox_start: "2026-11-01",
+        lockbox_end: "2027-10-31",
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        max_ece: 0.02,
+        max_abs_cox_intercept: 0.20,
+        default_artifact_path: "data/models/frozen/insider.next_buyer.v2.artifact",
+        base_names: NB_V2_BASE_NAMES,
+        full_names: NB_V2_FULL_NAMES,
+    },
+    FrozenModelDef {
+        name: "insider.sale_follows_notice",
+        version: 3,
+        target: Round2Target::SaleFollowsNotice,
+        arm: "r2_filings",
+        method: crate::models::MODEL_METHOD_V3,
+        spec: SALE_FOLLOWS_NOTICE_V3_SPEC,
+        horizon_days: 30,
+        embargo_days: 30,
+        lockbox_start: "2026-11-01",
+        lockbox_end: "2027-10-31",
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        max_ece: 0.02,
+        max_abs_cox_intercept: 0.20,
+        default_artifact_path: "data/models/frozen/insider.sale_follows_notice.v3.artifact",
+        base_names: SFN_V3_BASE_NAMES,
+        full_names: SFN_V3_FULL_NAMES,
+    },
+];
+
+pub fn find_frozen_model(key: &str) -> Option<&'static FrozenModelDef> {
+    FROZEN_MODELS.iter().find(|m| m.id() == key).or_else(|| {
+        FROZEN_MODELS
+            .iter()
+            .filter(|m| m.name == key || m.target.name() == key)
+            .max_by_key(|m| m.version)
+    })
+}
+
+/// One projected case for freezing or forward scorecard evaluation.
+#[derive(Debug, Clone)]
+pub struct FrozenCase {
+    pub case_ref: String,
+    pub issuer_cik: i64,
+    pub known_on: String,
+    pub month: String,
+    pub y: bool,
+    pub label_resolved: bool,
+    pub base_features: Vec<f64>,
+    pub full_features: Vec<f64>,
+}
+
+/// Projected pure-SEC dataset for a `FrozenModelDef`.
+#[derive(Debug, Clone)]
+pub struct FrozenDataset {
+    pub def: &'static FrozenModelDef,
+    pub ledger_date: String,
+    pub rows: Vec<FrozenCase>,
+}
+
+/// Extract pure-SEC cases for a `FrozenModelDef`.
+///
+/// - When `include_lockbox_and_later == false` (used for `oe model-export --freeze`),
+///   strictly keeps ONLY resolved pre-lockbox cases with
+///   `known_on <= lockbox_start - (horizon_days + embargo_days + 1)`.
+/// - When `include_lockbox_and_later == true` (used locally by `oe model-scorecard`),
+///   includes forward lockbox and post-lockbox cases tagged with `label_resolved`.
+pub fn extract_frozen_model_dataset(
+    client: &mut Client,
+    def: &'static FrozenModelDef,
+    up_to: Option<&str>,
+    include_lockbox_and_later: bool,
+) -> Result<FrozenDataset, StoreError> {
+    check_schema(client)?;
+    let ledger_end: String = match up_to {
+        Some(d) => d.to_string(),
+        None => client
+            .query_one(
+                "SELECT COALESCE(max((accepted_at AT TIME ZONE 'America/New_York')::date)::text, '2026-01-01') FROM filing",
+                &[],
+            )?
+            .get(0),
+    };
+    let raw = match def.target {
+        Round2Target::NextBuyer => {
+            extract_next_buyer_r2(client, &ledger_end, include_lockbox_and_later, false)?
+        }
+        Round2Target::SaleFollowsNotice => {
+            extract_notice_r2(client, &ledger_end, include_lockbox_and_later, false)?
+        }
+        Round2Target::Distress => {
+            return Err(StoreError::Io(std::io::Error::other(
+                "distress is not a frozen model",
+            )));
+        }
+    };
+    let idx_of = |names: &[&str]| -> Result<Vec<usize>, StoreError> {
+        names
+            .iter()
+            .map(|&n| {
+                raw.all_names.iter().position(|&x| x == n).ok_or_else(|| {
+                    StoreError::Io(std::io::Error::other(format!(
+                        "missing feature {n:?} in Round 2 extractor"
+                    )))
+                })
+            })
+            .collect()
+    };
+    let base_idx = idx_of(def.base_names)?;
+    let full_idx = idx_of(def.full_names)?;
+    let train_cutoff = oe_model::add_days_ymd(
+        def.lockbox_start,
+        -(def.horizon_days + def.embargo_days + 1),
+    );
+
+    let mut rows = Vec::with_capacity(raw.rows.len());
+    for r in raw.rows {
+        let resolved =
+            oe_model::add_days_ymd(&r.known_on, def.horizon_days).as_str() <= ledger_end.as_str();
+        if !include_lockbox_and_later && (!resolved || r.known_on.as_str() > train_cutoff.as_str())
+        {
+            continue;
+        }
+        let bf: Vec<f64> = base_idx.iter().map(|&i| r.features[i]).collect();
+        let ff: Vec<f64> = full_idx.iter().map(|&i| r.features[i]).collect();
+        rows.push(FrozenCase {
+            case_ref: r.case_ref,
+            issuer_cik: r.issuer_cik,
+            known_on: r.known_on,
+            month: r.month,
+            y: r.y,
+            label_resolved: resolved,
+            base_features: bf,
+            full_features: ff,
+        });
+    }
+    Ok(FrozenDataset {
+        def,
+        ledger_date: ledger_end,
+        rows,
+    })
 }

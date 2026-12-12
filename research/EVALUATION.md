@@ -74,10 +74,9 @@ The project's guardrails — pre-registration before code, single-look lockboxes
 
 ## What results still need to be produced (Prioritized Roadmap)
 
-1. **Freeze winning pure-SEC `r2_filings` tree models for forward confirmation (`models/`, `oe-model`):**
-   - Define a versioned, checksummed frozen tree artifact schema (`oe.tree_ensemble.v1`) + std-only Rust scorer in `oe-model` with fixed-fixture Python/Rust parity tests (missing values, categorical handling, score outputs) and a separate TreeSHAP parity check.
-   - Pre-register `model_method@3` (Purged Blocked K-Fold Ensemble `K = 4`, Cox slope/intercept + bootstrap ECE CI) and freeze `insider.next_buyer@2` (25 pure-SEC `r2_filings` features, no `size_band_ord`) and `insider.sale_follows_notice@3` (22 pure-SEC `r2_filings` features) on forward lockboxes from `2026-11-01`.
-   - Build standalone `oe model-scorecard` so forward cases accumulate and are monitored automatically (`No live edge` rule).
+1. **Forward confirmation — FROZEN & ACCUMULATING (2026-12-12, awaiting `2027-11-30` resolution):**
+   - Versioned, checksummed `oe.tree_ensemble.v1` schema + std-only Rust scorer in `oe-model` (`crates/oe-model/src/tree.rs`) verified to `< 1e-12` on fixed Python/Rust score fixtures (numeric, `NaN`, `Zero`, `None`, categorical, isotonic calibration) and a separate exact TreeSHAP parity fixture (`crates/oe-model/tests/tree_parity.rs`).
+   - Pre-registered `models/method.v3.md`, `models/specs/insider.next_buyer.v2.md` (25 pure-SEC `r2_filings` features), and `models/specs/insider.sale_follows_notice.v3.md` (22 pure-SEC `r2_filings` features); both frozen locally (`trained_through=2026-09-01`) and verified live via zero-peeking `oe model-scorecard` (`next_buyer@2`: 2,659 cases; `sale_follows_notice@3`: 3,987 cases as of `2026-12-04`; early-open guard blocks accidental peeking before `2027-11-30`).
 2. **Round 3 — Staged GPU-native SEC research (Colab L4/A100, `196.32` units remaining):**
    - Stage 3a (low cost): Pre-2025 `SC 13D` text extraction pilot (gold-annotated precision/recall gate before full corpus extraction) → unlocks 2015–2026 activist targets.
    - Stage 3b: Event-sequence Transformer over chronological company filing streams, strictly benchmarked against the frozen `r2_filings` LightGBM winners on identical purged folds.

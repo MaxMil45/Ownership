@@ -25,12 +25,16 @@ pub const MODEL_METHOD_SPEC: &str = include_str!("../../../models/method.v1.md")
 /// `model_method@1` with isotonic calibration (`models/method.v2.md`).
 pub const MODEL_METHOD_V2: &str = "model_method@2";
 pub const MODEL_METHOD_V2_SPEC: &str = include_str!("../../../models/method.v2.md");
+/// Frozen tree ensemble with Purged Blocked K-Fold Ensemble calibration (`models/method.v3.md`).
+pub const MODEL_METHOD_V3: &str = "model_method@3";
+pub const MODEL_METHOD_V3_SPEC: &str = include_str!("../../../models/method.v3.md");
 
 /// The text of a model method by its id.
 pub fn model_method_spec(method: &str) -> Option<&'static str> {
     match method {
         MODEL_METHOD => Some(MODEL_METHOD_SPEC),
         MODEL_METHOD_V2 => Some(MODEL_METHOD_V2_SPEC),
+        MODEL_METHOD_V3 => Some(MODEL_METHOD_V3_SPEC),
         _ => None,
     }
 }
@@ -1156,6 +1160,81 @@ pub fn load_model_dataset(client: &mut Client, def: &ModelDef) -> Result<ModelDa
         full_names: full_n,
         full_constraints: full_c,
     })
+}
+
+/// Check whether any version of `model_name` has already opened a lockbox overlapping
+/// `[lockbox_start, lockbox_end]` (ADR 0016 §4 single-look rule).
+pub fn lockbox_opened_by(
+    client: &mut Client,
+    model_name: &str,
+    lockbox_start: &str,
+    lockbox_end: &str,
+) -> Result<Option<String>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query_opt(
+            "SELECT model_id FROM model_run
+             WHERE split_part(model_id, '@', 1) = $1 AND lockbox_opened
+               AND lockbox_start <= $3::text::date AND lockbox_end >= $2::text::date
+             ORDER BY run_id LIMIT 1",
+            &[&model_name, &lockbox_start, &lockbox_end],
+        )?
+        .map(|r| r.get(0)))
+}
+
+/// Record a single-look forward lockbox opening for a `model_method@3` frozen tree model
+/// in `model_run` so the window is permanently marked spent across all versions.
+#[allow(clippy::too_many_arguments)]
+pub fn record_frozen_lockbox_run(
+    client: &mut Client,
+    model_id: &str,
+    spec_sha256: &str,
+    method: &str,
+    lockbox_start: &str,
+    lockbox_end: &str,
+    ledger_date: &str,
+    verdict: &str,
+    no_live_edge: bool,
+    lb: &SkillSummary,
+    notes: &str,
+) -> Result<i64, StoreError> {
+    check_schema(client)?;
+    let row = client.query_one(
+        "INSERT INTO model_run (
+             model_id, track, method, spec_sha256, ledger_date, price_end,
+             walkforward_years, lockbox_start, lockbox_end, lockbox_opened,
+             verdict, survivors_only, no_live_edge,
+             wf_cases, wf_ll_skill, wf_brier_skill, wf_roc_auc, wf_ece, wf_positive_folds, wf_total_folds,
+             lb_cases, lb_ll_skill, lb_skill_ci_low, lb_skill_ci_high, lb_brier_skill, lb_roc_auc, lb_ece,
+             notes
+         ) VALUES (
+             $1, 1, $2, $3, $4::text::date, NULL,
+             'frozen_artifact', $5::text::date, $6::text::date, true,
+             $7, false, $8,
+             0, 0.0, 0.0, NULL, 0.0, 0, 0,
+             $9, $10, $11, $12, $13, $14, $15,
+             $16
+         ) RETURNING run_id",
+        &[
+            &model_id,
+            &method,
+            &spec_sha256,
+            &ledger_date,
+            &lockbox_start,
+            &lockbox_end,
+            &verdict,
+            &no_live_edge,
+            &(lb.n as i32),
+            &lb.ll_skill,
+            &lb.skill_ci_low,
+            &lb.skill_ci_high,
+            &lb.brier_skill,
+            &lb.roc_auc,
+            &lb.ece,
+            &notes,
+        ],
+    )?;
+    Ok(row.get(0))
 }
 
 /// Train, evaluate, and persist a pre-registered model run.
