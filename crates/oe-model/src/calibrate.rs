@@ -370,6 +370,69 @@ mod tests {
         assert_eq!(IsotonicCalibrator::default().apply(0.0), 0.5);
     }
 
+    /// Golden values shared with `research/tests/test_method.py`: the Python port of the
+    /// calibrator (`oe_research.calibrate.Isotonic`) must give the same blocks.
+    #[test]
+    fn isotonic_golden_values_shared_with_the_python_port() {
+        let n = 2000;
+        let mut state: u64 = 7;
+        let mut logits = Vec::new();
+        let mut ys = Vec::new();
+        for i in 0..n {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let u = ((z ^ (z >> 31)) as f64) / (u64::MAX as f64);
+            let x = (i as f64 - 1000.0) / 250.0;
+            logits.push(x);
+            ys.push(u < 1.0 / (1.0 + (-0.8 * x).exp()));
+        }
+        let c = IsotonicCalibrator::fit(&logits, &ys);
+        let cases: Vec<usize> = c.blocks.iter().map(|b| b.cases).collect();
+        assert_eq!(
+            cases,
+            [172, 190, 66, 71, 157, 107, 77, 91, 100, 121, 132, 92, 54, 230, 124, 161, 55]
+        );
+        let probs = [
+            0.026011560694,
+            0.075916230366,
+            0.126865671642,
+            0.159722222222,
+            0.205696202532,
+            0.300925925926,
+            0.378205128205,
+            0.440217391304,
+            0.5,
+            0.602459016393,
+            0.68045112782,
+            0.768817204301,
+            0.809090909091,
+            0.872294372294,
+            0.924,
+            0.978395061728,
+            0.991071428571,
+        ];
+        let means = [
+            -3.658, -2.934, -2.422, -2.148, -1.692, -1.164, -0.796, -0.46, -0.078, 0.364, 0.87,
+            1.318, 1.61, 2.178, 2.886, 3.456, 3.888,
+        ];
+        for (b, (p, m)) in c.blocks.iter().zip(probs.iter().zip(means.iter())) {
+            assert!((b.prob - p).abs() < 1e-11, "{b:?}");
+            assert!((b.mean_logit - m).abs() < 1e-11, "{b:?}");
+        }
+        let applied = [
+            (-5.0, 0.026011560694),
+            (-1.234, 0.288300773203),
+            (0.0, 0.518081002893),
+            (0.77, 0.665037667063),
+            (3.9, 0.991071428571),
+        ];
+        for (z, p) in applied {
+            assert!((c.apply(z) - p).abs() < 1e-11, "{z}");
+        }
+    }
+
     #[test]
     fn empirical_bayes_shrinkage_behaves_monotonically() {
         let s1 = beta_binomial_shrink(1.0, 1.0, 0.2, 10.0);

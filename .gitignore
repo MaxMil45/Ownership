@@ -20,3 +20,9 @@ Thumbs.db
 # Web app
 web/node_modules/
 web/dist/
+
+# Research playground (Python)
+research/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

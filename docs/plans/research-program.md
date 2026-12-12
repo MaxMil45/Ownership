@@ -12,7 +12,7 @@ The maintainer asked for a research playground on Google Colab (Colab CLI, about
 
 ## Rounds
 
-1. **Learner capacity** (`research.model_capacity@1`, spec written 2026-12-12). Gradient-boosted trees (with and without monotone constraints), a neural network and a blend against the pre-registered logistic arms, on the three Track 1 targets, same cases, features, folds and calibration. Answers: does the learner leave skill on the table?
+1. **Learner capacity** (`research.model_capacity@1`, spec written 2026-12-12; DONE 2026-12-12, `research/results/model_capacity.v1.md`: trees are candidates for `next_buyer` and `sale_follows_notice`). Gradient-boosted trees (with and without monotone constraints), a neural network and a blend against the pre-registered logistic arms, on the three Track 1 targets, same cases, features, folds and calibration. Answers: does the learner leave skill on the table?
 2. **Feature headroom** (next spec). Richer point-in-time features exported from the ledger: 13F and N-PORT holder changes, the insider's full trading record, company filing behaviour, registry relationships. Answers: does the data leave skill on the table?
 3. **More targets** (next specs). Other filings-to-filings questions from the ledger (a 13G holder turning activist, a plan termination followed by sales, a first-time buyer's second buy, a fund opening a position after insiders buy). Each with its own baseline.
 4. **Forward lockbox.** Candidates from rounds 1-3 become new model versions whose lockbox starts 2026-11-01 (30-day targets: judgeable once those windows have closed and been loaded).
@@ -20,4 +20,4 @@ The maintainer asked for a research playground on Google Colab (Colab CLI, about
 
 ## Playground
 
-`research/` holds a Python package, `oe_research`, that mirrors `model_method@2` exactly: folds, purge, embargo, isotonic calibration, metrics and the seeded two-way bootstrap (unit tests check it against numbers from `oe-model`). `python -m oe_research capacity` runs round 1; `python -m oe_research explore` gives free exploration on walk-forward years only, stamped *exploratory*. `research/colab/run.ps1` exports, uploads, runs on Colab, downloads and stops.
+`research/` holds a Python package, `oe_research`, that mirrors `model_method@2` exactly: folds, purge, embargo, isotonic calibration, metrics and the seeded two-way bootstrap (unit tests check it against numbers from `oe-model`). `python -m oe_research check` and `capacity` run the parity check and round 1; `oe_research.playground.walk_forward` gives free exploration on walk-forward years only, stamped *exploratory* and logged to `data/research/explorations.tsv`. Round 1 ran locally in 6.6 minutes (20 cores); Colab CPU runtimes have 2 cores, so credits are for GPU work (EVALUATION.md item 14). `research/colab/run.ps1` exports, uploads, runs on Colab, downloads and stops.

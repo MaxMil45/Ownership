@@ -182,6 +182,9 @@ Result: every text colour measured in both themes on the page, cards and cards u
 
 ## 8. Later research (only after 1-7)
 
+Started 2026-12-12 at the maintainer's request: research program and playground in `docs/plans/research-program.md`, round 1 (`research.model_capacity@1`) done, evaluation in `research/EVALUATION.md` (its "Priorities" are the order of the next research tasks).
+
+
 - Parser for pre-2025 `SC 13D` text filings (opens 13D history before 2024-12-23).
 - Phase 4b phase 3: pooled shrinkage, 13F/N-PORT features, live scorecard.
 

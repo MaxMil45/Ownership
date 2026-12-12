@@ -1034,38 +1034,20 @@ pub struct StoredModelScore {
     pub receipts_json: String,
 }
 
-/// Train, evaluate, and persist a pre-registered model run.
-///
-/// Enforces ADR 0016's single-look lockbox rule: if `open_lockbox == true` and
-/// a previous run for `def.id()` already opened the lockbox, returns an error.
-pub fn run_model(
-    client: &mut Client,
-    def: &ModelDef,
-    open_lockbox: bool,
-) -> Result<(StoredModelRun, EvaluationReport, RunDiagnostics), StoreError> {
-    check_schema(client)?;
-    let model_id = def.id();
+/// A model's cases with its feature names and sign constraints, as `run_model` reads them.
+pub struct ModelDataset {
+    pub samples: Vec<Sample>,
+    pub diag: RunDiagnostics,
+    pub ledger_date: Option<String>,
+    pub price_end: Option<String>,
+    pub base_names: &'static [&'static str],
+    pub base_constraints: &'static [SignConstraint],
+    pub full_names: &'static [&'static str],
+    pub full_constraints: &'static [SignConstraint],
+}
 
-    if open_lockbox {
-        // ADR 0016 §4: a window any version of this model has looked at is spent, for
-        // this version and every later one.
-        let spent: Option<String> = client
-            .query_opt(
-                "SELECT model_id FROM model_run
-                 WHERE split_part(model_id, '@', 1) = $1 AND lockbox_opened
-                   AND lockbox_start <= $3::text::date AND lockbox_end >= $2::text::date
-                 ORDER BY run_id LIMIT 1",
-                &[&def.name, &def.lockbox_start, &def.lockbox_end],
-            )?
-            .map(|r| r.get(0));
-        if let Some(by) = spent {
-            return Err(StoreError::Io(std::io::Error::other(format!(
-                "the lockbox {}..{} was already opened by {by}; the single-look rule forbids looking again (a new version needs a fresh forward lockbox, ADR 0016)",
-                def.lockbox_start, def.lockbox_end
-            ))));
-        }
-    }
-
+/// Extract a model's dataset from the ledger (every case, lockbox included: callers filter).
+pub fn load_model_dataset(client: &mut Client, def: &ModelDef) -> Result<ModelDataset, StoreError> {
     let (samples, diag, ledger_date, price_end, base_n, base_c, full_n, full_c) = match def.source {
         ModelSource::InsiderBuys => {
             let ds = extract_track1_dataset(client, None, false)?;
@@ -1160,6 +1142,61 @@ pub fn run_model(
             )
         }
     };
+
+    Ok(ModelDataset {
+        samples,
+        diag,
+        ledger_date,
+        price_end,
+        base_names: base_n,
+        base_constraints: base_c,
+        full_names: full_n,
+        full_constraints: full_c,
+    })
+}
+
+/// Train, evaluate, and persist a pre-registered model run.
+///
+/// Enforces ADR 0016's single-look lockbox rule: if `open_lockbox == true` and
+/// a previous run for `def.id()` already opened the lockbox, returns an error.
+pub fn run_model(
+    client: &mut Client,
+    def: &ModelDef,
+    open_lockbox: bool,
+) -> Result<(StoredModelRun, EvaluationReport, RunDiagnostics), StoreError> {
+    check_schema(client)?;
+    let model_id = def.id();
+
+    if open_lockbox {
+        // ADR 0016 §4: a window any version of this model has looked at is spent, for
+        // this version and every later one.
+        let spent: Option<String> = client
+            .query_opt(
+                "SELECT model_id FROM model_run
+                 WHERE split_part(model_id, '@', 1) = $1 AND lockbox_opened
+                   AND lockbox_start <= $3::text::date AND lockbox_end >= $2::text::date
+                 ORDER BY run_id LIMIT 1",
+                &[&def.name, &def.lockbox_start, &def.lockbox_end],
+            )?
+            .map(|r| r.get(0));
+        if let Some(by) = spent {
+            return Err(StoreError::Io(std::io::Error::other(format!(
+                "the lockbox {}..{} was already opened by {by}; the single-look rule forbids looking again (a new version needs a fresh forward lockbox, ADR 0016)",
+                def.lockbox_start, def.lockbox_end
+            ))));
+        }
+    }
+
+    let ModelDataset {
+        samples,
+        diag,
+        ledger_date,
+        price_end,
+        base_names: base_n,
+        base_constraints: base_c,
+        full_names: full_n,
+        full_constraints: full_c,
+    } = load_model_dataset(client, def)?;
 
     let cfg = def.eval_config();
     let report = evaluate_model(&samples, base_n, base_c, full_n, full_c, &cfg, open_lockbox);

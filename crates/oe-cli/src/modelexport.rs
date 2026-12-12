@@ -1,0 +1,310 @@
+//! `oe model-export`: write a pre-registered model's cases and features for the
+//! research playground (`research/`, `docs/plans/research-program.md`).
+//!
+//! The export never holds a case on or after the model's lockbox start, opened or
+//! not, so nothing downstream can evaluate on a lockbox. It also carries the Rust
+//! walk-forward probabilities of both logistic arms (the reference arms) and their
+//! fold figures, so Python learners are compared like for like. Price models are
+//! refused: prices stay on this computer (ADR 0003).
+
+use crate::args::folder;
+use crate::dbcmd::database_url;
+use oe_alerts::render::json_string;
+use oe_model::{evaluate_model, EvaluationReport, Sample, SignConstraint, SkillSummary};
+use oe_store::{find_model, load_model_dataset, ModelDef, MODELS};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{BufWriter, Write as _};
+use std::path::{Path, PathBuf};
+
+const USAGE: &str = "usage: oe model-export <name>... | --all [--out data/research/exports]";
+
+pub fn model_export(args: &[String]) -> Result<(), String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut all = false;
+    let mut out_root = PathBuf::from("data/research/exports");
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--all" => all = true,
+            "--out" => out_root = folder(&mut it, "--out")?,
+            s if s.starts_with('-') => return Err(format!("unknown option {s:?} ({USAGE})")),
+            s => names.push(s.to_string()),
+        }
+    }
+    let defs: Vec<&'static ModelDef> = if all {
+        // The latest version of each exportable model.
+        let mut latest: Vec<&'static ModelDef> = Vec::new();
+        for m in MODELS.iter().filter(|m| exportable(m).is_ok()) {
+            match latest.iter_mut().find(|l| l.name == m.name) {
+                Some(l) if l.version < m.version => *l = m,
+                Some(_) => {}
+                None => latest.push(m),
+            }
+        }
+        latest
+    } else {
+        if names.is_empty() {
+            return Err(format!("expected a model name or --all ({USAGE})"));
+        }
+        names
+            .iter()
+            .map(|n| find_model(n).ok_or_else(|| format!("unknown model {n:?}")))
+            .collect::<Result<_, _>>()?
+    };
+    for d in &defs {
+        exportable(d)?;
+    }
+
+    let url = database_url()?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    for def in defs {
+        let started = std::time::Instant::now();
+        let mut ds = load_model_dataset(&mut client, def).map_err(|e| e.to_string())?;
+        let total = ds.samples.len();
+        let mut kept: Vec<Sample> = std::mem::take(&mut ds.samples)
+            .into_iter()
+            .filter(|s| s.known_on.as_str() < def.lockbox_start)
+            .collect();
+        kept.sort_by(|a, b| {
+            a.known_on
+                .cmp(&b.known_on)
+                .then_with(|| a.case_ref.cmp(&b.case_ref))
+        });
+        let dropped = total - kept.len();
+        let report = evaluate_model(
+            &kept,
+            ds.base_names,
+            ds.base_constraints,
+            ds.full_names,
+            ds.full_constraints,
+            &def.eval_config(),
+            false,
+        );
+        let dir = out_root.join(format!("{}.v{}", def.name, def.version));
+        fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        write_data_csv(&dir.join("data.csv"), &kept, &report)?;
+        let meta = render_meta(def, &ds, &kept, dropped, &report);
+        fs::write(dir.join("meta.json"), meta)
+            .map_err(|e| format!("could not write meta.json: {e}"))?;
+        println!(
+            "{}: {} cases ({} positive), {} on or after the lockbox start {} left out, reference wf_skill={:+.4}, {:.1} s -> {}",
+            def.id(),
+            kept.len(),
+            kept.iter().filter(|s| s.y).count(),
+            dropped,
+            def.lockbox_start,
+            report.pooled_walkforward.ll_skill,
+            started.elapsed().as_secs_f64(),
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// Price models are never exported (ADR 0003); the reason otherwise.
+fn exportable(def: &ModelDef) -> Result<(), String> {
+    if def.survivors_only || def.track == 2 {
+        return Err(format!(
+            "{} reads prices; price models are not exported (prices stay on this computer, ADR 0003)",
+            def.id()
+        ));
+    }
+    Ok(())
+}
+
+fn csv_field(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+/// Shortest text that reads back to the same `f64` (`nan`/`inf` spelled as Python reads them).
+fn num(v: f64) -> String {
+    if v.is_nan() {
+        "nan".into()
+    } else if v.is_infinite() {
+        if v > 0.0 { "inf" } else { "-inf" }.into()
+    } else {
+        format!("{v}")
+    }
+}
+
+fn write_data_csv(path: &Path, kept: &[Sample], report: &EvaluationReport) -> Result<(), String> {
+    let wf: HashMap<&str, (&str, f64, f64)> = report
+        .predictions
+        .iter()
+        .filter_map(|p| {
+            p.split
+                .strip_prefix("wf_")
+                .map(|y| (p.case_ref.as_str(), (y, p.base_prob, p.prob)))
+        })
+        .collect();
+    let base_n = kept.first().map_or(0, |s| s.base_features.len());
+    let full_n = kept.first().map_or(0, |s| s.full_features.len());
+    let file = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut w = BufWriter::new(file);
+    let mut header =
+        String::from("case_ref,issuer_cik,known_on,month,y,wf_year,p_base_ref,p_full_ref");
+    for i in 0..base_n {
+        let _ = write!(header, ",b{i}");
+    }
+    for i in 0..full_n {
+        let _ = write!(header, ",f{i}");
+    }
+    let io = |e: std::io::Error| format!("{}: {e}", path.display());
+    writeln!(w, "{header}").map_err(io)?;
+    for s in kept {
+        let mut line = format!(
+            "{},{},{},{},{}",
+            csv_field(&s.case_ref),
+            s.issuer_cik,
+            s.known_on,
+            s.month,
+            u8::from(s.y)
+        );
+        match wf.get(s.case_ref.as_str()) {
+            Some((year, pb, pm)) => {
+                let _ = write!(line, ",{year},{},{}", num(*pb), num(*pm));
+            }
+            None => line.push_str(",,,"),
+        }
+        for v in s.base_features.iter().chain(s.full_features.iter()) {
+            line.push(',');
+            line.push_str(&num(*v));
+        }
+        writeln!(w, "{line}").map_err(io)?;
+    }
+    w.flush().map_err(io)
+}
+
+fn features_json(names: &[&str], constraints: &[SignConstraint], prefix: char) -> String {
+    let items: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let c = constraints.get(i).copied().unwrap_or(SignConstraint::Any);
+            format!(
+                "{{\"column\":\"{prefix}{i}\",\"name\":{},\"constraint\":\"{}\"}}",
+                json_string(n),
+                c.as_str()
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+fn opt(v: Option<f64>) -> String {
+    v.map_or_else(|| "null".into(), num)
+}
+
+fn summary_json(s: &SkillSummary) -> String {
+    format!(
+        "{{\"n\":{},\"positives\":{},\"months\":{},\"companies\":{},\"ll_baseline\":{},\"ll_model\":{},\"ll_skill\":{},\"skill_ci_low\":{},\"skill_ci_high\":{},\"brier_skill\":{},\"roc_auc\":{},\"ece\":{}}}",
+        s.n,
+        s.positives,
+        s.months,
+        s.companies,
+        num(s.ll_baseline),
+        num(s.ll_model),
+        num(s.ll_skill),
+        opt(s.skill_ci_low),
+        opt(s.skill_ci_high),
+        num(s.brier_skill),
+        opt(s.roc_auc),
+        num(s.ece)
+    )
+}
+
+fn render_meta(
+    def: &ModelDef,
+    ds: &oe_store::ModelDataset,
+    kept: &[Sample],
+    dropped: usize,
+    report: &EvaluationReport,
+) -> String {
+    let years: Vec<String> = def
+        .walkforward_years
+        .iter()
+        .map(|y| y.to_string())
+        .collect();
+    let folds: Vec<String> = report
+        .folds
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"year\":{},\"train_n\":{},\"test_n\":{},\"positives\":{},\"ll_baseline\":{},\"ll_model\":{},\"ll_skill\":{},\"brier_skill\":{},\"roc_auc\":{},\"ece\":{}}}",
+                f.year,
+                f.train_n,
+                f.test_n,
+                f.positives,
+                num(f.ll_baseline),
+                num(f.ll_model),
+                num(f.ll_skill),
+                num(f.brier_skill),
+                opt(f.roc_auc),
+                num(f.ece)
+            )
+        })
+        .collect();
+    let calibration = if def.method == oe_store::MODEL_METHOD_V2 {
+        "isotonic"
+    } else {
+        "platt"
+    };
+    format!(
+        "{{\n\"model_id\":{},\n\"name\":{},\n\"version\":{},\n\"track\":{},\n\"method\":{},\n\"calibration\":\"{calibration}\",\n\"spec_sha256\":\"{}\",\n\"horizon_days\":{},\n\"embargo_days\":{},\n\"walkforward_years\":[{}],\n\"k_comparisons\":{},\n\"min_positive_folds\":{},\n\"max_ece\":{},\n\"lockbox_start\":\"{}\",\n\"lockbox_end\":\"{}\",\n\"ledger_date\":{},\n\"rows\":{},\n\"positives\":{},\n\"left_out_lockbox_and_later\":{},\n\"base_features\":{},\n\"full_features\":{},\n\"reference\":{{\"folds\":[{}],\"pooled\":{},\"positive_folds\":{},\"total_folds\":{}}}\n}}\n",
+        json_string(&def.id()),
+        json_string(def.name),
+        def.version,
+        def.track,
+        json_string(def.method),
+        def.spec_sha256(),
+        def.horizon_days,
+        def.embargo_days,
+        years.join(","),
+        def.k_comparisons,
+        def.min_positive_folds,
+        num(def.max_ece),
+        def.lockbox_start,
+        def.lockbox_end,
+        ds.ledger_date
+            .as_deref()
+            .map_or_else(|| "null".into(), json_string),
+        kept.len(),
+        kept.iter().filter(|s| s.y).count(),
+        dropped,
+        features_json(ds.base_names, ds.base_constraints, 'b'),
+        features_json(ds.full_names, ds.full_constraints, 'f'),
+        folds.join(","),
+        summary_json(&report.pooled_walkforward),
+        report.positive_folds,
+        report.total_folds,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_read_back_exactly_and_fields_are_quoted() {
+        for v in [0.1, 1.0 / 3.0, -2.5e-12, 123456789.125] {
+            assert_eq!(num(v).parse::<f64>().unwrap(), v);
+        }
+        assert_eq!(num(f64::NAN), "nan");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("1234:2020-01-01"), "1234:2020-01-01");
+    }
+
+    #[test]
+    fn price_models_are_never_exported() {
+        for m in MODELS {
+            assert_eq!(exportable(m).is_err(), m.track == 2 || m.survivors_only);
+        }
+        assert!(MODELS.iter().any(|m| exportable(m).is_err()));
+    }
+}

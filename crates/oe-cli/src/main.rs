@@ -32,6 +32,8 @@ mod live;
 mod load;
 #[cfg(feature = "db")]
 mod modelcmd;
+#[cfg(feature = "db")]
+mod modelexport;
 #[cfg(feature = "net")]
 mod officials;
 #[cfg(feature = "db")]
@@ -253,6 +255,11 @@ USAGE:
     oe model-train --list | <name> [--open-lockbox] [--out data/models]
         Run a pre-registered research model (ADR 0016), store its walk-forward / lockbox run
         in PostgreSQL, and write report.md + reliability.csv under data/models/.
+
+    oe model-export <name>... | --all [--out data/research/exports]
+        Write a filings-only model's cases, features and reference walk-forward probabilities
+        (data.csv + meta.json) for the research playground (research/). Never writes a case on
+        or after the model's lockbox start; price models are refused.
 
     oe serve [--port 8730] [--allow-origin http://localhost:<port>] [--new-token]
         The ledger as a JSON API on this computer only (127.0.0.1), for the browser extension
@@ -571,6 +578,8 @@ fn main() -> ExitCode {
         Some("study") => studycmd::study(&args[1..]),
         #[cfg(feature = "db")]
         Some("model-train") => modelcmd::model_train(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("model-export") => modelexport::model_export(&args[1..]),
         #[cfg(not(feature = "db"))]
         Some("db-migrate")
         | Some("db-load")
@@ -591,6 +600,7 @@ fn main() -> ExitCode {
         | Some("outcomes-build")
         | Some("study")
         | Some("model-train")
+        | Some("model-export")
         | Some("bulk-13f")
         | Some("bulk-nport")
         | Some("sec-companies")
