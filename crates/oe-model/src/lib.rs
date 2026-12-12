@@ -10,6 +10,7 @@
 pub mod calibrate;
 pub mod logistic;
 pub mod metrics;
+pub mod tree;
 pub mod walkforward;
 
 pub use calibrate::{
@@ -23,6 +24,10 @@ pub use logistic::{
 pub use metrics::{
     brier_score, brier_skill, ece_and_reliability, fnv1a_64, log_loss, log_loss_skill, roc_auc,
     two_way_bootstrap_skill, ReliabilityBin, SkillSummary, PROB_EPS,
+};
+pub use tree::{
+    BoostedTrees, MissingPolicy, Tree, TreeArtifact, TreeArtifactError, TreeEnsembleArm, TreeNode,
+    TREE_ARTIFACT_SCHEMA,
 };
 pub use walkforward::{
     add_days_ymd, evaluate_model, live_scorecard_no_edge, CasePrediction, EvalConfig,
