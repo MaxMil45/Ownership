@@ -1,10 +1,10 @@
-# Evaluation of the research (updated 2026-12-12 after `@2` audit and Colab GPU run)
+# Evaluation of the research (updated 2026-12-12 after Round 2 `research.feature_headroom@1` on Colab L4)
 
 An honest audit of the project's research: the evidence studies (`studies/`, ADR 0015), the pre-registered models (`models/`, ADR 0016), and the Colab research program (`research/`). Each issue states its evidence, cost, status, and fix. Severity: **high** = can change a conclusion or breach a project rule, **medium** = weakens a conclusion, **low** = friction or polish.
 
 ## Verdict in one paragraph
 
-The project's guardrails — pre-registration before code, single-look lockboxes enforced in Rust, point-in-time invariance tests, two-way (month × company) bootstrap intervals, and honest reporting of negative results — are unusually strong. However, our deeper audit of the initial 2026-12-12 playground (`research.model_capacity@1`) caught **three high-severity defects that the first evaluation missed**: (1) `insider.next_buyer@1` secretly joins Stooq's survivors-only `price_daily` table for `size_band_ord`, leaking future survival (67.7% zero in 2016 → 38.8% in 2024) and violating the pure-SEC / no-prices-off-machine rule; (2) `@1` compared flexible learners on `x_full` only against *logistic* baselines (and confounded Platt vs. isotonic calibration on `next_buyer`), rather than matching `Learner(x_full)` against `Learner(x_base)`; and (3) out-of-fold calibration blocks (`calibration_blocks`) had zero purge/embargo gap. All three are now **fixed in `research/oe_research`** and verified end-to-end in **`research.model_capacity@2`** on a Google Colab **NVIDIA L4 GPU** (0.85 compute units spent; 198.54 remaining). The upgraded study establishes cleanly — using 100% pure SEC filings and matched baselines — that ownership/notice features carry real nonlinear signal on `sale_follows_notice` (`+0.0827` matched skill) and `next_buyer` (`+0.0514` matched skill, stronger *without* `size_band_ord`), while exposing base-rate calibration drift (`Cox intercept +0.39 to +0.48`) on `sale_follows_notice` and confirming `bankruptcy` remains power-limited.
+The project's guardrails — pre-registration before code, single-look lockboxes enforced in Rust, point-in-time invariance tests, two-way (month × company) bootstrap intervals, and honest reporting of negative results — are unusually strong. On branch `feat/research-rigor-v2`, we fixed every high-severity audit defect from `@1` (stripped Stooq `size_band_ord`, matched baseline vs. full arms, purged OOF calibration, fixed Tier-R `known_on = NULL` retroactive entity-link leak, fixed live-scorecard calibrated baseline & rolling-12m decay check, hardened `up_to = None` multi-table PostgreSQL invariance tests), and ran two complete pre-registered studies on Google Colab **NVIDIA L4 GPU**: **`research.model_capacity@2`** (`0.85` units) and **`research.feature_headroom@1`** (`2.22` units; `196.32` remaining). Round 2 solved the `sale_follows_notice` calibration drift via **Purged Blocked K-Fold Ensemble (`K = 4`, per-block inner early stopping)** (`Cox intercept +0.389 → +0.096`, `ECE 0.0173`) and **graduated pure-SEC `r2_filings` on both active targets** (`sale_follows_notice` **`+0.0551`** over `r1_full` / `+0.1342` vs `base`, AUC `0.9065`, 2/2 yrs; `next_buyer` **`+0.0157`** over `r1_full` / `+0.0653` vs `base`, AUC `0.7717`, 6/6 yrs — both independently reproduced locally within `±0.0005`). Pooling 8-K Items `1.03 + 3.01` (`company.distress@1`, 15,543 pos) unlocked real ownership discrimination (`+0.0160 [+0.0084, +0.0233]` vs accounting baseline, 5/5 yrs) but failed calibration (`ECE 0.0235`, `Cox int +0.803`) due to the 2020→2022 macro base-rate shift across the 13-month purge gap. The primary remaining bottleneck is freezing `model_method@3` + `insider.next_buyer@2` / `insider.sale_follows_notice@3` (checksummed frozen tree artifact + std-only Rust scorer) to begin forward lockbox confirmation from `2026-11-01`.
 
 | Area | Grade (before → now) | Why |
 | --- | --- | --- |
@@ -51,17 +51,16 @@ The project's guardrails — pre-registration before code, single-look lockboxes
 * Replaced weak scikit-learn `partial_fit` MLP with PyTorch GPU **`PeriodicResNet`** (Gorishniy et al., NeurIPS 2022) — AUC jumped `0.7196 → 0.7513` on `next_buyer` and reached `0.8945` on `sale_follows_notice` (matching GBDTs on ranking).
 * Added **CatBoost** (oblivious trees) and **XGBoost** (depth-wise `hist` GPU) for genuine architectural diversity.
 
-### 7. Calibration rule fragility and base-rate drift on `sale_follows_notice` — **DIAGNOSED in `@2`, OPEN for `@3` spec**
-* `@2`'s bootstrap ECE CIs show that 10-bin ECE has a width of `±0.010` to `±0.015` (e.g., `lgbm_free` on `sale_follows_notice`: `0.0197 [0.017, 0.030]`), and Cox intercepts of `+0.39` to `+0.48` prove base-rate drift from 2023 → 2025 is the primary driver.
-* **Fix.** In `model_method@3` / `sale_follows_notice@3`, pre-register a **recent-window recalibration** (e.g., recalibrating on the latest 12 months before the test/live window) and report bootstrap ECE CI + Cox slope/intercept alongside point ECE.
+### 7. Calibration rule fragility and base-rate drift on `sale_follows_notice` — **FIXED in Round 2 (`Purged Blocked K-Fold Ensemble K = 4`)**
+* Replacing expanding-block OOF calibration with **Purged Blocked K-Fold Ensemble (`K = 4`, bidirectional purge + per-block inner early stopping, mean test logit)** eliminated the OOF/test logit-scale mismatch on `sale_follows_notice`: `Cox intercept` dropped from `+0.389` to **`+0.096`** (`r2_filings`, `ECE 0.0173`, `Cox slope 0.90`), and all 5 learner families cleared `ECE <= 0.0171` and `|Cox intercept| <= 0.104`. Adopt this exact scheme as `model_method@3`.
 
-### 8. `bankruptcy` lacks power and has label gaps — **CONFIRMED in `@2`, OPEN**
-* Even with 4 distinct nonlinear families + GPU `PeriodicResNet` + `blend` (AUC `0.8558`, `insider_sellers_180d` #3 TreeSHAP feature at 12.5% with cross-year Spearman ρ `0.937`), matched ownership value-add has wide CIs (`blend +0.0243 [-0.0034, +0.0560]`) on 1,003 positives.
-* **Fix.** Pool broader SEC distress labels (Item 1.03 + Item 3.01 delisting notices + Form 15 following going-concern / NT-10K flags) in a new `company.distress@1` spec.
+### 8. `bankruptcy` lacks power; pooled `distress` unlocks power but hits macro base-rate shift — **TESTED in Round 2, OPEN**
+* Pooling 8-K Items `1.03 + 3.01` (`company.distress@1`, 143,427 cases, 15,543 pos) gave ~14× more positives and proved real ownership + 8-K discrimination (`r2_filings +0.0160 [+0.0084, +0.0233]` vs accounting baseline, 5/5 years, `insider_sell_val_180d_log` #3 and `insider_buy_val_180d_log` #4 TreeSHAP). However, the 365-day horizon creates a 13-month purge gap across a 2× macro base-rate swing (`7.8%` in 2020 → `15.5%` in 2022), pushing `ECE` to `0.0235` and `Cox intercept` to `+0.803`. Keep `company.distress@1` in research (and keep `company.bankruptcy@1`'s lockbox unopened) until macro base-rate calibration is designed.
 
-### 9. Narrow feature sets (≤ 16 features) — **OPEN (Next major unlock: Round 2)**
-* The database already holds rich SEC tables untouched by any model: 13F institutional holder changes (`f13_position`), N-PORT mutual fund holdings (`nport_holding`), investor registry graph relationships (`investor_relationship` — co-reporters, joint filers, 13D/G groups, fund families), Form 144 seller history beyond the notice model, 13D/G activist filings, Item 408 plan adoptions/terminations, and 8-K/NT filing cadence.
-* **Fix.** Round 2 (`research.feature_headroom@1`): export point-in-time cross-filing features (passing the `future_mutation_invariance_gate` in Postgres!) and run matched-learner ablation on Colab GPU.
+### 9. Narrow feature sets (≤ 16 features) — **SOLVED in Round 2 (`research.feature_headroom@1`)**
+* Pure-SEC cross-filing extractor (`crates/oe-store/src/model_features.rs`, `oe model-export --round2`, 41/41 Postgres tests incl. multi-table `up_to = None` invariance) tested `r2_fin` (XBRL `financial_fact`), `r2_filings` (8-K/NT/contest + richer Form 4 / Form 144 / Item 408), and `r2_f13` (raw original 13F).
+* **`r2_filings` graduated on BOTH targets:** `sale_follows_notice` **`+0.0551 [+0.0389, +0.0749]`** over `r1_full` (2/2 yrs, AUC `0.9065`, all 5 learner families graduated on `r2_all`) and `next_buyer` **`+0.0157 [+0.0044, +0.0344]`** over `r1_full` (6/6 yrs, AUC `0.7717`, `item_202_earnings_30d` #5 TreeSHAP at 7.4%).
+* Raw original 13F (`r2_f13`, starts 2020-01) caused a covariate-shift dip on pre-2020→2021/2022 boundary folds (`next_buyer` 2021 `-0.0228`; `distress` 2022 `-0.0062`) before lifting strongly in 2023 (`distress` `+0.0310`). Do not bundle 13F into models trained from 2015/2016; freeze the cleaner `r2_filings` specs.
 
 ### 10. Data coverage limits & untapped GPU opportunities — **OPEN (Round 3)**
 * Structured 13D/G XML starts `2024-12-23` (pre-2025 `SC 13D` are raw text); 2,462 scanned House PTR PDFs remain unread (subject to M4); Form 144 and Item 408 start in 2023.
@@ -75,17 +74,13 @@ The project's guardrails — pre-registration before code, single-look lockboxes
 
 ## What results still need to be produced (Prioritized Roadmap)
 
-1. **Freeze pure-SEC tree models for forward confirmation (`models/`):**
-   - `model_method@3`: purged OOF calibration + optional 12-month recent-window recalibration + Cox slope/intercept & bootstrap ECE CI diagnostics.
-   - `insider.next_buyer@2` (pure SEC — `size_band_ord` removed, matched tree baseline, `lgbm_mono` or `blend`, TreeSHAP receipts, forward lockbox from `2026-11-01`).
-   - `insider.sale_follows_notice@3` (`lgbm_free` + 12-month recalibration for base-rate drift, forward lockbox from `2026-11-01`).
-   - Build the live scorecard (`oe model-scorecard`) so forward cases accumulate and are monitored automatically (`No live edge` rule).
-2. **Round 2 — Cross-filing feature headroom (`research.feature_headroom@1`, Colab L4):**
-   - Export point-in-time features joining Form 3/4/5 + 13F/N-PORT institutional flow + `investor_relationship` graph centrality/co-buying network + Item 408 + Form 144 + 8-K/NT cadence (with Postgres invariance-gate test).
-   - Measure matched-arm lift over the Round 1 pure-SEC winners across `next_buyer`, `sale_follows_notice`, and pooled `company.distress@1`.
-3. **Round 3 — Unique GPU-native SEC research (Colab L4/A100, 198.54 units available):**
-   - **Pre-2025 `SC 13D` text extraction** (GPU LLM/NER over SEC text filings) → unlocks 2015–2026 activist targets (`activist.passive_to_active`, `activist.proxy_contest_follows_13d`).
-   - **Event-sequence Transformer** over full chronological company filing streams (Form 4 / 144 / 8-K / 13D / 13F tokens with time-delta embeddings) benchmarked against the tabular GBDT winners on identical purged walk-forward folds.
-4. **Maintainer decisions blocking Track 2 & House OCR:**
-   - **ADR 0003 + delisting-aware price source** (required before any Track 2 return study can ever graduate from `survivors only`).
+1. **Freeze winning pure-SEC `r2_filings` tree models for forward confirmation (`models/`, `oe-model`):**
+   - Define a versioned, checksummed frozen tree artifact schema (`oe.tree_ensemble.v1`) + std-only Rust scorer in `oe-model` with fixed-fixture Python/Rust parity tests (missing values, categorical handling, score outputs) and a separate TreeSHAP parity check.
+   - Pre-register `model_method@3` (Purged Blocked K-Fold Ensemble `K = 4`, Cox slope/intercept + bootstrap ECE CI) and freeze `insider.next_buyer@2` (25 pure-SEC `r2_filings` features, no `size_band_ord`) and `insider.sale_follows_notice@3` (22 pure-SEC `r2_filings` features) on forward lockboxes from `2026-11-01`.
+   - Build standalone `oe model-scorecard` so forward cases accumulate and are monitored automatically (`No live edge` rule).
+2. **Round 3 — Staged GPU-native SEC research (Colab L4/A100, `196.32` units remaining):**
+   - Stage 3a (low cost): Pre-2025 `SC 13D` text extraction pilot (gold-annotated precision/recall gate before full corpus extraction) → unlocks 2015–2026 activist targets.
+   - Stage 3b: Event-sequence Transformer over chronological company filing streams, strictly benchmarked against the frozen `r2_filings` LightGBM winners on identical purged folds.
+3. **Maintainer decisions blocking Track 2 & House OCR:**
+   - **ADR 0003 + delisting-aware price source** (required before any Track 2 return study can graduate from `survivors only`); keep `company.bankruptcy@1`'s lockbox unopened.
    - **M4 / `company.bankruptcy@1` lockbox decision** (keep closed and retire in favor of pooled `company.distress@1`, or open once).
