@@ -12,6 +12,7 @@ import { History } from "./pages/History";
 import { Lookup } from "./pages/Lookup";
 import { Models } from "./pages/Models";
 import { Overview } from "./pages/Overview";
+import { Research } from "./pages/Research";
 import { Review } from "./pages/Review";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
@@ -21,14 +22,13 @@ import { SearchBox } from "./SearchBox";
 import { PageHead } from "./ui";
 import { useAsync } from "./useAsync";
 
-const NAV = [
+const NAV: { path: string; label: string; also?: string[] }[] = [
   { path: "/", label: "Home" },
   { path: "/events", label: "Latest events" },
   { path: "/company", label: "Companies" },
   { path: "/congress", label: "Congress" },
   { path: "/history", label: "What happened after" },
-  { path: "/studies", label: "Studies" },
-  { path: "/models", label: "Models" },
+  { path: "/research", label: "Research", also: ["/studies", "/models"] },
   { path: "/review", label: "Review" },
   { path: "/data", label: "Data health" },
   { path: "/guide", label: "Guide" },
@@ -73,6 +73,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "How stocks did after each kind of filing, from the first close after it became public, against the S&P 500. Compare each row with the yardstick, not with zero. History, not advice.",
     terms: ["vs_market", "yardstick", "known_on"],
+  },
+  "/research": {
+    title: "Research",
+    intro:
+      "Can filings alone predict what happens next? Each question was written down before it was tested, scored on years the models never saw, and is now waiting on new filings. The charts show how much each idea helped and how sure we can be.",
+    terms: ["log_loss", "calibration", "known_on"],
   },
   "/studies": {
     title: "Studies",
@@ -161,7 +167,7 @@ export function App() {
         </a>
         <nav aria-label="Main">
           {NAV.map((n) => (
-            <a key={n.path} href={`#${n.path}`} aria-current={path === n.path ? "page" : undefined}>
+            <a key={n.path} href={`#${n.path}`} aria-current={path === n.path || n.also?.includes(path) ? "page" : undefined}>
               {n.label}
             </a>
           ))}
@@ -198,6 +204,7 @@ export function App() {
         {path === "/congress" && <Congress route={route} />}
         {path === "/lookup" && <Lookup route={route} />}
         {path === "/history" && <History />}
+        {path === "/research" && <Research />}
         {path === "/studies" && <Studies route={route} />}
         {path === "/models" && <Models />}
         {path === "/review" && <Review route={route} />}

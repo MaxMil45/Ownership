@@ -1202,6 +1202,15 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
     check_payload("/v1/models/run", &model_run_json(&sample_model_run));
     check_payload(
+        "/v1/research",
+        &research_json(
+            Some(
+                r#"{"schema":"oe.research_ui.v1","study":"s","spec_sha256":"a","k_comparisons":23,"draws":1000,"started":"t","finished":"t","hardware":"L4","gates":{"min_lift":0.015,"max_ece":0.02,"max_cox_abs_intercept":0.2},"targets":[{"target":"next_buyer","question":"q","short":"s","model_id":"m","export_rows":2,"export_positives":1,"scored_rows":1,"scored_positives":1,"issuers":1,"first_year":2019,"last_year":2024,"decision":"d","candidate_arm":"r2_filings","drivers_arm":"r2_all","drivers":[{"feature":"f","share":0.5}],"rows":[{"arm":"base","arm_label":"b","learner":"lgbm_free","learner_label":"l","hypothesis":"reference","features":5,"vs_base":{"skill":0.0,"low":0.0,"high":0.0},"vs_r1":null,"roc_auc":0.7,"ece":0.01,"ece_low":0.01,"ece_high":0.02,"cox_intercept":0.0,"cox_slope":1.0,"positive_years_vs_base":1,"positive_years_vs_r1":1,"years_required":1,"graduates":false,"per_year":[{"year":2019,"cases":1,"positives":1,"skill_vs_base":0.0,"skill_vs_r1":0.0}],"reliability":[{"bin":1,"cases":1,"predicted":0.5,"observed":0.5}]}]}]}"#,
+            ),
+            &[r#"{"schema":"oe.forward_status.v1","model_id":"m","method":"x","spec_sha256":"a","artifact_sha256":"b","trained_through":"2026-09-01","train_rows":1,"train_positives":1,"horizon_days":30,"lockbox_start":"2026-11-01","lockbox_end":"2027-10-31","ready_after":"2027-11-30","ledger_date":"2026-12-04","opened":false,"cases":1,"issuers":1,"resolved":0,"pending":1,"by_month":[{"month":"2026-11","cases":1,"resolved":0}]}"#.to_string()],
+        ),
+    );
+    check_payload(
         "/v1/models/score",
         &model_scores_json(&[oe_store::StoredModelScore {
             run_id: 1,

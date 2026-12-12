@@ -7,6 +7,7 @@
     capacity-v2 --exports DIR... --out DIR  research.model_capacity@2 (pure-SEC, matched-arm, GPU-ready)
     headroom    --exports DIR... --out DIR  research.feature_headroom@1 (Round 2 cross-filing + distress)
     freeze      --exports DIR... [--out DIR] train and freeze checksummed oe.tree_ensemble.v1 artifacts
+    ui-summary  [--run DIR] [--out FILE]     aggregate-only summary of a headroom run for the web app
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import artifact, capacity, capacity_v2, headroom
+from . import artifact, capacity, capacity_v2, headroom, uisummary
 from .data import (folds, load_export, load_round2_export, preflight_exports,
                    sanitize_exports_for_remote)
 
@@ -83,7 +84,17 @@ def main(argv=None) -> int:
     fz.add_argument("--threads", type=int, default=0)
     fz.add_argument("--kblocks", type=int, default=headroom.N_KBLOCKS)
 
+    ui = sub.add_parser("ui-summary")
+    ui.add_argument("--run", default="data/research/runs/feature_headroom.v1")
+    ui.add_argument("--out", default="data/research/ui/research.json")
+
     a = ap.parse_args(argv)
+    if a.cmd == "ui-summary":
+        s = uisummary.write_summary(a.run, a.out)
+        for t in s["targets"]:
+            print(f"{t['target']}: {len(t['rows'])} rows, scored {t['scored_rows']}, decision {t['decision']}")
+        print(f"wrote {a.out}")
+        return 0
     if a.cmd == "check":
         bad = 0
         for d in _exports(a.exports):

@@ -148,6 +148,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/models"),
     ("GET", "/v1/models/run"),
     ("GET", "/v1/models/score"),
+    ("GET", "/v1/research"),
 ];
 
 pub(crate) struct Shared {
@@ -293,6 +294,7 @@ impl Worker {
             ("GET", "/v1/models") => self.models_list(),
             ("GET", "/v1/models/run") => self.model_run(req),
             ("GET", "/v1/models/score") => self.model_scores(req),
+            ("GET", "/v1/research") => Response::json(200, research_from_files()),
             ("GET", "/v1/events/counts") => self.cached("events_counts", |c| {
                 oe_store::event_counts(c).map(|rows| counts_json(&rows))
             }),
@@ -1272,4 +1274,37 @@ impl Worker {
             Err(e) => self.store_error(e),
         }
     }
+}
+
+/// Where `python -m oe_research ui-summary` writes the Round 2 summary.
+const RESEARCH_SUMMARY: &str = "data/research/ui/research.json";
+
+/// The Research page's data: the saved Round 2 summary and each frozen model's
+/// forward readiness file (`oe model-scorecard` writes `status.json`). Files that
+/// are missing, unreadable or of another schema are left out; nothing here reads
+/// the database, a label or a score.
+fn research_from_files() -> String {
+    let study = read_schema_file(std::path::Path::new(RESEARCH_SUMMARY), "oe.research_ui.v1");
+    let forward: Vec<String> = oe_store::FROZEN_MODELS
+        .iter()
+        .filter_map(|m| {
+            let path = std::path::PathBuf::from(format!(
+                "data/models/scorecards/{}.v{}/status.json",
+                m.name, m.version
+            ));
+            read_schema_file(&path, "oe.forward_status.v1")
+        })
+        .collect();
+    research_json(study.as_deref(), &forward)
+}
+
+/// The file's text when it is JSON whose `schema` is `schema` (at most 4 MB).
+fn read_schema_file(path: &std::path::Path, schema: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let parsed = oe_edgar::json::parse(text.trim()).ok()?;
+    (parsed.get("schema").and_then(|v| v.as_str()) == Some(schema)).then(|| text.trim().to_string())
 }

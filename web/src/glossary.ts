@@ -214,6 +214,26 @@ export const GLOSSARY: GlossaryEntry[] = [
       "closing price after the filing became public, over 1, 3, 6 and 12 months of trading days.",
   },
   {
+    id: "log_loss",
+    term: "Prediction error (log loss)",
+    group: "reading",
+    short: "How far a model's chances were from what happened; lower is better.",
+    long:
+      "Each case gets a chance from the model, such as 30%. Log loss adds up how surprised the model was by what " +
+      "actually happened, punishing confident wrong answers hardest. The Research page shows how much less of " +
+      "it a model made than a simpler one (\"skill\"): +10% means 10% less prediction error.",
+  },
+  {
+    id: "calibration",
+    term: "Calibration",
+    group: "reading",
+    short: "Whether a model's chances can be read at face value: of cases given 30%, about 30% happen.",
+    long:
+      "Cases are sorted into ten equal groups by the chance the model gave, and each group's average chance is " +
+      "compared with how often the outcome happened. ECE (expected calibration error) is the average gap; the " +
+      "registered limit is 0.02, two percentage points.",
+  },
+  {
     id: "yardstick",
     term: "Yardstick",
     group: "reading",

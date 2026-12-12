@@ -1302,3 +1302,111 @@ export const getModelRun = (id: number, signal?: AbortSignal) =>
   request<ModelRunView>(`/models/run?id=${encodeURIComponent(String(id))}`, { signal });
 export const getModelScores = (cik: number, signal?: AbortSignal) =>
   request<ModelScoresResponse>(`/models/score?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+// ---- Research (Round 2 walk-forward summary + forward readiness) ----------
+
+export interface ResearchInterval {
+  skill: number | null;
+  low: number | null;
+  high: number | null;
+}
+
+export interface ResearchYear {
+  year: number;
+  cases: number;
+  positives: number;
+  skill_vs_base: number | null;
+  skill_vs_r1: number | null;
+}
+
+export interface ResearchBin {
+  bin: number;
+  cases: number;
+  predicted: number;
+  observed: number;
+}
+
+export interface ResearchRow {
+  arm: string;
+  arm_label: string;
+  learner: string;
+  learner_label: string;
+  hypothesis: "reference" | "H1" | "H2";
+  features: number | null;
+  vs_base: ResearchInterval | null;
+  vs_r1: ResearchInterval | null;
+  roc_auc: number | null;
+  ece: number | null;
+  ece_low: number | null;
+  ece_high: number | null;
+  cox_intercept: number | null;
+  cox_slope: number | null;
+  positive_years_vs_base: number | null;
+  positive_years_vs_r1: number | null;
+  years_required: number | null;
+  graduates: boolean;
+  per_year?: ResearchYear[];
+  reliability?: ResearchBin[];
+}
+
+export interface ResearchTarget {
+  target: string;
+  question: string;
+  short: string;
+  model_id: string | null;
+  export_rows: number | null;
+  export_positives: number | null;
+  scored_rows: number | null;
+  scored_positives: number | null;
+  issuers: number | null;
+  first_year: number | null;
+  last_year: number | null;
+  decision: string | null;
+  candidate_arm: string | null;
+  drivers_arm: string;
+  drivers: { feature: string; share: number | null }[];
+  rows: ResearchRow[];
+}
+
+export interface ResearchSummary {
+  schema: "oe.research_ui.v1";
+  study: string | null;
+  spec_sha256: string | null;
+  k_comparisons: number | null;
+  draws: number | null;
+  started: string | null;
+  finished: string | null;
+  hardware: string | null;
+  gates: { min_lift: number; max_ece: number; max_cox_abs_intercept: number };
+  targets: ResearchTarget[];
+}
+
+export interface ForwardStatus {
+  schema: "oe.forward_status.v1";
+  model_id: string;
+  method: string;
+  spec_sha256: string;
+  artifact_sha256: string;
+  trained_through: string;
+  train_rows: number;
+  train_positives: number;
+  horizon_days: number;
+  lockbox_start: string;
+  lockbox_end: string;
+  ready_after: string;
+  ledger_date: string;
+  opened: boolean;
+  cases: number;
+  issuers: number;
+  resolved: number;
+  pending: number;
+  by_month: { month: string; cases: number; resolved: number }[];
+}
+
+export interface ResearchResponse {
+  caveat: string;
+  study: ResearchSummary | null;
+  forward: ForwardStatus[];
+}
+
+export const getResearch = (signal?: AbortSignal) => request<ResearchResponse>("/research", { signal });

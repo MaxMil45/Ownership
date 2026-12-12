@@ -1577,3 +1577,14 @@ pub(crate) fn model_scores_json(scores: &[oe_store::StoredModelScore]) -> String
         items.join(","),
     )
 }
+
+/// `GET /v1/research`: `{caveat, study: null | summary, forward: status[]}`; the
+/// parts are already-validated JSON documents written by the research tools.
+pub(crate) fn research_json(study: Option<&str>, forward: &[String]) -> String {
+    format!(
+        "{{\"caveat\":{},\"study\":{},\"forward\":[{}]}}",
+        json_string("Research figures describe how well past filings predicted later filings. They are not returns, prices or advice."),
+        study.unwrap_or("null"),
+        forward.join(",")
+    )
+}

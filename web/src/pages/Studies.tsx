@@ -23,7 +23,9 @@ import {
   type Block,
   type Span,
 } from "../studyText";
+import { IntervalChart } from "../ResearchCharts";
 import { ExternalLink, Loaded } from "../ui";
+import { ResearchTabs } from "./Research";
 import { useAsync } from "../useAsync";
 
 const PAGE = 50;
@@ -163,6 +165,37 @@ function FigureTable({ figures, horizon, twoWay }: { figures: StudyFigure[]; hor
         })}
       </tbody>
     </table>
+  );
+}
+
+/** The 12-month figures as dots with their adjusted ranges, so a reader sees at a glance which cross zero. */
+function FigureChart({ figures, label }: { figures: StudyFigure[]; label: string }) {
+  const rows = figures
+    .filter((f) => f.horizon === 252 && f.median_m !== null)
+    .map((f) => ({
+      key: `${f.kind}-${f.grp}`,
+      label: groupLabel(f.grp),
+      sub: `${f.kind === "contrast" ? "difference · " : ""}${count(f.measured)} cases`,
+      value: f.median_m,
+      low: f.m ? f.m[2] : null,
+      high: f.m ? f.m[3] : null,
+      tone: (f.finding ? "pick" : "plain") as "pick" | "plain",
+      note: READING_TEXT[reading(f)],
+    }));
+  if (rows.length === 0) return null;
+  return (
+    <>
+      <IntervalChart rows={rows} label={label} valueTitle="Median vs ordinary companies" />
+      <div className="legend">
+        <span>
+          <i className="sw" style={{ background: "var(--s1)" }} aria-hidden="true" /> Beyond chance (adjusted range
+          leaves out zero)
+        </span>
+        <span>
+          <i className="sw" style={{ background: "var(--text-muted)" }} aria-hidden="true" /> Within chance
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -488,7 +521,15 @@ function Detail({ study, data }: { study: StudyView; data: StudiesResponse }) {
         <>
           <div className="card">
             <h2>12 months later (the main result)</h2>
-            <FigureTable figures={run.figures} horizon={252} twoWay={twoWay} />
+            <p className="sub">
+              Each dot is the middle case's result minus ordinary companies of its size; the line is the adjusted range.
+              A line crossing the zero line means the difference could be chance.
+            </p>
+            <FigureChart figures={run.figures} label={`${study.id}: 12-month median against ordinary companies, with adjusted ranges`} />
+            <details className="table-view">
+              <summary>All figures</summary>
+              <FigureTable figures={run.figures} horizon={252} twoWay={twoWay} />
+            </details>
             <p className="sub">
               "Median vs ordinary companies" is the middle case's 12-month result minus that of ordinary companies of
               its size entered the same month. Rows in italics are the study's contrasts: one group minus another.
@@ -601,12 +642,15 @@ export function Studies({ route }: { route: Route }) {
   const state = useAsync((s) => getStudies(s), []);
   const id = route.params.id;
   return (
-    <Loaded state={state}>
-      {(data) => {
-        const study = id ? data.studies.find((s) => s.id === id) : undefined;
-        if (id && !study) return <div className="notice">No such study.</div>;
-        return study ? <Detail study={study} data={data} /> : <List data={data} />;
-      }}
-    </Loaded>
+    <>
+      <ResearchTabs current="/studies" />
+      <Loaded state={state}>
+        {(data) => {
+          const study = id ? data.studies.find((s) => s.id === id) : undefined;
+          if (id && !study) return <div className="notice">No such study.</div>;
+          return study ? <Detail study={study} data={data} /> : <List data={data} />;
+        }}
+      </Loaded>
+    </>
   );
 }

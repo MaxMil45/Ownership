@@ -152,7 +152,7 @@ export function stepMonth(current: number | null, key: string, n: number): numbe
 }
 
 /** The width of an element, kept up to date, so text in a chart stays its real size. */
-function useWidth<T extends HTMLElement>(fallback = 640) {
+export function useWidth<T extends HTMLElement>(fallback = 640) {
   const ref = useRef<T>(null);
   const [width, setWidth] = useState(fallback);
   useLayoutEffect(() => {

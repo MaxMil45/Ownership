@@ -1,7 +1,10 @@
 import { getModels, type ModelReliabilityBin, type ModelRunView, type ModelSkillSummary, type ModelSpecView } from "../api";
 import { count } from "../format";
 import { calibrationLine } from "../modelText";
+import { CalibrationPlot, YearBars } from "../ResearchCharts";
+import { signedPct } from "../researchText";
 import { Loaded } from "../ui";
+import { ResearchTabs } from "./Research";
 import { useAsync } from "../useAsync";
 
 function pct(v: number | null | undefined, digits = 1): string {
@@ -31,50 +34,11 @@ function VerdictTag({ verdict, noLiveEdge }: { verdict: ModelRunView["verdict"];
 
 function ReliabilityChart({ bins }: { bins: ModelReliabilityBin[] }) {
   if (bins.length === 0) return null;
-  const W = 280;
-  const H = 180;
-  const pad = 28;
-  const iw = W - pad * 2;
-  const ih = H - pad * 2;
-  const maxP = Math.max(0.25, ...bins.map((b) => Math.max(b.mean_pred, b.mean_obs)));
-  const x = (v: number) => pad + (v / maxP) * iw;
-  const y = (v: number) => pad + ih - (v / maxP) * ih;
-  const pts = bins.map((b) => `${x(b.mean_pred).toFixed(1)},${y(b.mean_obs).toFixed(1)}`).join(" ");
   return (
-    <div style={{ display: "flex", gap: 20, flexWrap: "wrap", alignItems: "flex-start" }}>
-      <svg width={W} height={H} role="img" aria-label="Calibration reliability curve" style={{ border: "1px solid var(--border, #333)", borderRadius: 6 }}>
-        <line x1={pad} y1={pad + ih} x2={pad + iw} y2={pad} stroke="currentColor" strokeOpacity={0.35} strokeDasharray="4 3" />
-        <polyline fill="none" stroke="var(--buy, #22c55e)" strokeWidth={2} points={pts} />
-        {bins.map((b) => (
-          <circle key={b.bin} cx={x(b.mean_pred)} cy={y(b.mean_obs)} r={3.5} fill="var(--buy, #22c55e)">
-            <title>{`Bin ${b.bin} (n=${b.count}): pred ${(b.mean_pred * 100).toFixed(1)}%, obs ${(b.mean_obs * 100).toFixed(1)}%`}</title>
-          </circle>
-        ))}
-        <text x={W / 2} y={H - 6} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.7}>
-          Predicted probability (0–{(maxP * 100).toFixed(0)}%)
-        </text>
-      </svg>
-      <table>
-        <thead>
-          <tr>
-            <th className="num">Bin</th>
-            <th className="num">Cases</th>
-            <th className="num">Mean predicted</th>
-            <th className="num">Observed rate</th>
-          </tr>
-        </thead>
-        <tbody>
-          {bins.map((b) => (
-            <tr key={b.bin}>
-              <td className="num">{b.bin}</td>
-              <td className="num">{count(b.count)}</td>
-              <td className="num">{(b.mean_pred * 100).toFixed(1)}%</td>
-              <td className="num">{(b.mean_obs * 100).toFixed(1)}%</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <CalibrationPlot
+      bins={bins.map((b) => ({ bin: b.bin, cases: b.count, predicted: b.mean_pred, observed: b.mean_obs }))}
+      label="Calibration: predicted chance against how often it happened"
+    />
   );
 }
 
@@ -170,6 +134,28 @@ function ModelCard({ m }: { m: ModelSpecView }) {
           )}
 
           {run.metrics.folds.length > 0 && (
+            <div className="grid2" style={{ marginTop: 14 }}>
+              <div>
+                <h3 className="chart-title">Year by year: less prediction error than the baseline</h3>
+                <YearBars
+                  years={run.metrics.folds.map((f) => String(f.year))}
+                  series={[{ label: "This model", color: "var(--s1)", values: run.metrics.folds.map((f) => f.ll_skill) }]}
+                  label={`${m.model_id}: walk-forward skill per test year`}
+                  height={240}
+                  format={(v) => signedPct(v, 2)}
+                  extra={{ title: "Test cases", values: run.metrics.folds.map((f) => count(f.test_n)) }}
+                />
+              </div>
+              {run.reliability.length > 0 && (
+                <div>
+                  <h3 className="chart-title">Calibration (10 equal-count groups)</h3>
+                  <ReliabilityChart bins={run.reliability} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {run.metrics.folds.length > 0 && (
             <details className="table-view" style={{ marginTop: 12 }}>
               <summary>Walk-forward folds by year ({run.metrics.folds.length})</summary>
               <table>
@@ -202,15 +188,6 @@ function ModelCard({ m }: { m: ModelSpecView }) {
                   ))}
                 </tbody>
               </table>
-            </details>
-          )}
-
-          {run.reliability.length > 0 && (
-            <details className="table-view" style={{ marginTop: 10 }}>
-              <summary>Calibration reliability curve (10 equal-count bins)</summary>
-              <div style={{ marginTop: 8 }}>
-                <ReliabilityChart bins={run.reliability} />
-              </div>
             </details>
           )}
 
@@ -252,6 +229,8 @@ function ModelCard({ m }: { m: ModelSpecView }) {
 export function Models() {
   const state = useAsync((s) => getModels(s), []);
   return (
+    <>
+    <ResearchTabs current="/models" />
     <Loaded state={state}>
       {(data) => (
         <>
@@ -267,5 +246,6 @@ export function Models() {
         </>
       )}
     </Loaded>
+    </>
   );
 }

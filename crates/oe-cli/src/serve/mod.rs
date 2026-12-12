@@ -276,7 +276,7 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
         token_file.display()
     );
     println!(
-        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/company?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}"
+        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/company?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research"
     );
     println!("Ctrl+C stops it. Looked-up names are never logged.");
     if open && app_dir.is_some() {

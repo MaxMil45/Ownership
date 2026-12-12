@@ -192,6 +192,17 @@ pub fn model_scorecard(args: &[String]) -> Result<(), String> {
         );
         fs::write(dir.join("status.md"), &md)
             .map_err(|e| format!("could not write status.md: {e}"))?;
+        let json = render_status_json(
+            def,
+            &artifact,
+            &ds.ledger_date,
+            &ready_date,
+            already_opened.as_deref(),
+            &lb_cases,
+            issuers.len(),
+        );
+        fs::write(dir.join("status.json"), &json)
+            .map_err(|e| format!("could not write status.json: {e}"))?;
 
         println!(
             "{}  artifact=OK (sha256={}  trained_through={}  K={})  ledger={}  lockbox={}..{} ({})",
@@ -546,6 +557,58 @@ fn render_status_md(
     }
     let _ = writeln!(s, "\n## Live Decay Monitoring\n\n{live_note}\n");
     s
+}
+
+/// The same readiness facts as `status.md`, for the web app's Research page:
+/// counts and dates only, never a label, a score or a skill figure.
+fn render_status_json(
+    def: &FrozenModelDef,
+    art: &TreeArtifact,
+    ledger_date: &str,
+    ready_date: &str,
+    opened_by: Option<&str>,
+    cases: &[&FrozenCase],
+    issuers: usize,
+) -> String {
+    use oe_alerts::render::json_string;
+    let mut by_month: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for c in cases {
+        let e = by_month.entry(c.month.as_str()).or_default();
+        e.0 += 1;
+        if c.label_resolved {
+            e.1 += 1;
+        }
+    }
+    let resolved: usize = by_month.values().map(|v| v.1).sum();
+    let months: Vec<String> = by_month
+        .iter()
+        .map(|(m, (n, r))| {
+            format!(
+                "{{\"month\":{},\"cases\":{n},\"resolved\":{r}}}",
+                json_string(m)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"schema\":\"oe.forward_status.v1\",\"model_id\":{},\"method\":{},\"spec_sha256\":{},\"artifact_sha256\":{},\"trained_through\":{},\"train_rows\":{},\"train_positives\":{},\"horizon_days\":{},\"lockbox_start\":{},\"lockbox_end\":{},\"ready_after\":{},\"ledger_date\":{},\"opened\":{},\"cases\":{},\"issuers\":{issuers},\"resolved\":{resolved},\"pending\":{},\"by_month\":[{}]}}
+",
+        json_string(&def.id()),
+        json_string(def.method),
+        json_string(&def.spec_sha256()),
+        json_string(&art.payload_sha256),
+        json_string(&art.trained_through),
+        art.train_rows,
+        art.train_positives,
+        def.horizon_days,
+        json_string(def.lockbox_start),
+        json_string(def.lockbox_end),
+        json_string(ready_date),
+        json_string(ledger_date),
+        opened_by.is_some(),
+        cases.len(),
+        cases.len() - resolved,
+        months.join(","),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

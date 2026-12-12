@@ -430,6 +430,13 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `limit`: integer clamped to `1..=50` (default `10`).
 - **Response (`200`):** `{caveat, scores: {run_id, model_id, case_ref, issuer_cik, known_on, split, prob, ci_low, ci_high, base_rate, similar_n, receipts}[]}`.
 
+### `GET /v1/research`
+
+- **Auth:** Required. Reads files only (no database): `data/research/ui/research.json` (written by `python -m oe_research ui-summary`) and `data/models/scorecards/<name>.v<version>/status.json` for each frozen model (written by `oe model-scorecard <name>`). A missing file or one of another `schema` is left out.
+- **Response (`200`):** `{caveat, study: null | ResearchSummary, forward: ForwardStatus[]}`.
+  - `ResearchSummary` (`schema` = `oe.research_ui.v1`): `{schema, study, spec_sha256, k_comparisons, draws, started, finished, hardware, gates: {min_lift, max_ece, max_cox_abs_intercept}, targets[]}`. Each target: `{target, question, short, model_id, export_rows, export_positives, scored_rows, scored_positives, issuers, first_year, last_year, decision, candidate_arm, drivers_arm, drivers: {feature, share}[], rows[]}`. `export_rows` counts every exported case; `scored_rows`/`scored_positives`/`issuers` count the cases actually scored in walk-forward folds. `candidate_arm` is the H1 (`lgbm_free`) arm that cleared the registered gates, if any. Each row: `{arm, arm_label, learner, learner_label, hypothesis ("reference" | "H1" | "H2"), features, vs_base, vs_r1, roc_auc, ece, ece_low, ece_high, cox_intercept, cox_slope, positive_years_vs_base, positive_years_vs_r1, years_required, graduates}` where `vs_base`/`vs_r1` are `null | {skill, low, high}` (log-loss skill and its interval adjusted for `k_comparisons`); `ece_low`/`ece_high` are an unadjusted 95% bootstrap range. `lgbm_free` rows also carry `per_year: {year, cases, positives, skill_vs_base, skill_vs_r1}[]` and `reliability: {bin, cases, predicted, observed}[]`. Aggregates only: no case, prediction or label.
+  - `ForwardStatus` (`schema` = `oe.forward_status.v1`): `{schema, model_id, method, spec_sha256, artifact_sha256, trained_through, train_rows, train_positives, horizon_days, lockbox_start, lockbox_end, ready_after, ledger_date, opened, cases, issuers, resolved, pending, by_month: {month, cases, resolved}[]}`. Counts and dates only; never a label, score or skill figure of an unopened lockbox.
+
 ---
 
 ## Non-`/v1` Web-App and Sign-In Routes
