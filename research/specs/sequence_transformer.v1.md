@@ -1,6 +1,6 @@
 # Research study `research.sequence_transformer@1`
 
-**Kind:** Round 3b: filing-sequence Transformer against the frozen `r2_filings` LightGBM winners (ADR 0016; `docs/plans/research-program.md` Round 3) · **Method:** the same cases, the same folds and the same Purged Blocked K-Fold Ensemble calibration (`K = 4`) as `research.feature_headroom@1` · **Written:** 2026-12-13, committed before any sequence-export code, model code or run · **Data:** SEC filings only (no prices, no House reports, no names).
+**Kind:** Round 3b: filing-sequence Transformer against the frozen `r2_filings` LightGBM winners (ADR 0016; `docs/plans/research-program.md` Round 3) · **Method:** the same cases, the same folds and the same Purged Blocked K-Fold Ensemble calibration (`K = 4`) as `research.feature_headroom@1` · **Written:** 2026-12-13, committed before any sequence-export code, model code or run (one clarification, also before any run: the 8-K item mask is read as 16 multi-hot bits, not hashed) · **Data:** SEC filings only (no prices, no House reports, no names).
 
 ## Question
 
@@ -55,7 +55,7 @@ Test arms:
 
 ## Model (fixed; one architecture, no search over it)
 
-* Token embedding = sum of embeddings of `kind` (9), `sub` (bitmask hashed to 64 buckets for kind 3, direct for the others), `role` (6), `vbin` (7), `flag` (2), plus a linear map of the scaled age. `d_model = 64`.
+* Token embedding = sum of embeddings of `kind` (9), `sub` (kind 3: the 16 mask bits read as a multi-hot vector through one linear map; the other kinds: direct embedding), `role` (6), `vbin` (7), `flag` (2), plus a linear map of the scaled age. `d_model = 64`.
 * A learned `[CLS]` vector first. 2 pre-norm Transformer encoder layers, 4 heads, feed-forward width 128, dropout 0.1, padding masked. No positional encoding beyond the age feature (age carries the timing).
 * Output: the `[CLS]` vector (`seq_only`) or `[CLS]` concatenated with a 64-unit linear+ReLU map of the tabular vector (`seq_plus_tab`) → one hidden layer of 64 → one logit.
 * Loss: binary cross-entropy. AdamW, weight decay 0.01, batch 512, at most 12 epochs, early stopping patience 2 on the purged inner validation loss, mixed precision on the GPU. Learning rate chosen once per fold on the outer purged `inner_split` from `{3e-4, 1e-3}` (the one hyperparameter that is selected, as for the other learners); everything else is fixed here.
