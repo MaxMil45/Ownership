@@ -2077,3 +2077,209 @@ a.sec-link {
 .link-btn:hover {
   text-decoration: underline;
 }
+
+/* Ownership map (OwnershipMap.tsx): share map treemap, ownership web, portfolio map. */
+.omap-card .card-head {
+  align-items: flex-start;
+}
+.omap-headline {
+  font-size: 17px;
+  line-height: 1.5;
+  margin: 10px 0 12px;
+  max-width: 78ch;
+}
+.omap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.omap svg {
+  display: block;
+}
+.omap-skeleton {
+  height: 360px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  background: var(--wash);
+}
+.omap-tile {
+  stroke: var(--surface-1);
+  stroke-width: 1;
+}
+.omap a:hover .omap-tile,
+.omap a:focus-visible .omap-tile {
+  fill-opacity: 0.45;
+}
+.omap a:focus-visible .omap-tile {
+  stroke: var(--text-primary);
+  stroke-width: 2;
+}
+.omap-group {
+  fill: none;
+  stroke: var(--surface-1);
+  stroke-width: 3;
+  pointer-events: none;
+}
+.omap-unnamed-bg {
+  fill: var(--wash);
+}
+.omap-hatch-line {
+  stroke: var(--grid);
+  stroke-width: 3;
+}
+.omap-name {
+  fill: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.omap-name-lg {
+  font-size: 14px;
+}
+.omap-pct {
+  fill: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.omap-pct-lg {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.omap-sub {
+  fill: var(--text-secondary);
+  font-size: 12px;
+  pointer-events: none;
+}
+.omap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin: 4px 0 12px;
+  align-items: center;
+}
+.omap-legend-sm {
+  font-size: 12.5px;
+  gap: 6px 16px;
+}
+.omap-key {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.omap-key-inline {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text-secondary);
+}
+.omap-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  margin-top: 5px;
+  flex: none;
+}
+.omap-key-inline .omap-swatch {
+  margin-top: 0;
+}
+.omap-swatch-other_funds {
+  opacity: 0.4;
+}
+.omap-swatch-unnamed {
+  background: repeating-linear-gradient(45deg, var(--grid) 0 3px, var(--wash) 3px 6px);
+  border: 1px solid var(--axis);
+}
+.omap-key-pct {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.omap-key-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.omap-foot {
+  margin-top: 10px;
+}
+.omap-web-foot {
+  min-height: 2.6em;
+  margin-top: 6px;
+}
+.omap-node {
+  cursor: pointer;
+  outline: none;
+}
+.omap-dot {
+  fill-opacity: 0.85;
+  stroke: var(--surface-1);
+  stroke-width: 2;
+}
+.omap-node:hover .omap-dot,
+.omap-node:focus-visible .omap-dot {
+  fill-opacity: 1;
+  stroke: var(--text-primary);
+}
+.omap-ring {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+.omap-dot-pct {
+  fill: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--surface-1);
+  stroke-width: 3px;
+}
+.omap-node-label {
+  fill: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--surface-1);
+  stroke-width: 3px;
+}
+.omap-node-sub {
+  fill: var(--text-secondary);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--surface-1);
+  stroke-width: 3px;
+}
+.omap-centre {
+  fill: var(--text-primary);
+}
+.omap-centre-text {
+  fill: var(--page);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.omap-centre + .omap-centre-text + .omap-node-sub {
+  fill: var(--page);
+  stroke: none;
+}
+.omap-sat {
+  fill: var(--surface-1);
+  stroke: var(--text-secondary);
+  stroke-width: 1.5;
+}
+.omap a:hover .omap-sat {
+  fill: var(--wash);
+  stroke: var(--text-primary);
+}
+.omap-wide {
+  flex-basis: 100%;
+  width: 100%;
+  margin: 8px 0 14px;
+}
