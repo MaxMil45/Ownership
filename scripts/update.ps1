@@ -13,6 +13,8 @@
 
 .NOTES
   - Needs OE_USER_AGENT (see run-day.ps1) and Docker Desktop for the database.
+  - Rebuild steps run only when something they read changed (`--if-changed`;
+    `oe step-stamps` lists them, `oe step-stamps --clear` makes all run again).
   - Takes about 10 minutes for one day, longer after a long break (a full
     day of filings downloads in 5 to 10 minutes at the SEC's 8 requests a second).
   - Stops if it is already running or if `oe follow` is running (both use the
@@ -88,8 +90,13 @@ try {
         do { Start-Sleep 5; docker info *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalMinutes -lt 5)
     }
     docker-compose -f docker/compose.yaml up -d *> $null
-    Start-Sleep 10
-    & $oe db-migrate | Out-Null
+    # Ready as soon as it answers (it was a fixed 10 s wait).
+    $t = Get-Date
+    do {
+        & $oe db-migrate 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { break }
+        Start-Sleep 1
+    } while (((Get-Date) - $t).TotalSeconds -lt 60)
     if ($LASTEXITCODE -ne 0) { throw "the database is not reachable" }
 
     # Where to start: -From, else the last finished day, else the newest
@@ -133,6 +140,12 @@ try {
         @{ Name = "10-Q/10-K";        Args = @("daily-periodic", $a, "--to", $b, "--all") }
     )
     # Days with no daily index: holidays, or days the SEC has not published yet.
+    # All five daily commands read the same EDGAR daily form index; if the first
+    # step finds no published index for any weekday in the range, skip the rest.
+    $weekdays = 0
+    for ($d = $start; $d -le $to; $d = $d.AddDays(1)) {
+        if ($d.DayOfWeek -notin 'Saturday', 'Sunday') { $weekdays++ }
+    }
     $noIndex = @{}
     foreach ($s in $steps) {
         Say "downloading $($s.Name)"
@@ -142,6 +155,10 @@ try {
         foreach ($l in $out) { if ("$l" -match '^(\d{4}-\d{2}-\d{2}): skipped, no daily index') { $noIndex[$Matches[1]] = $true } }
         $LASTEXITCODE = $code
         if ($LASTEXITCODE -ne 0) { $failed += $s.Name; Say "$($s.Name): some days failed (listed above); run again to retry them" }
+        elseif ($weekdays -gt 0 -and $noIndex.Count -ge $weekdays) {
+            Say "no SEC daily index published for $a to $b; skipping the other daily forms"
+            break
+        }
     }
 
     $dbFailed = @()
@@ -162,12 +179,12 @@ try {
     }
 
     Say "refreshing the database statistics"
-    & $oe db-maintain
+    & $oe db-maintain --if-changed
     Check-DbStep "db-maintain"
 
     if (Test-Path "data\officials\house") {
         Say "reading the House members' reports"
-        & $oe ptr-load
+        & $oe ptr-load --if-changed
         Check-DbStep "ptr-load"
     }
 
@@ -193,26 +210,26 @@ try {
     & $oe bulk-nport | Select-Object -Last 1
     Check-DbStep "bulk-nport"
     Say "shares outstanding for each 13F quarter (percent of the company)"
-    & $oe shares-outstanding | Select-Object -Last 1
+    & $oe shares-outstanding --if-changed | Select-Object -Last 1
     Check-DbStep "shares-outstanding"
     Say "industry codes of held companies (fund pages)"
-    & $oe sic-codes | Select-Object -Last 1
+    & $oe sic-codes --if-changed | Select-Object -Last 1
     Check-DbStep "sic-codes"
     }
     if (-not $Quick) {
         # One SEC request per known company (about 8,000; about 1 GB, kept a year).
         Say "former company names (search and company pages)"
-        & $oe aliases | Select-Object -Last 1
+        & $oe aliases --if-changed | Select-Object -Last 1
         Check-DbStep "aliases"
     }
     Say "company directory (search and pages for every issuer)"
-    & $oe company-directory
+    & $oe company-directory --if-changed
     Check-DbStep "company-directory"
     Say "rebuilding the name index"
-    & $oe people-index
+    & $oe people-index --if-changed
     Check-DbStep "people-index"
     Say "investor registry"
-    $regOut = & $oe registry-build 2>&1
+    $regOut = & $oe registry-build --if-changed 2>&1
     $regExit = $LASTEXITCODE
     $regOut | Select-Object -Last 40
     if ($regExit -ne 0) {
@@ -236,23 +253,23 @@ try {
         & $oe sec-filing-items --refresh | Select-Object -Last 2
         Check-DbStep "sec-filing-items"
     }
-    & $oe events-build | Select-Object -Last 1
+    & $oe events-build --if-changed | Select-Object -Last 1
     Check-DbStep "events-build"
     Say "measuring what happened after events and trades (when prices are imported)"
-    & $oe outcomes-build
+    & $oe outcomes-build --if-changed
     Check-DbStep "outcomes-build"
     # model_method@4: log each new forward case's frozen prediction once (no labels
     # read). A case only counts if logged within 14 days of its filing, so run
     # this script at least once a week during the 2027 window.
     Say "logging forward-check predictions"
-    & $oe model-scorecard --all
+    & $oe model-scorecard --all --if-changed
     Check-DbStep "model-scorecard"
 
     # The rebuilds above analyze the tables they refill; this last pass also sets
     # the visibility maps after the day's loads (the first one, after db-load,
     # gives the steps in between fresh numbers).
     Say "refreshing the database statistics (end of run)"
-    & $oe db-maintain
+    & $oe db-maintain --if-changed
     Check-DbStep "db-maintain (end of run)"
 
     if ($dbFailed.Count -gt 0) {

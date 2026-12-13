@@ -416,27 +416,70 @@ pub fn parse_follow_args(args: &[String]) -> Result<FollowArgs, String> {
 
 /// Accession numbers already saved anywhere under `root` (one folder per
 /// issuer CIK), so filings are not downloaded twice.
+///
+/// Uses `DirEntry::file_type()` and matches `.xml` with its `.meta.txt`
+/// sidecar in memory per folder, avoiding hundreds of thousands of per-file
+/// `exists()`/`is_dir()` syscalls on Windows.
 fn saved_accessions(root: &Path) -> HashSet<String> {
-    let mut found = HashSet::new();
     let Ok(dirs) = std::fs::read_dir(root) else {
-        return found;
+        return HashSet::new();
     };
-    for dir in dirs.filter_map(|d| d.ok()).filter(|d| d.path().is_dir()) {
-        let Ok(files) = std::fs::read_dir(dir.path()) else {
-            continue;
-        };
-        for file in files.filter_map(|f| f.ok()) {
-            let name = file.file_name().to_string_lossy().into_owned();
-            if let Some(acc) = name.strip_suffix(".hdr.sgml") {
-                found.insert(acc.to_string());
-            } else if let Some(acc) = name.strip_suffix(".xml") {
-                // The sidecar is written after the XML: an XML without one
-                // was interrupted and is downloaded again.
-                if file.path().with_extension("meta.txt").exists() {
+    let subdirs: Vec<PathBuf> = dirs
+        .filter_map(|d| d.ok())
+        .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|d| d.path())
+        .collect();
+    let scan = |slice: &[PathBuf]| -> HashSet<String> {
+        let mut found = HashSet::new();
+        let mut xmls: Vec<String> = Vec::new();
+        let mut metas: HashSet<String> = HashSet::new();
+        for dir in slice {
+            let Ok(files) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            xmls.clear();
+            metas.clear();
+            for file in files.filter_map(|f| f.ok()) {
+                let name = file.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if let Some(acc) = name.strip_suffix(".hdr.sgml") {
                     found.insert(acc.to_string());
+                } else if let Some(acc) = name.strip_suffix(".meta.txt") {
+                    metas.insert(acc.to_string());
+                } else if let Some(acc) = name.strip_suffix(".xml") {
+                    xmls.push(acc.to_string());
+                }
+            }
+            // The sidecar is written after the XML: an XML without one
+            // was interrupted and is downloaded again.
+            for acc in xmls.drain(..) {
+                if metas.contains(&acc) {
+                    found.insert(acc);
                 }
             }
         }
+        found
+    };
+    if subdirs.len() < 32 {
+        return scan(&subdirs);
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4);
+    let chunk = subdirs.len().div_ceil(threads);
+    let parts: Vec<HashSet<String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = subdirs
+            .chunks(chunk)
+            .map(|c| scope.spawn(|| scan(c)))
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let total: usize = parts.iter().map(HashSet::len).sum();
+    let mut found = HashSet::with_capacity(total);
+    for p in parts {
+        found.extend(p);
     }
     found
 }
@@ -612,9 +655,36 @@ pub fn daily_schedule13(args: &[String]) -> Result<(), String> {
     daily(args, Kind::Schedule13)
 }
 
+/// Local cache folder for finalized past EDGAR daily form indexes, so the five
+/// daily commands in `scripts/update.ps1` fetch each day's index once instead
+/// of five times.
+const DAILY_INDEX_CACHE_DIR: &str = "data/sec/daily-index";
+
+fn daily_index_cache_path(date: Date) -> PathBuf {
+    let compact = date.to_string().replace('-', "");
+    PathBuf::from(DAILY_INDEX_CACHE_DIR).join(format!("form.{compact}.idx"))
+}
+
 /// Downloads and reads EDGAR's form index for one day, warning about any row
-/// it could not read.
+/// it could not read. Past days (strictly before today US Eastern) are cached
+/// locally under `data/sec/daily-index/` once fetched; missing/unpublished
+/// days (403/404) are never cached so later runs retry them.
 pub(crate) fn fetch_daily_index(client: &EdgarClient, date: Date) -> Result<FormIndex, String> {
+    let today = oe_alerts::select::eastern_date_from_unix(oe_alerts::select::now_unix());
+    let cacheable = date < today;
+    let cache_path = daily_index_cache_path(date);
+    if cacheable {
+        if let Ok(body) = std::fs::read_to_string(&cache_path) {
+            let index = parse_form_index(&body);
+            if index.skipped > 0 {
+                eprintln!(
+                    "warning: {} index row(s) could not be read and were skipped",
+                    index.skipped
+                );
+            }
+            return Ok(index);
+        }
+    }
     let url = daily_index_url(date);
     let mut waits = INDEX_RETRY_WAITS.iter();
     let body = loop {
@@ -637,6 +707,15 @@ pub(crate) fn fetch_daily_index(client: &EdgarClient, date: Date) -> Result<Form
             Err(e) => return Err(e.to_string()),
         }
     };
+    if cacheable {
+        if let Some(parent) = cache_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = cache_path.with_extension("idx.tmp");
+        if std::fs::write(&tmp, &body).is_ok() {
+            let _ = std::fs::rename(&tmp, &cache_path);
+        }
+    }
     let index = parse_form_index(&body);
     if index.skipped > 0 {
         eprintln!(
@@ -650,10 +729,19 @@ pub(crate) fn fetch_daily_index(client: &EdgarClient, date: Date) -> Result<Form
 fn daily(args: &[String], kind: Kind) -> Result<(), String> {
     let args = parse_daily_args(args, kind.default_root())?;
     let client = client()?;
-    each_day(&args, |day| daily_one(&client, &args, day, kind))
+    let mut known: Option<HashSet<String>> = None;
+    each_day(&args, |day| {
+        daily_one(&client, &args, day, kind, &mut known)
+    })
 }
 
-fn daily_one(client: &EdgarClient, args: &DailyArgs, day: Date, kind: Kind) -> Result<(), String> {
+fn daily_one(
+    client: &EdgarClient,
+    args: &DailyArgs,
+    day: Date,
+    kind: Kind,
+    known_cache: &mut Option<HashSet<String>>,
+) -> Result<(), String> {
     let index = fetch_daily_index(client, day)?;
     let forms = kind.forms(args.include_amendments);
     let filings = index.unique_filings(forms);
@@ -665,8 +753,12 @@ fn daily_one(client: &EdgarClient, args: &DailyArgs, day: Date, kind: Kind) -> R
         kind.label(),
         forms.join(", ")
     );
+    if filings.is_empty() {
+        println!("done: 0 saved, 0 already present, 0 failed (0 permanent logged, 0 transient)");
+        return Ok(());
+    }
 
-    let known = saved_accessions(&args.out);
+    let known = known_cache.get_or_insert_with(|| saved_accessions(&args.out));
     let take = args.limit.unwrap_or(usize::MAX);
     let mut skipped = 0usize;
     let mut failed = 0usize;
@@ -678,9 +770,11 @@ fn daily_one(client: &EdgarClient, args: &DailyArgs, day: Date, kind: Kind) -> R
             Some(a) => todo.push((a.to_string(), entry.url())),
         }
     }
-    let (saved, perm_failed, trans_failed) = download_all(&todo, day, kind.label(), |url| {
-        save_filing(client, url, &args.out, kind)
-    });
+    let (saved, perm_failed, trans_failed, saved_accs) =
+        download_all_tracking(&todo, day, kind.label(), |url| {
+            save_filing(client, url, &args.out, kind)
+        });
+    known.extend(saved_accs);
     let total_failed = failed + perm_failed + trans_failed;
     println!(
         "done: {saved} saved, {skipped} already present, {total_failed} failed ({perm_failed} permanent logged, {trans_failed} transient)"
@@ -702,17 +796,32 @@ const DOWNLOAD_THREADS: usize = 6;
 
 /// Saves every `(accession, url)` with `save`, on [`DOWNLOAD_THREADS`]
 /// threads. Returns `(saved, permanent_failed, transient_failed)`.
+#[cfg(test)]
 fn download_all(
     todo: &[(String, String)],
     day: Date,
     kind_label: &str,
     save: impl Fn(&str) -> Result<Saved, SaveErr> + Sync,
 ) -> (usize, usize, usize) {
+    let (saved, perm, trans, _) = download_all_tracking(todo, day, kind_label, save);
+    (saved, perm, trans)
+}
+
+/// Saves every `(accession, url)` with `save`, on [`DOWNLOAD_THREADS`]
+/// threads. Returns `(saved, permanent_failed, transient_failed, saved_accessions)`.
+fn download_all_tracking(
+    todo: &[(String, String)],
+    day: Date,
+    kind_label: &str,
+    save: impl Fn(&str) -> Result<Saved, SaveErr> + Sync,
+) -> (usize, usize, usize, Vec<String>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     let next = AtomicUsize::new(0);
     let saved = AtomicUsize::new(0);
     let perm_failed = AtomicUsize::new(0);
     let trans_failed = AtomicUsize::new(0);
+    let saved_accs: Mutex<Vec<String>> = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..DOWNLOAD_THREADS.min(todo.len()) {
             scope.spawn(|| loop {
@@ -724,10 +833,16 @@ fn download_all(
                     Ok(Saved::Parsed(line, _)) => {
                         println!("  {line}");
                         saved.fetch_add(1, Ordering::Relaxed);
+                        if let Ok(mut g) = saved_accs.lock() {
+                            g.push(accession.clone());
+                        }
                     }
                     Ok(Saved::ParserFailed(msg)) => {
                         eprintln!("  {msg}");
                         saved.fetch_add(1, Ordering::Relaxed);
+                        if let Ok(mut g) = saved_accs.lock() {
+                            g.push(accession.clone());
+                        }
                     }
                     Ok(Saved::NoOwnershipXml(msg)) => {
                         eprintln!("  {msg}");
@@ -751,6 +866,7 @@ fn download_all(
         saved.into_inner(),
         perm_failed.into_inner(),
         trans_failed.into_inner(),
+        saved_accs.into_inner().unwrap_or_default(),
     )
 }
 
@@ -764,7 +880,10 @@ fn download_all(
 pub fn daily_proxy(args: &[String]) -> Result<(), String> {
     let args = parse_daily_args(args, DEFAULT_ROOT_PROXY)?;
     let client = client()?;
-    each_day(&args, |day| daily_proxy_one(&client, &args, day))
+    let mut known: Option<HashSet<String>> = None;
+    each_day(&args, |day| {
+        daily_proxy_one(&client, &args, day, &mut known)
+    })
 }
 
 /// `oe daily-delistings <YYYY-MM-DD> [--to <YYYY-MM-DD>] [--include-8k]`:
@@ -848,7 +967,12 @@ pub fn daily_delistings(argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn daily_proxy_one(client: &EdgarClient, args: &DailyArgs, day: Date) -> Result<(), String> {
+fn daily_proxy_one(
+    client: &EdgarClient,
+    args: &DailyArgs,
+    day: Date,
+    known_cache: &mut Option<HashSet<String>>,
+) -> Result<(), String> {
     let index = fetch_daily_index(client, day)?;
     let filings = index.unique_filings(oe_events::proxy_contest::CONTEST_FORMS);
     println!(
@@ -857,13 +981,18 @@ fn daily_proxy_one(client: &EdgarClient, args: &DailyArgs, day: Date) -> Result<
         index.entries.len(),
         filings.len()
     );
+    if filings.is_empty() {
+        println!("done: 0 saved, 0 already present, 0 failed (0 permanent logged, 0 transient)");
+        return Ok(());
+    }
 
-    let mut known = saved_accessions(&args.out);
-    let (mut saved, mut skipped, mut perm_failed, mut trans_failed) =
-        (0usize, 0usize, 0usize, 0usize);
+    let known = known_cache.get_or_insert_with(|| saved_accessions(&args.out));
+    let mut skipped = 0usize;
+    let mut missing_acc = 0usize;
+    let mut todo: Vec<(u64, String, String)> = Vec::new();
     for entry in filings.into_iter().take(args.limit.unwrap_or(usize::MAX)) {
         let Some(accession) = entry.accession() else {
-            trans_failed += 1;
+            missing_acc += 1;
             continue;
         };
         if known.contains(accession) {
@@ -874,23 +1003,47 @@ fn daily_proxy_one(client: &EdgarClient, args: &DailyArgs, day: Date) -> Result<
             "{}{accession}.hdr.sgml",
             filing_folder_url(entry.cik, &accession.replace('-', ""))
         );
-        match save_proxy_header(client, entry.cik, accession, &args.out) {
-            Ok((line, _)) => {
-                println!("  {line}");
-                saved += 1;
-                known.insert(accession.to_string());
-            }
-            Err(SaveErr::Permanent(e)) => {
-                eprintln!("  {accession}: {e} (permanent; logged)");
-                log_permanent_failure(day, "proxy", accession, &e, &url);
-                perm_failed += 1;
-            }
-            Err(SaveErr::Transient(e)) => {
-                eprintln!("  {accession}: {e}");
-                trans_failed += 1;
-            }
-        }
+        todo.push((entry.cik, accession.to_string(), url));
     }
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let next = AtomicUsize::new(0);
+    let saved = AtomicUsize::new(0);
+    let perm_failed = AtomicUsize::new(0);
+    let trans_failed = AtomicUsize::new(missing_acc);
+    let saved_accs: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..DOWNLOAD_THREADS.min(todo.len()) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some((cik, accession, url)) = todo.get(i) else {
+                    break;
+                };
+                match save_proxy_header(client, *cik, accession, &args.out) {
+                    Ok((line, _)) => {
+                        println!("  {line}");
+                        saved.fetch_add(1, Ordering::Relaxed);
+                        if let Ok(mut g) = saved_accs.lock() {
+                            g.push(accession.clone());
+                        }
+                    }
+                    Err(SaveErr::Permanent(e)) => {
+                        eprintln!("  {accession}: {e} (permanent; logged)");
+                        log_permanent_failure(day, "proxy", accession, &e, url);
+                        perm_failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(SaveErr::Transient(e)) => {
+                        eprintln!("  {accession}: {e}");
+                        trans_failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    known.extend(saved_accs.into_inner().unwrap_or_default());
+    let saved = saved.into_inner();
+    let perm_failed = perm_failed.into_inner();
+    let trans_failed = trans_failed.into_inner();
     println!(
         "done: {saved} saved, {skipped} already present, {} failed ({perm_failed} permanent logged, {trans_failed} transient)",
         perm_failed + trans_failed
@@ -961,12 +1114,17 @@ struct RecentIndex {
 impl RecentIndex {
     fn build(args: &FollowArgs) -> RecentIndex {
         let mut index = RecentIndex::default();
+        // A filing accepted within RECENT_DAYS was necessarily saved recently;
+        // skipping multi-year-old files avoids opening 225,000+ sidecars at startup.
+        let cutoff = std::time::SystemTime::now()
+            .checked_sub(Duration::from_secs((RECENT_DAYS as u64 + 30) * 86_400));
         for kind in &args.kinds {
             let folder = args.folder(*kind);
-            let found = match kind {
-                LiveKind::Proxy => crate::find_files(&folder, "sgml"),
-                _ => crate::find_xml_files(&folder),
+            let ext = match kind {
+                LiveKind::Proxy => "sgml",
+                _ => "xml",
             };
+            let found = crate::find_files_with(&folder, &[ext], cutoff);
             index.add(&found.unwrap_or_default());
         }
         index
@@ -1504,6 +1662,27 @@ mod tests {
             download_all(&[], day, "test", |_| unreachable!()),
             (0, 0, 0)
         );
+    }
+
+    #[test]
+    fn saved_accessions_matches_xml_with_sidecar_and_proxy_headers() {
+        let root = std::env::temp_dir().join(format!("oe-saved-accs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let d1 = root.join("320193");
+        std::fs::create_dir_all(&d1).unwrap();
+        // Complete XML + sidecar: counted.
+        std::fs::write(d1.join("0001-26-000001.xml"), "<x/>").unwrap();
+        std::fs::write(d1.join("0001-26-000001.meta.txt"), "known_on=2026-11-20\n").unwrap();
+        // Interrupted XML without sidecar: NOT counted.
+        std::fs::write(d1.join("0001-26-000002.xml"), "<x/>").unwrap();
+        // Proxy header: counted.
+        std::fs::write(d1.join("0001-26-000003.hdr.sgml"), "<h/>").unwrap();
+        let got = saved_accessions(&root);
+        assert!(got.contains("0001-26-000001"));
+        assert!(!got.contains("0001-26-000002"));
+        assert!(got.contains("0001-26-000003"));
+        assert_eq!(got.len(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

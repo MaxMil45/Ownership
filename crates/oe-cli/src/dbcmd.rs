@@ -4,7 +4,6 @@
 //! (`postgres://user:password@localhost:5432/ownership`). The URL is never
 //! printed, because it can contain a password.
 
-use super::find_files;
 use oe_store::{LoadReport, OtherDoc, OtherFiling, OtherReport, PrepareError, Prepared, Sidecar};
 use std::path::{Path, PathBuf};
 
@@ -500,12 +499,11 @@ fn prepare_any(path: &Path) -> Result<Loadable, Skip> {
 }
 
 /// Every file under `folder` that `oe` downloads: `.xml`, `.hdr.sgml`, `.htm`.
-fn loadable_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = find_files(folder, "xml")?;
-    files.extend(find_files(folder, "sgml")?);
-    files.extend(find_files(folder, "htm")?);
-    files.sort();
-    Ok(files)
+fn loadable_files(
+    folder: &Path,
+    modified_since: Option<std::time::SystemTime>,
+) -> Result<Vec<PathBuf>, String> {
+    crate::find_files_with(folder, &["xml", "sgml", "htm"], modified_since)
 }
 
 /// What one load did, for both kinds of table.
@@ -531,7 +529,7 @@ fn load_prepared(
     }
     let mut out = BothReports::default();
     for (n, chunk) in ownership.chunks(batch.max(1)).enumerate() {
-        let r = oe_store::load_batch(client, chunk).map_err(|e| e.to_string())?;
+        let r = oe_store::load_batch_with(client, chunk, false).map_err(|e| e.to_string())?;
         if verbose {
             println!(
                 "Form 3/4/5 batch {}: {} new filing(s), {} new row(s)",
@@ -541,6 +539,12 @@ fn load_prepared(
             );
         }
         out.ownership.add(r);
+    }
+    if out.ownership.filings_new > 0 {
+        out.ownership.links = oe_store::link_pass(client).map_err(|e| e.to_string())?;
+    } else if !ownership.is_empty() {
+        out.ownership.links.waiting =
+            oe_store::waiting_amendments(client).map_err(|e| e.to_string())?;
     }
     for chunk in others.chunks(batch.max(1)) {
         let r = oe_store::load_other(client, chunk).map_err(|e| e.to_string())?;
@@ -570,17 +574,15 @@ pub fn load_paths(paths: &[PathBuf]) -> Result<BothReports, String> {
 
 pub fn load(args: &[String]) -> Result<(), String> {
     let args = parse_load_args(args)?;
-    let mut files = loadable_files(&args.folder)?;
-    if let Some(days) = args.changed_within_days {
-        let cutoff = std::time::SystemTime::now()
-            .checked_sub(std::time::Duration::from_secs(days * 86_400))
-            .ok_or("--changed-within is too large")?;
-        files.retain(|f| {
-            std::fs::metadata(f)
-                .and_then(|m| m.modified())
-                .is_ok_and(|t| t >= cutoff)
-        });
-    }
+    let cutoff = match args.changed_within_days {
+        Some(days) => Some(
+            std::time::SystemTime::now()
+                .checked_sub(std::time::Duration::from_secs(days * 86_400))
+                .ok_or("--changed-within is too large")?,
+        ),
+        None => None,
+    };
+    let files = loadable_files(&args.folder, cutoff)?;
     println!("{} file(s) under {}", files.len(), args.folder.display());
 
     let mut items = Vec::with_capacity(files.len());
@@ -737,7 +739,7 @@ mod loadable_tests {
             .join("../../fixtures")
             .join(kind)
             .join("real");
-        loadable_files(&dir).unwrap()
+        loadable_files(&dir, None).unwrap()
     }
 
     #[test]

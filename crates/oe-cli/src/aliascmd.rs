@@ -56,14 +56,14 @@ pub fn aliases(argv: &[String]) -> Result<(), String> {
                 continue;
             }
         };
-        let Ok(s) = oe_edgar::parse_submissions(&text) else {
+        let Ok(former_names) = oe_edgar::parse_former_names(&text) else {
             failed += 1;
             continue;
         };
-        if !s.former_names.is_empty() {
+        if !former_names.is_empty() {
             with_names += 1;
         }
-        for f in &s.former_names {
+        for f in &former_names {
             rows.push((*cik, f.name.clone(), day(&f.from), day(&f.to)));
         }
     }

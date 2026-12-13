@@ -271,6 +271,30 @@ pub fn replace_issuer_aliases(
     rows: &[(i64, String, Option<String>, Option<String>)],
 ) -> Result<u64, StoreError> {
     check_schema(client)?;
+    // The same names again (the usual case): leave the table as it is, so
+    // the steps after this one see nothing changed.
+    {
+        let mut wanted = std::collections::HashMap::new();
+        for (cik, name, from, to) in rows {
+            if !name.trim().is_empty() {
+                wanted
+                    .entry((*cik, name.clone()))
+                    .or_insert((from.clone(), to.clone()));
+            }
+        }
+        let stored: std::collections::HashMap<(i64, String), (Option<String>, Option<String>)> =
+            client
+                .query(
+                    "SELECT cik, name, from_on::text, to_on::text FROM issuer_alias",
+                    &[],
+                )?
+                .iter()
+                .map(|r| ((r.get(0), r.get(1)), (r.get(2), r.get(3))))
+                .collect();
+        if stored == wanted {
+            return Ok(stored.len() as u64);
+        }
+    }
     let mut tx = client.transaction()?;
     tx.batch_execute("TRUNCATE issuer_alias")?;
     let mut n = 0u64;
@@ -424,6 +448,19 @@ pub fn replace_issuer_directory(client: &mut Client) -> Result<DirectoryCounts, 
 /// Replaces the list of fund trusts: (CIK, number of fund series).
 pub fn replace_fund_trusts(client: &mut Client, rows: &[(i64, i32)]) -> Result<u64, StoreError> {
     check_schema(client)?;
+    let mut wanted: Vec<(i64, i32)> = rows.to_vec();
+    wanted.sort_unstable();
+    let stored: Vec<(i64, i32)> = client
+        .query(
+            "SELECT cik, series FROM sec_fund_trust ORDER BY cik, series",
+            &[],
+        )?
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    if stored == wanted {
+        return Ok(stored.len() as u64);
+    }
     let mut tx = client.transaction()?;
     tx.batch_execute("TRUNCATE sec_fund_trust")?;
     let mut n = 0u64;
@@ -448,6 +485,19 @@ pub fn replace_sec_companies(
     sha256: &str,
 ) -> Result<u64, StoreError> {
     check_schema(client)?;
+    // The same file as the last load: nothing to replace.
+    let last: Option<String> = client
+        .query_opt(
+            "SELECT file_sha256 FROM sec_company_load ORDER BY loaded_at DESC LIMIT 1",
+            &[],
+        )?
+        .map(|r| r.get(0));
+    if last.as_deref() == Some(sha256) {
+        let n: i64 = client
+            .query_one("SELECT count(*) FROM sec_company", &[])?
+            .get(0);
+        return Ok(n as u64);
+    }
     let mut tx = client.transaction()?;
     tx.batch_execute("TRUNCATE sec_company")?;
     let mut n = 0u64;

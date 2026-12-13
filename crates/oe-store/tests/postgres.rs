@@ -102,7 +102,8 @@ fn migrate_is_idempotent() {
             "0037_eight_k_document",
             "0038_forward_prediction",
             "0039_schedule13_text",
-            "0040_schedule13_text_versions"
+            "0040_schedule13_text_versions",
+            "0041_step_stamp"
         ]
     );
     assert!(
@@ -5468,5 +5469,58 @@ fn forward_prediction_log_is_append_only_and_chained() {
         forward_log(&mut s.client, "m@1").unwrap()[0].row.p_full,
         0.3
     );
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn step_stamps_detect_table_changes_and_noop_replaces_stay_silent() {
+    use oe_store::stamp;
+    let mut s = Scratch::new("stamps");
+    migrate(&mut s.client).unwrap();
+
+    // First load writes issuer_alias; a repeat with identical rows does not touch the table.
+    let aliases = vec![(
+        320_193_i64,
+        "APPLE COMPUTER INC".to_string(),
+        Some("1994-01-26".to_string()),
+        Some("2007-01-09".to_string()),
+    )];
+    assert_eq!(
+        oe_store::replace_issuer_aliases(&mut s.client, &aliases).unwrap(),
+        1
+    );
+    stamp::remember_tables(&mut s.client, "k:alias", &["issuer_alias"], 0.1).unwrap();
+    assert!(stamp::tables_unchanged(&mut s.client, "k:alias", &["issuer_alias"]).unwrap());
+
+    // Repeating with the same rows leaves issuer_alias untouched so the stamp still matches.
+    assert_eq!(
+        oe_store::replace_issuer_aliases(&mut s.client, &aliases).unwrap(),
+        1
+    );
+    stamp::settled_signatures(&mut s.client, std::time::Duration::from_secs(2)).unwrap();
+    assert!(stamp::tables_unchanged(&mut s.client, "k:alias", &["issuer_alias"]).unwrap());
+
+    // Changing the data modifies issuer_alias so tables_unchanged turns false.
+    let updated = vec![
+        aliases[0].clone(),
+        (
+            320_193_i64,
+            "APPLE INC OLD".to_string(),
+            None,
+            Some("2008-01-01".to_string()),
+        ),
+    ];
+    assert_eq!(
+        oe_store::replace_issuer_aliases(&mut s.client, &updated).unwrap(),
+        2
+    );
+    stamp::settled_signatures(&mut s.client, std::time::Duration::from_secs(2)).unwrap();
+    assert!(!stamp::tables_unchanged(&mut s.client, "k:alias", &["issuer_alias"]).unwrap());
+
+    // Stamp listing and clearing work.
+    assert_eq!(stamp::list_stamps(&mut s.client).unwrap().len(), 1);
+    assert_eq!(stamp::clear_stamps(&mut s.client).unwrap(), 1);
+    assert!(stamp::list_stamps(&mut s.client).unwrap().is_empty());
     s.finish();
 }

@@ -212,6 +212,21 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
         if a.no_load {
             continue;
         }
+        // A data set already in the log needs no reading (each zip is about
+        // 90 MB and took 12 s to read just to be skipped), unless relinking.
+        if let Some(c) = client.as_mut().filter(|_| !a.relink) {
+            let loaded: bool = c
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM f13_data_set WHERE name = $1)",
+                    &[&ds.name],
+                )
+                .map_err(|e| e.to_string())?
+                .get(0);
+            if loaded {
+                println!("{ds}: already loaded, skipped");
+                continue;
+            }
+        }
         let t = std::time::Instant::now();
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let read =

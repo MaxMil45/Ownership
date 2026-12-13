@@ -44,3 +44,11 @@ oe-prices = { path = "crates/oe-prices" }
 oe-ptr = { path = "crates/oe-ptr" }
 oe-model = { path = "crates/oe-model" }
 oe-edgar = { path = "crates/oe-edgar", default-features = false }
+
+# Debug builds keep line numbers for backtraces but not full debug info, and
+# dependencies none: with full debug info target/debug grew to 27 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

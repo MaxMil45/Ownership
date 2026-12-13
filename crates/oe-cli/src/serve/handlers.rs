@@ -310,31 +310,23 @@ impl Worker {
             Ok(f) => f,
             Err(m) => return Response::error(400, &m),
         };
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        if let Some(raw) = filter.investor_id.clone() {
-            match oe_store::resolve_investor(client, &raw) {
-                Ok(Some((canonical, _))) => filter.investor_id = Some(canonical),
-                Ok(None) => {}
-                Err(e) => return self.store_error(e),
+        let key = format!("events:{}", req.query);
+        self.cached(&key, |client| {
+            if let Some(raw) = filter.investor_id.clone() {
+                if let Some((canonical, _)) = oe_store::resolve_investor(client, &raw)? {
+                    filter.investor_id = Some(canonical);
+                }
             }
-        }
-        match oe_store::query_events(client, &filter) {
-            Ok(page) => Response::json(
-                200,
-                format!(
-                    "{{\"total\":{},\"limit\":{},\"offset\":{},\"built_at\":{},\"events\":[{}]}}",
-                    page.total,
-                    filter.limit,
-                    filter.offset,
-                    opt_str(page.built_at.as_deref()),
-                    page.events.join(",")
-                ),
-            ),
-            Err(e) => self.store_error(e),
-        }
+            let page = oe_store::query_events(client, &filter)?;
+            Ok(format!(
+                "{{\"total\":{},\"limit\":{},\"offset\":{},\"built_at\":{},\"events\":[{}]}}",
+                page.total,
+                filter.limit,
+                filter.offset,
+                opt_str(page.built_at.as_deref()),
+                page.events.join(",")
+            ))
+        })
     }
 
     fn company(&mut self, req: &Request) -> Response {
@@ -418,14 +410,13 @@ impl Worker {
                 return Response::error(400, "expected ?cik=<company CIK> or ?owner=<insider CIK>")
             }
         };
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
+        let key = match of {
+            oe_store::TradesOf::Issuer(c) => format!("trades:cik:{c}"),
+            oe_store::TradesOf::Owner(o) => format!("trades:owner:{o}"),
         };
-        match oe_store::trade_marks(client, of) {
-            Ok(marks) => Response::json(200, marks_json(&marks)),
-            Err(e) => self.store_error(e),
-        }
+        self.cached(&key, |client| {
+            oe_store::trade_marks(client, of).map(|marks| marks_json(&marks))
+        })
     }
 
     /// The study id of `?id=`, only one `oe study --list` knows.

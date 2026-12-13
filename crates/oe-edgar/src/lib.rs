@@ -39,9 +39,9 @@ pub use header::{parse_header_sgml, FilingHeader, HeaderError};
 pub use sgml::extract_8k_items;
 pub use submission::{parse_full_submission, FullSubmission, SubmissionError};
 pub use submissions::{
-    find_ticker, history_page_url, parse_company_tickers, parse_fund_series, parse_history_page,
-    parse_submissions, FilingRef, HistoryFileRef, Submissions, COMPANY_TICKERS_URL,
-    FUND_TICKERS_URL, SUBMISSIONS_ZIP_URL,
+    find_ticker, history_page_url, parse_company_tickers, parse_former_names, parse_fund_series,
+    parse_history_page, parse_submissions, FilingRef, FormerName, HistoryFileRef, Submissions,
+    COMPANY_TICKERS_URL, FUND_TICKERS_URL, SUBMISSIONS_ZIP_URL,
 };
 
 #[cfg(feature = "net")]
