@@ -43,7 +43,7 @@ pub fn insert_text_filings(
              largest_shares, persons, item4_group, item4_text, raw_sha256, raw_bytes, extractor)
          VALUES ($1, $2, $3::text::date, $4, $5, $6, $7, $8::text::date, $9, $10, $11, $12,
                  $13, $14, $15, $16, $17)
-         ON CONFLICT (accession) DO NOTHING",
+         ON CONFLICT (accession, extractor) DO NOTHING",
     )?;
     let mut inserted = 0;
     for r in rows {

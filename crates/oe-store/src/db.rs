@@ -173,6 +173,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0039_schedule13_text",
         include_str!("../../../migrations/0039_schedule13_text.sql"),
     ),
+    (
+        "0040_schedule13_text_versions",
+        include_str!("../../../migrations/0040_schedule13_text_versions.sql"),
+    ),
 ];
 
 #[derive(Debug)]

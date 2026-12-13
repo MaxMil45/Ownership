@@ -101,7 +101,8 @@ fn migrate_is_idempotent() {
             "0036_distress_inputs",
             "0037_eight_k_document",
             "0038_forward_prediction",
-            "0039_schedule13_text"
+            "0039_schedule13_text",
+            "0040_schedule13_text_versions"
         ]
     );
     assert!(
