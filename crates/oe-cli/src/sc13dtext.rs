@@ -30,8 +30,8 @@ const PER_SPLIT: usize = 5;
 const MIN_TEXT: usize = 1_000;
 
 const USAGE: &str =
-    "usage: oe sc13d-text list [--zip data/sec/submissions.zip] | fetch | show <accession> | extract [--split dev|test] | score
-       oe sc13d-text audit-fetch | audit-show <accession> | audit-score | history [--threads N] [--limit N] | load";
+    "usage: oe sc13d-text list [--zip data/sec/submissions.zip] | fetch | show <accession> | extract [--rules e1|r2] [--split dev|test] | score [--rules e1|r2]
+       oe sc13d-text audit-fetch | audit-show <accession> | audit-score [--rules e1|r2] | history [--threads N] [--limit N] | load   (these take --version 1|2, default 2)";
 const GOLD: &str = "research/gold/sc13d_text.test.v1.tsv";
 
 pub fn sc13d_text(args: &[String]) -> Result<(), String> {
@@ -46,13 +46,15 @@ pub fn sc13d_text(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("extract") => {
-            let split = match args.get(1..).unwrap_or_default() {
+            let (rules, rest) = split_rules(&args[1..])?;
+            let split = match &rest[..] {
                 [] => "dev",
                 [flag, v] if flag == "--split" && (v == "dev" || v == "test") => v.as_str(),
                 _ => return Err(USAGE.into()),
             };
-            let rows = extract_split(split)?;
-            let path = Path::new(ROOT).join(format!("e1.{split}.tsv"));
+            let rows = extract_split_with(split, rules)?;
+            let tag = rules_tag(rules);
+            let path = Path::new(ROOT).join(format!("{tag}.{split}.tsv"));
             let mut out = String::from(
                 "accession\tsubject_cik\tevent_date\tlargest_percent\tlargest_shares\tpersons\titem4_group\titem4_span\n",
             );
@@ -64,7 +66,13 @@ pub fn sc13d_text(args: &[String]) -> Result<(), String> {
             eprintln!("{} filings -> {}", rows.len(), path.display());
             Ok(())
         }
-        Some("score") => score(),
+        Some("score") => {
+            let (rules, rest) = split_rules(&args[1..])?;
+            if !rest.is_empty() {
+                return Err(USAGE.into());
+            }
+            score(rules)
+        }
         Some(cmd) if crate::sc13dhistory::COMMANDS.contains(&cmd) => {
             crate::sc13dhistory::run(cmd, &args[1..])
         }
@@ -101,23 +109,56 @@ impl Extracted {
     }
 }
 
-fn extract_split(split: &str) -> Result<Vec<Extracted>, String> {
+/// `--rules e1|r2` (default e1) and the other arguments.
+fn split_rules(args: &[String]) -> Result<(oe_sched13::extract::Rules, Vec<String>), String> {
+    use oe_sched13::extract::Rules;
+    let mut rules = Rules::E1;
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--rules" {
+            rules = match it.next().map(String::as_str) {
+                Some("e1") => Rules::E1,
+                Some("r2") => Rules::R2,
+                _ => return Err("--rules takes e1 or r2".into()),
+            };
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    Ok((rules, rest))
+}
+
+fn rules_tag(rules: oe_sched13::extract::Rules) -> &'static str {
+    match rules {
+        oe_sched13::extract::Rules::E1 => "e1",
+        oe_sched13::extract::Rules::R2 => "r2",
+    }
+}
+
+fn extract_split_with(
+    split: &str,
+    rules: oe_sched13::extract::Rules,
+) -> Result<Vec<Extracted>, String> {
     let root = Path::new(ROOT);
     let sample = fs::read_to_string(root.join("sample.tsv"))
         .map_err(|e| format!("sample.tsv: {e} (run `oe sc13d-text fetch` first)"))?;
     let mut out = Vec::new();
     for line in sample.lines().skip(1) {
         let c: Vec<&str> = line.split('\t').collect();
-        if c.first() != Some(&split) {
-            continue;
+        if c.first() == Some(&split) {
+            out.push(extract_file_with(&root.join("docs"), c[3], rules)?);
         }
-        out.push(extract_file(&root.join("docs"), c[3])?);
     }
     Ok(out)
 }
 
-/// Runs E1 on `<docs>/<accession>.txt` (a complete submission file).
-pub(crate) fn extract_file(docs: &Path, acc: &str) -> Result<Extracted, String> {
+/// Runs a rule set on `<docs>/<accession>.txt`.
+pub(crate) fn extract_file_with(
+    docs: &Path,
+    acc: &str,
+    rules: oe_sched13::extract::Rules,
+) -> Result<Extracted, String> {
     let raw_path = docs.join(format!("{acc}.txt"));
     let raw = fs::read(&raw_path).map_err(|e| format!("{}: {e}", raw_path.display()))?;
     let filing = oe_sched13::text::read_submission(&String::from_utf8_lossy(&raw))
@@ -125,7 +166,7 @@ pub(crate) fn extract_file(docs: &Path, acc: &str) -> Result<Extracted, String> 
     Ok(Extracted {
         accession: acc.to_string(),
         subject_cik: filing.subject_cik,
-        fields: oe_sched13::extract::extract(&filing.body),
+        fields: oe_sched13::extract::extract_with(&filing.body, rules),
     })
 }
 
@@ -259,8 +300,8 @@ pub(crate) fn compare(gold_path: &str, rows: &[Extracted]) -> Result<Comparison,
     Ok((rows.len(), right, wrong))
 }
 
-fn score() -> Result<(), String> {
-    let rows = extract_split("test")?;
+fn score(rules: oe_sched13::extract::Rules) -> Result<(), String> {
+    let rows = extract_split_with("test", rules)?;
     let (n, right, wrong) = compare(GOLD, &rows)?;
     let mut md = format!("# `research.sc13d_text@1`: E1 (rules) on the test split\n\n{n} filings, gold `{GOLD}`.\n\n| Field | Gated | Right | Accuracy | Wilson 95% | Gate |\n| --- | --- | --- | --- | --- | --- |\n");
     let mut pass = true;
@@ -298,7 +339,17 @@ fn score() -> Result<(), String> {
     for w in &wrong {
         let _ = writeln!(md, "{w}");
     }
-    let path = Path::new(ROOT).join("score.e1.md");
+    let tag = rules_tag(rules);
+    if tag != "e1" {
+        md = md.replace(
+            "E1 (rules) on the test split",
+            &format!(
+                "rules {} on the test split (development material, not the pilot's gate)",
+                tag.to_uppercase()
+            ),
+        );
+    }
+    let path = Path::new(ROOT).join(format!("score.{tag}.md"));
     fs::write(&path, &md).map_err(|e| format!("{}: {e}", path.display()))?;
     print!("{md}");
     eprintln!("-> {}", path.display());

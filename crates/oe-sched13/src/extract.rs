@@ -59,10 +59,24 @@ pub struct TextFields {
     pub item4_group: &'static str,
 }
 
+/// The rule set: E1 (`research.sc13d_text@1`, frozen) or R2
+/// (`research.sc13d_history@2`: stricter item headings, the Item 4 heading
+/// that has an Item 5 after it, one-edit month names, split row-11 labels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rules {
+    E1,
+    R2,
+}
+
 /// Reads the E1 fields from a filing's plain-text body.
 pub fn extract(body: &str) -> TextFields {
+    extract_with(body, Rules::E1)
+}
+
+/// Reads the fields with the given rule set.
+pub fn extract_with(body: &str, rules: Rules) -> TextFields {
     let lines: Vec<&str> = body.split('\n').collect();
-    let cover_end = first_heading(&lines, '1').unwrap_or(lines.len());
+    let cover_end = first_heading(&lines, '1', rules).unwrap_or(lines.len());
     let cover = &lines[..cover_end];
 
     let pct_label = Pattern::new(r"percent(age)?\s*of\s*(the\s*)?(outstanding\s*)?(class|series)");
@@ -77,9 +91,9 @@ pub fn extract(body: &str) -> TextFields {
             persons += 1;
         }
         if let Some((_, end)) = pct_label.find(line) {
-            percents.extend(window_values(cover, i, &line[end..], Value::Percent));
+            percents.extend(window_values(cover, i, &line[end..], Value::Percent, rules));
         } else if let Some((_, end)) = amt_label.find(line) {
-            shares.extend(window_values(cover, i, &line[end..], Value::Shares));
+            shares.extend(window_values(cover, i, &line[end..], Value::Shares, rules));
         }
     }
     let max = |v: Vec<f64>| {
@@ -87,7 +101,7 @@ pub fn extract(body: &str) -> TextFields {
             .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))))
     };
 
-    let item4_span = item4_span(&lines);
+    let item4_span = item4_span(&lines, rules);
     let item4_text = item4_span.map(|(s, e)| {
         lines[s..e]
             .iter()
@@ -97,7 +111,7 @@ pub fn extract(body: &str) -> TextFields {
             .join(" ")
     });
     TextFields {
-        event_date: event_date(&lines),
+        event_date: event_date(&lines, rules),
         largest_percent: max(percents),
         largest_shares: max(shares),
         persons,
@@ -169,7 +183,7 @@ fn is_bare_row(line: &str) -> bool {
 
 /// Values stated for one label: the rest of its line, then up to four
 /// following non-empty lines until the next row.
-fn window_values(lines: &[&str], at: usize, rest: &str, kind: Value) -> Vec<f64> {
+fn window_values(lines: &[&str], at: usize, rest: &str, kind: Value, rules: Rules) -> Vec<f64> {
     let mut texts = vec![after_label(rest, kind)];
     let mut taken = 0;
     for line in lines.iter().skip(at + 1) {
@@ -187,6 +201,11 @@ fn window_values(lines: &[&str], at: usize, rest: &str, kind: Value) -> Vec<f64>
         if is_bare_row(t) {
             continue;
         }
+        // R2: "... | REPORTING PERSON | 15,474,934": read after the label.
+        let t = match (rules, kind) {
+            (Rules::R2, Value::Shares) => after_reporting_person(t),
+            _ => t,
+        };
         texts.push(t.to_string());
     }
     match kind {
@@ -303,9 +322,65 @@ fn leading_number(t: &str) -> Option<f64> {
     digits.parse().ok()
 }
 
+/// The text after the last "person(s)" of a line that holds "reporting
+/// person" (R2), else the whole line.
+fn after_reporting_person(t: &str) -> &str {
+    let lower = t.to_ascii_lowercase();
+    if !lower.contains("reporting person") {
+        return t;
+    }
+    match lower.rfind("person") {
+        Some(i) => {
+            let rest = &t[i + "person".len()..];
+            rest.strip_prefix(['s', 'S']).unwrap_or(rest)
+        }
+        None => t,
+    }
+}
+
 /// The line of the first heading `Item <n>` (`n` a single digit).
-fn first_heading(lines: &[&str], n: char) -> Option<usize> {
-    lines.iter().position(|l| heading_number(l) == Some(n))
+fn first_heading(lines: &[&str], n: char, rules: Rules) -> Option<usize> {
+    lines.iter().position(|l| heading(l, rules) == Some(n))
+}
+
+fn heading(line: &str, rules: Rules) -> Option<char> {
+    match rules {
+        Rules::E1 => heading_number(line),
+        Rules::R2 => heading_number_r2(line),
+    }
+}
+
+/// R2: `Item 4.`, `Items 4.`, `| ITEM 4: Purpose`, `Item No. 4`, but not
+/// `Item 4 above summarizes...` (a sentence: the next word is lower-case).
+fn heading_number_r2(line: &str) -> Option<char> {
+    let t = line.trim_start().trim_start_matches('|').trim_start();
+    let word = t.get(..5).map(str::to_ascii_lowercase)?;
+    let rest = if word == "items" {
+        &t[5..]
+    } else if word.starts_with("item") {
+        &t[4..]
+    } else {
+        return None;
+    };
+    let rest = rest.trim_start();
+    let rest = match rest.get(..3) {
+        Some(p) if p.eq_ignore_ascii_case("no.") => rest[3..].trim_start(),
+        _ => rest,
+    };
+    let mut chars = rest.chars();
+    let d = chars.next().filter(char::is_ascii_digit)?;
+    let after = chars.as_str();
+    if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let tail = after.trim_start_matches(|c: char| {
+        matches!(c, '.' | ':' | ')' | '|' | '-' | '\u{2013}' | '\u{2014}') || c.is_whitespace()
+    });
+    match tail.chars().next() {
+        None => Some(d),
+        Some(c) if c.is_uppercase() || c.is_ascii_digit() || c == '(' => Some(d),
+        _ => None,
+    }
 }
 
 /// `Item 4.`, `| ITEM 4:`, `Item No. 4` at the start of a line -> '4'.
@@ -327,7 +402,10 @@ fn heading_number(line: &str) -> Option<char> {
 
 /// From the last `Item 4` heading to the next `Item 5` heading (else the
 /// next `Item 6` or later heading).
-fn item4_span(lines: &[&str]) -> Option<(usize, usize)> {
+fn item4_span(lines: &[&str], rules: Rules) -> Option<(usize, usize)> {
+    if rules == Rules::R2 {
+        return item4_span_r2(lines);
+    }
     let start = lines.iter().rposition(|l| heading_number(l) == Some('4'))?;
     let after = |digits: &str| {
         lines
@@ -341,8 +419,36 @@ fn item4_span(lines: &[&str]) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+/// R2: the last Item 4 heading that has an Item 5 heading after it, to the
+/// first Item 5 heading after it; else the last Item 4 heading to the next
+/// Item 6..9 heading.
+fn item4_span_r2(lines: &[&str]) -> Option<(usize, usize)> {
+    let heads: Vec<(usize, char)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| heading_number_r2(l).map(|d| (i, d)))
+        .collect();
+    let next_after = |start: usize, digits: &str| {
+        heads
+            .iter()
+            .find(|(i, d)| *i > start && digits.contains(*d))
+            .map(|(i, _)| *i)
+    };
+    let fours: Vec<usize> = heads
+        .iter()
+        .filter(|(_, d)| *d == '4')
+        .map(|(i, _)| *i)
+        .collect();
+    if let Some(&start) = fours.iter().rev().find(|&&s| next_after(s, "5").is_some()) {
+        return Some((start, next_after(start, "5")?));
+    }
+    let start = *fours.last()?;
+    Some((start, next_after(start, "6789")?))
+}
+
 /// The date written next to the "(Date of Event ...)" caption.
-fn event_date(lines: &[&str]) -> Option<Date> {
+fn event_date(lines: &[&str], rules: Rules) -> Option<Date> {
+    let find_date = |s: &str| find_date_with(s, rules);
     let caption = Pattern::new(r"date\s*of\s*(the\s*)?event");
     let at = lines.iter().position(|l| caption.is_match(l))?;
     let line = lines[at];
@@ -411,9 +517,46 @@ fn number_of(token: &str) -> Option<u32> {
     t.parse().ok()
 }
 
+/// R2: a token of five or more letters one edit away from a full month name.
+fn month_near(token: &str) -> Option<u32> {
+    let t = token.trim_end_matches('.');
+    if t.len() < 5 || !t.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    MONTHS
+        .iter()
+        .position(|m| edit_distance_at_most_one(t, m))
+        .map(|i| i as u32 + 1)
+}
+
+fn edit_distance_at_most_one(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let prefix = short.iter().zip(long).take_while(|(x, y)| x == y).count();
+    if short.len() == long.len() {
+        short[prefix..].len() <= 1 || short[prefix + 1..] == long[prefix + 1..]
+    } else {
+        short[prefix..] == long[prefix + 1..]
+    }
+}
+
 /// The first date written in `s`: `June 2, 2015`, `2 June 2015`, `6/2/2015`,
 /// `2015-06-02`.
 pub fn find_date(s: &str) -> Option<Date> {
+    find_date_with(s, Rules::E1)
+}
+
+/// [`find_date`] with the given rule set (R2 also reads one-edit month names).
+pub fn find_date_with(s: &str, rules: Rules) -> Option<Date> {
+    let month_of = |t: &str| {
+        month_of(t).or_else(|| match rules {
+            Rules::R2 => month_near(t),
+            Rules::E1 => None,
+        })
+    };
     let lower = s.to_ascii_lowercase();
     let tokens: Vec<String> = lower
         .split(|c: char| c.is_whitespace() || c == ',' || c == '|' || c == '(' || c == ')')
@@ -527,5 +670,57 @@ Item 5. Interest in Securities of the Issuer
         assert_eq!(row_number("12.5%"), None);
         assert!(is_bare_row("(12)"));
         assert!(!is_bare_row("100%"));
+    }
+
+    #[test]
+    fn r2_reads_headings_spans_months_and_split_labels() {
+        assert_eq!(
+            heading_number_r2("Item 4. Purpose of Transaction"),
+            Some('4')
+        );
+        assert_eq!(heading_number_r2("Items 4. Purpose"), Some('4'));
+        assert_eq!(heading_number_r2("| ITEM 4: | (a)"), Some('4'));
+        assert_eq!(heading_number_r2("Item 4"), Some('4'));
+        assert_eq!(
+            heading_number_r2("Item 4 above summarizes the agreement."),
+            None
+        );
+        assert_eq!(heading_number_r2("Item 4 below describes"), None);
+        assert_eq!(heading_number_r2("Item 45. Other"), None);
+        let lines = [
+            "Item 3. Funds",
+            "Item 4 below describes the plan.",
+            "Item 4. Purpose of Transaction",
+            "The Reporting Persons may nominate directors.",
+            "Item 5. Interest",
+            "Item 6. Contracts",
+            "Item 4 above summarizes the agreement.",
+            "Item 7. Exhibits",
+        ];
+        assert_eq!(item4_span_r2(&lines), Some((2, 4)));
+        assert_eq!(item4_span(&lines, Rules::E1), Some((6, 7)));
+        assert_eq!(
+            find_date_with("Setember 28, 2018", Rules::R2),
+            Date::from_ymd(2018, 9, 28)
+        );
+        assert_eq!(find_date_with("Setember 28, 2018", Rules::E1), None);
+        assert_eq!(
+            find_date_with("match 5, 2020", Rules::R2),
+            Date::from_ymd(2020, 3, 5)
+        );
+        assert!(!edit_distance_at_most_one("august", "auger"));
+        assert_eq!(
+            after_reporting_person("REPORTING PERSON | 15,474,934"),
+            " | 15,474,934"
+        );
+        let body = "11 | AGGREGATE AMOUNT BENEFICIALLY OWNED BY EACH
+REPORTING PERSON | 15,474,934
+12 | CHECK BOX
+";
+        assert_eq!(
+            extract_with(body, Rules::R2).largest_shares,
+            Some(15_474_934.0)
+        );
+        assert_eq!(extract_with(body, Rules::E1).largest_shares, None);
     }
 }

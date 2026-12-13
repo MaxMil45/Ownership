@@ -1,7 +1,8 @@
-//! `oe sc13d-text audit-*|history|load`: the `research.sc13d_history@1` step
-//! (`research/specs/sc13d_history.v1.md`). The frozen extractor E1 is run on
-//! every 2015–2024 original `SC 13D`, and the result is loaded with checks
-//! C1–C4.
+//! `oe sc13d-text audit-*|history|load [--version 1|2]`: the
+//! `research.sc13d_history@N` steps (`research/specs/sc13d_history.vN.md`).
+//! A rules extractor (E1 for `@1`, R2 for `@2`) is run on every 2015–2024
+//! original `SC 13D`, and the result is loaded with checks C1–C4. Version 2 is
+//! the default.
 //!
 //! * `audit-fetch` draws the blind audit (30 readable filings outside the
 //!   pilot sample, ascending FNV-1a of `research.sc13d_history@1|<accession>`)
@@ -21,7 +22,8 @@
     allow(dead_code, unused_imports)
 )]
 
-use crate::sc13dtext::{compare, extract_file, read_list, Extracted, Listed, ROOT};
+use crate::sc13dtext::{compare, extract_file_with, read_list, wilson, Extracted, Listed, ROOT};
+use oe_sched13::extract::Rules;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -35,12 +37,117 @@ pub const COMMANDS: [&str; 5] = [
     "load",
 ];
 
-const STEP: &str = "research.sc13d_history@1";
-const EXTRACTOR: &str = "E1@research.sc13d_text.v1";
-const AUDIT_N: usize = 30;
-/// C4: each gated field right on at least this many of the 30 audit filings.
-const AUDIT_MIN_RIGHT: usize = 28;
-const AUDIT_GOLD: &str = "research/gold/sc13d_history.audit.v1.tsv";
+/// One version of the step: its audit, gold, rules, history file and gate.
+#[derive(Debug, Clone, Copy)]
+struct Version {
+    n: u8,
+    step: &'static str,
+    extractor: &'static str,
+    rules: Rules,
+    audit_n: usize,
+    audit_dir: &'static str,
+    gold: &'static str,
+    /// Earlier audits left out of this one's draw.
+    exclude: &'static [&'static str],
+    history: &'static str,
+    keep_raw: bool,
+    gate: Gate,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Gate {
+    /// Each gated field right on at least this many audit filings (`@1`).
+    MinRight(usize),
+    /// The pilot's gate: accuracy >= 0.95 (Item 4 group 0.90) and Wilson
+    /// lower bound >= 0.85 (Item 4 group 0.75) (`@2`).
+    Pilot,
+}
+
+const V1: Version = Version {
+    n: 1,
+    step: "research.sc13d_history@1",
+    extractor: "E1@research.sc13d_text.v1",
+    rules: Rules::E1,
+    audit_n: 30,
+    audit_dir: "audit",
+    gold: "research/gold/sc13d_history.audit.v1.tsv",
+    exclude: &[],
+    history: "history.tsv",
+    keep_raw: false,
+    gate: Gate::MinRight(28),
+};
+
+const V2: Version = Version {
+    n: 2,
+    step: "research.sc13d_history@2",
+    extractor: "R2@research.sc13d_history.v2",
+    rules: Rules::R2,
+    audit_n: 60,
+    audit_dir: "audit2",
+    gold: "research/gold/sc13d_history.audit.v2.tsv",
+    exclude: &["audit"],
+    history: "history.v2.tsv",
+    keep_raw: true,
+    gate: Gate::Pilot,
+};
+
+impl Gate {
+    fn passes(self, field: &str, k: usize, n: usize) -> bool {
+        match self {
+            Gate::MinRight(m) => k >= m,
+            Gate::Pilot => {
+                let item4 = field == "item4_group";
+                let (acc, lo) = if item4 { (0.90, 0.75) } else { (0.95, 0.85) };
+                n > 0 && k as f64 / n as f64 >= acc && wilson(k, n).0 >= lo
+            }
+        }
+    }
+    fn describe(self) -> String {
+        match self {
+            Gate::MinRight(m) => format!("each gated field right on >= {m}"),
+            Gate::Pilot => "each gated field accuracy >= 0.95 (Item 4 group 0.90) and Wilson 95% lower bound >= 0.85 (0.75)".into(),
+        }
+    }
+}
+
+/// `--version 1|2` (default 2) and the remaining arguments.
+fn version_of(args: &[String]) -> Result<(Version, Vec<String>), String> {
+    let mut v = V2;
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--version" {
+            v = match it.next().map(String::as_str) {
+                Some("1") => V1,
+                Some("2") => V2,
+                _ => return Err("--version takes 1 or 2".into()),
+            };
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    Ok((v, rest))
+}
+
+/// `--rules e1|r2` among the arguments, else the version's own.
+fn rules_of(args: &[String], v: Version) -> Result<Rules, String> {
+    match args.iter().position(|a| a == "--rules") {
+        None => Ok(v.rules),
+        Some(i) => match args.get(i + 1).map(String::as_str) {
+            Some("e1") => Ok(Rules::E1),
+            Some("r2") => Ok(Rules::R2),
+            _ => Err("--rules takes e1 or r2".into()),
+        },
+    }
+}
+
+fn rules_name(r: Rules) -> &'static str {
+    match r {
+        Rules::E1 => "e1",
+        Rules::R2 => "r2",
+    }
+}
+
 const GATED: [&str; 4] = ["largest_percent", "event_date", "fires", "item4_group"];
 /// The Item 4 text kept per filing, in characters.
 const ITEM4_MAX: usize = 20_000;
@@ -53,11 +160,13 @@ const MAX_EVENT_AGE_DAYS: i32 = 3_653;
 const HEADER: &str = "accession\tlisted_cik\tknown_on\taccepted_eastern\tstatus\tsubject_cik\tfiler_ciks\tevent_date\tevent_date_suspect\tlargest_percent\tlargest_shares\tpersons\titem4_group\traw_sha256\traw_bytes\titem4_text";
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    let (v, args) = version_of(args)?;
+    let args = &args[..];
     match cmd {
-        "audit-fetch" => audit_fetch(),
+        "audit-fetch" => audit_fetch(v),
         "audit-show" => {
             let acc = args.first().ok_or("audit-show needs an accession")?;
-            let path = audit_dir().join("text").join(format!("{acc}.txt"));
+            let path = audit_dir(v).join("text").join(format!("{acc}.txt"));
             let text = fs::read_to_string(&path).map_err(|e| {
                 format!(
                     "{}: {e} (run `oe sc13d-text audit-fetch` first)",
@@ -68,37 +177,60 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "audit-score" => {
-            let (md, pass) = audit_score()?;
+            let rules = rules_of(args, v)?;
+            let (md, pass) = audit_score(v, rules)?;
             print!("{md}");
-            println!("C4 {}", if pass { "passed" } else { "NOT passed" });
+            if rules == v.rules {
+                println!("C4 {}", if pass { "passed" } else { "NOT passed" });
+            } else {
+                println!(
+                    "(rules {} on the @{} audit: reported only, not a gate)",
+                    rules_name(rules),
+                    v.n
+                );
+            }
             Ok(())
         }
-        "history" => history(args),
-        "load" => load(),
+        "history" => history(v, args),
+        "load" => load(v),
         _ => unreachable!("dispatched only for COMMANDS"),
     }
 }
 
-fn audit_dir() -> PathBuf {
-    Path::new(ROOT).join("audit")
+fn audit_dir(v: Version) -> PathBuf {
+    Path::new(ROOT).join(v.audit_dir)
 }
 
-/// The population outside the pilot sample, in audit order.
-fn audit_order(listed: &[Listed]) -> Result<Vec<&Listed>, String> {
+/// The population outside the pilot sample and earlier audits, in audit order.
+fn audit_order(listed: &[Listed], v: Version) -> Result<Vec<&Listed>, String> {
     let sample = fs::read_to_string(Path::new(ROOT).join("sample.tsv"))
         .map_err(|e| format!("sample.tsv: {e} (the pilot's `oe sc13d-text fetch` writes it)"))?;
-    let pilot: HashSet<&str> = sample
+    let mut pilot: HashSet<String> = sample
         .lines()
         .skip(1)
-        .filter_map(|l| l.split('\t').nth(3))
+        .filter_map(|l| l.split('\t').nth(3).map(str::to_string))
         .collect();
+    for dir in v.exclude {
+        let path = Path::new(ROOT).join(dir).join("sample.tsv");
+        let text = fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "{}: {e} (an earlier audit this one leaves out)",
+                path.display()
+            )
+        })?;
+        pilot.extend(
+            text.lines()
+                .skip(1)
+                .filter_map(|l| l.split('\t').nth(2).map(str::to_string)),
+        );
+    }
     let mut rows: Vec<&Listed> = listed
         .iter()
         .filter(|r| !pilot.contains(r.accession.as_str()))
         .collect();
     rows.sort_by_key(|r| {
         (
-            oe_model::fnv1a_64(&format!("{STEP}|{}", r.accession)),
+            oe_model::fnv1a_64(&format!("{}|{}", v.step, r.accession)),
             r.accession.clone(),
         )
     });
@@ -125,9 +257,9 @@ fn archive_url(r: &Listed) -> String {
 }
 
 #[cfg(feature = "net")]
-fn audit_fetch() -> Result<(), String> {
+fn audit_fetch(v: Version) -> Result<(), String> {
     let listed = read_list()?;
-    let dir = audit_dir();
+    let dir = audit_dir(v);
     let (docs, texts) = (dir.join("docs"), dir.join("text"));
     for d in [&docs, &texts] {
         fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -135,8 +267,8 @@ fn audit_fetch() -> Result<(), String> {
     let client = oe_edgar::EdgarClient::from_env().map_err(|e| e.to_string())?;
     let mut out = String::from("status\trank\taccession\tcik\tknown_on\n");
     let mut taken = 0;
-    for (rank, r) in audit_order(&listed)?.into_iter().enumerate() {
-        if taken == AUDIT_N {
+    for (rank, r) in audit_order(&listed, v)?.into_iter().enumerate() {
+        if taken == v.audit_n {
             break;
         }
         let raw_path = docs.join(format!("{}.txt", r.accession));
@@ -172,13 +304,13 @@ fn audit_fetch() -> Result<(), String> {
 }
 
 #[cfg(not(feature = "net"))]
-fn audit_fetch() -> Result<(), String> {
+fn audit_fetch(_v: Version) -> Result<(), String> {
     Err("this build has no network support; rebuild with the default `net` feature".into())
 }
 
 /// The audit's readable accessions, in audit order.
-fn audit_accessions() -> Result<Vec<String>, String> {
-    let path = audit_dir().join("sample.tsv");
+fn audit_accessions(v: Version) -> Result<Vec<String>, String> {
+    let path = audit_dir(v).join("sample.tsv");
     let text = fs::read_to_string(&path).map_err(|e| {
         format!(
             "{}: {e} (run `oe sc13d-text audit-fetch` first)",
@@ -193,20 +325,25 @@ fn audit_accessions() -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Scores E1 on the audit (C4): the report and whether it passed.
-fn audit_score() -> Result<(String, bool), String> {
-    let accs = audit_accessions()?;
-    let docs = audit_dir().join("docs");
+/// Scores a rule set on a version's audit (C4 when it is the version's own
+/// rules): the report and whether it passed.
+fn audit_score(v: Version, rules: Rules) -> Result<(String, bool), String> {
+    let accs = audit_accessions(v)?;
+    let docs = audit_dir(v).join("docs");
     let rows: Vec<Extracted> = accs
         .iter()
-        .map(|a| extract_file(&docs, a))
+        .map(|a| extract_file_with(&docs, a, rules))
         .collect::<Result<_, _>>()?;
-    let (n, right, wrong) = compare(AUDIT_GOLD, &rows)?;
+    let (n, right, wrong) = compare(v.gold, &rows)?;
+    let name = rules_name(rules).to_ascii_uppercase();
     let mut md = format!(
-        "# `{STEP}` C4: E1 on the blind audit\n\n{n} filings, gold `{AUDIT_GOLD}`; pass = each gated field right on >= {AUDIT_MIN_RIGHT}/{AUDIT_N}.\n\n| Field | Gated | Right |\n| --- | --- | --- |\n"
+        "# `{}` C4: rules {name} on the blind audit\n\n{n} filings, gold `{}`; pass = {}.\n\n| Field | Gated | Right | Accuracy | Wilson 95% | Result |\n| --- | --- | --- | --- | --- | --- |\n",
+        v.step,
+        v.gold,
+        v.gate.describe()
     );
-    let mut pass = n == AUDIT_N;
-    for name in [
+    let mut pass = n == v.audit_n;
+    for field in [
         "largest_percent",
         "event_date",
         "fires",
@@ -215,25 +352,35 @@ fn audit_score() -> Result<(String, bool), String> {
         "persons",
         "subject_cik",
     ] {
-        let k = right.get(name).copied().unwrap_or(0);
-        let gated = GATED.contains(&name);
-        if gated {
-            pass &= k >= AUDIT_MIN_RIGHT;
-        }
+        let k = right.get(field).copied().unwrap_or(0);
+        let gated = GATED.contains(&field);
+        let (lo, hi) = wilson(k, n);
+        let result = if gated {
+            let ok = v.gate.passes(field, k, n);
+            pass &= ok;
+            if ok {
+                "pass"
+            } else {
+                "FAIL"
+            }
+        } else {
+            "reported"
+        };
         let _ = writeln!(
             md,
-            "| `{name}` | {} | {k}/{n} |",
-            if gated { "yes" } else { "no" }
+            "| `{field}` | {} | {k}/{n} | {:.3} | [{lo:.3}, {hi:.3}] | {result} |",
+            if gated { "yes" } else { "no" },
+            k as f64 / n.max(1) as f64
         );
     }
     let _ = writeln!(
         md,
-        "\n## Every wrong field\n\n| Accession | Field | Gold | E1 |\n| --- | --- | --- | --- |"
+        "\n## Every wrong field\n\n| Accession | Field | Gold | {name} |\n| --- | --- | --- | --- |"
     );
     for w in &wrong {
         let _ = writeln!(md, "{w}");
     }
-    let path = audit_dir().join("score.md");
+    let path = audit_dir(v).join(format!("score.{}.md", rules_name(rules)));
     fs::write(&path, &md).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((md, pass))
 }
@@ -264,7 +411,7 @@ fn cell<T: std::fmt::Display>(v: &Option<T>) -> String {
 }
 
 /// One `history.tsv` line for a listed filing.
-fn history_line(r: &Listed, raw: Option<&[u8]>) -> String {
+fn history_line(r: &Listed, raw: Option<&[u8]>, rules: Rules) -> String {
     let (status, filing) = match raw {
         None => ("missing", None),
         Some(b) => readable(b),
@@ -287,7 +434,7 @@ fn history_line(r: &Listed, raw: Option<&[u8]>) -> String {
     let (accepted, subject, filers) = filing.as_ref().map(header).unwrap_or_default();
     let mut fields = vec![String::new(); 8];
     if let (Some(f), "ok") = (&filing, status) {
-        let e = oe_sched13::extract::extract(&f.body);
+        let e = oe_sched13::extract::extract_with(&f.body, rules);
         let known: Option<oe_core::Date> = r.known_on.parse().ok();
         let suspect = match (e.event_date, known) {
             (Some(d), Some(k)) => d > k || d.days_until(k) > MAX_EVENT_AGE_DAYS,
@@ -331,25 +478,29 @@ fn history_line(r: &Listed, raw: Option<&[u8]>) -> String {
     )
 }
 
-fn history_path() -> PathBuf {
-    Path::new(ROOT).join("history.tsv")
+fn history_path(v: Version) -> PathBuf {
+    Path::new(ROOT).join(v.history)
 }
 
-/// The accessions already in `history.tsv`.
-fn history_done() -> Result<HashSet<String>, String> {
-    match fs::read_to_string(history_path()) {
+fn raw_dir() -> PathBuf {
+    Path::new(ROOT).join("raw")
+}
+
+/// The accessions already in the version's history file.
+fn history_done(v: Version) -> Result<HashSet<String>, String> {
+    match fs::read_to_string(history_path(v)) {
         Ok(t) => Ok(t
             .lines()
             .skip(1)
             .filter_map(|l| l.split('\t').next().map(str::to_string))
             .collect()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
-        Err(e) => Err(format!("{}: {e}", history_path().display())),
+        Err(e) => Err(format!("{}: {e}", history_path(v).display())),
     }
 }
 
 #[cfg(feature = "net")]
-fn history(args: &[String]) -> Result<(), String> {
+fn history(v: Version, args: &[String]) -> Result<(), String> {
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -368,13 +519,17 @@ fn history(args: &[String]) -> Result<(), String> {
         }
     }
     let listed = read_list()?;
-    let done = history_done()?;
+    let done = history_done(v)?;
     let todo: Vec<&Listed> = listed
         .iter()
         .filter(|r| !done.contains(&r.accession))
         .take(limit)
         .collect();
-    let path = history_path();
+    let path = history_path(v);
+    let raw_root = raw_dir();
+    if v.keep_raw {
+        fs::create_dir_all(&raw_root).map_err(|e| format!("{}: {e}", raw_root.display()))?;
+    }
     let new_file = !path.exists();
     let mut file = fs::OpenOptions::new()
         .create(true)
@@ -408,16 +563,46 @@ fn history(args: &[String]) -> Result<(), String> {
                 if write_error.lock().unwrap().is_some() {
                     break;
                 }
-                let raw = match fetch_bytes(&client, &archive_url(r)) {
-                    Ok(raw) => raw,
-                    Err(e) => {
-                        eprintln!("  {}: {e} (left for the next run)", r.accession);
-                        failed.fetch_add(1, Ordering::Relaxed);
-                        continue;
+                // A kept raw file (an earlier run of a version that keeps
+                // them) is read instead of downloading again.
+                let kept = raw_root.join(format!("{}.txt", r.accession));
+                let gone = raw_root.join(format!("{}.404", r.accession));
+                let raw = if v.keep_raw && kept.exists() {
+                    match fs::read(&kept) {
+                        Ok(b) => Some(b),
+                        Err(e) => {
+                            eprintln!("  {}: {e}", kept.display());
+                            failed.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                    }
+                } else if v.keep_raw && gone.exists() {
+                    None
+                } else {
+                    match fetch_bytes(&client, &archive_url(r)) {
+                        Ok(raw) => {
+                            bytes.fetch_add(raw.as_ref().map_or(0, Vec::len), Ordering::Relaxed);
+                            if v.keep_raw {
+                                let saved = match &raw {
+                                    Some(b) => fs::write(&kept, b),
+                                    None => fs::write(&gone, ""),
+                                };
+                                if let Err(e) = saved {
+                                    *write_error.lock().unwrap() =
+                                        Some(format!("{}: {e}", kept.display()));
+                                    break;
+                                }
+                            }
+                            raw
+                        }
+                        Err(e) => {
+                            eprintln!("  {}: {e} (left for the next run)", r.accession);
+                            failed.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
                     }
                 };
-                bytes.fetch_add(raw.as_ref().map_or(0, Vec::len), Ordering::Relaxed);
-                let line = history_line(r, raw.as_deref());
+                let line = history_line(r, raw.as_deref(), v.rules);
                 let mut f = file.lock().unwrap();
                 if let Err(e) = writeln!(f, "{line}") {
                     *write_error.lock().unwrap() = Some(format!("{}: {e}", path.display()));
@@ -456,7 +641,7 @@ fn history(args: &[String]) -> Result<(), String> {
 }
 
 #[cfg(not(feature = "net"))]
-fn history(_args: &[String]) -> Result<(), String> {
+fn history(_v: Version, _args: &[String]) -> Result<(), String> {
     Err("this build has no network support; rebuild with the default `net` feature".into())
 }
 
@@ -561,6 +746,7 @@ fn checks(rows: &[HistRow], population: usize) -> Vec<Check> {
 }
 
 fn checks_report(
+    v: Version,
     cs: &[Check],
     audit_pass: Option<bool>,
     statuses: &BTreeMap<String, usize>,
@@ -591,7 +777,9 @@ fn checks_report(
     all &= audit_pass == Some(true);
     let _ = writeln!(
         md,
-        "| C4 | blind audit, each gated field >= {AUDIT_MIN_RIGHT}/{AUDIT_N} | | | | {audit} |"
+        "| C4 | blind audit of {}: {} | | | | {audit} |",
+        v.audit_n,
+        v.gate.describe()
     );
     let s: Vec<String> = statuses.iter().map(|(k, v)| format!("{k} {v}")).collect();
     let _ = writeln!(
@@ -604,12 +792,12 @@ fn checks_report(
 }
 
 #[cfg(feature = "db")]
-fn load() -> Result<(), String> {
+fn load(v: Version) -> Result<(), String> {
     use oe_store::sc13d_text::{insert_text_filings, record_text_load, TextFilingRow};
-    let text = fs::read_to_string(history_path()).map_err(|e| {
+    let text = fs::read_to_string(history_path(v)).map_err(|e| {
         format!(
             "{}: {e} (run `oe sc13d-text history` first)",
-            history_path().display()
+            history_path(v).display()
         )
     })?;
     let rows = parse_history(&text);
@@ -643,20 +831,27 @@ fn load() -> Result<(), String> {
             })
         })
         .collect::<Result<_, String>>()?;
-    let audit = if Path::new(AUDIT_GOLD).exists() {
-        Some(audit_score()?.1)
+    let audit = if Path::new(v.gold).exists() {
+        Some(audit_score(v, v.rules)?.1)
     } else {
         None
     };
     let cs = checks(&rows, population);
-    let (md, accepted) = checks_report(&cs, audit, &statuses);
+    let (md, accepted) = checks_report(v, &cs, audit, &statuses);
     let url = std::env::var("DATABASE_URL").map_err(|_| "load needs DATABASE_URL".to_string())?;
     let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
     let inserted =
-        insert_text_filings(&mut client, &records, EXTRACTOR).map_err(|e| e.to_string())?;
-    record_text_load(&mut client, EXTRACTOR, population, inserted, &md, accepted)
-        .map_err(|e| e.to_string())?;
-    let path = Path::new(ROOT).join("history-checks.md");
+        insert_text_filings(&mut client, &records, v.extractor).map_err(|e| e.to_string())?;
+    record_text_load(
+        &mut client,
+        v.extractor,
+        population,
+        inserted,
+        &md,
+        accepted,
+    )
+    .map_err(|e| e.to_string())?;
+    let path = Path::new(ROOT).join(format!("history-checks.v{}.md", v.n));
     fs::write(&path, &md).map_err(|e| format!("{}: {e}", path.display()))?;
     print!("{md}");
     println!(
@@ -668,7 +863,7 @@ fn load() -> Result<(), String> {
 }
 
 #[cfg(not(feature = "db"))]
-fn load() -> Result<(), String> {
+fn load(_v: Version) -> Result<(), String> {
     Err("this build has no database support; rebuild with the default `db` feature".into())
 }
 
@@ -683,7 +878,7 @@ mod tests {
             cik: 77,
             known_on: "2015-01-05".into(),
         };
-        let missing = history_line(&r, None);
+        let missing = history_line(&r, None, Rules::E1);
         assert_eq!(
             missing.split('\t').count(),
             HEADER.split('\t').count(),
@@ -693,7 +888,7 @@ mod tests {
             "<SEC-HEADER>\nACCESSION NUMBER: 0000000000-15-000001\nCONFORMED SUBMISSION TYPE: SC 13D\nSUBJECT COMPANY:\nCENTRAL INDEX KEY: 0000000042\nFILED BY:\nCENTRAL INDEX KEY: 0000000077\n</SEC-HEADER>\n<DOCUMENT>\n<TYPE>SC 13D\n<TEXT>\nJanuary 2, 2015\n(Date of Event which Requires Filing of this Statement)\nPercent of class represented by amount in row (11): 6.1%\n{}\nItem 1. Security\nItem 4. Purpose of Transaction\nFor investment purposes.\nItem 5. Interest\n</TEXT>\n</DOCUMENT>\n",
             "x".repeat(MIN_TEXT)
         );
-        let line = history_line(&r, Some(body.as_bytes()));
+        let line = history_line(&r, Some(body.as_bytes()), Rules::E1);
         let c: Vec<&str> = line.split('\t').collect();
         assert_eq!(c.len(), HEADER.split('\t').count());
         assert_eq!(&c[4..10], ["ok", "42", "77", "2015-01-02", "false", "6.1"]);
@@ -707,7 +902,7 @@ mod tests {
         let cs = checks(&rows, 2);
         assert_eq!((cs[0].num, cs[0].den), (1, 2));
         assert!(cs[1..].iter().all(Check::pass));
-        let (md, accepted) = checks_report(&cs, Some(true), &BTreeMap::new());
+        let (md, accepted) = checks_report(V2, &cs, Some(true), &BTreeMap::new());
         assert!(!accepted, "{md}");
     }
 }
