@@ -33,6 +33,7 @@ pub mod mentions;
 pub mod model_distress;
 pub mod model_features;
 pub mod model_notice;
+pub mod model_sequences;
 pub mod models;
 pub mod notices;
 pub mod nport;

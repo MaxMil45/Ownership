@@ -4602,6 +4602,227 @@ fn round2_cross_filing_features_are_invariant_under_up_to_none() {
     s.finish();
 }
 
+/// `research.sequence_transformer@1`: a case's filing sequence holds only events known on or
+/// before its day, whatever is filed later (every source of the spec's token table).
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn filing_sequences_are_invariant_under_future_rows() {
+    use oe_store::model_sequences::{build_sequences, SeqCase, SeqTarget};
+
+    let mut s = Scratch::new("seqinvariance");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+
+    let add_filing = |c: &mut Client, acc: &str, form: &str, filer: i64, at: &str| {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+             VALUES ($1, $2, $3, $4::text::timestamptz, 'https://www.sec.gov/test', $1)
+             ON CONFLICT DO NOTHING",
+            &[&acc, &form, &filer, &at],
+        )
+        .unwrap();
+    };
+    let add_trade = |c: &mut Client,
+                     acc: &str,
+                     owner: i64,
+                     code: &str,
+                     ad: &str,
+                     shares: f64,
+                     day: &str,
+                     at: &str| {
+        c.execute(
+            "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+                                              transaction_date, known_at, code, shares, price_per_share,
+                                              acquired_disposed)
+             VALUES ($1, 0, 500, $2, false, $3::text::date, $4::text::timestamptz, $5, $6::float8, 20.0, $7)",
+            &[&acc, &owner, &day, &at, &code, &shares, &ad],
+        )
+        .unwrap();
+    };
+
+    // Before T = 2023-06-30.
+    add_filing(c, "f4-early", "4", 10, "2023-06-15T15:00:00-04:00");
+    add_trade(
+        c,
+        "f4-early",
+        10,
+        "P",
+        "A",
+        1000.0,
+        "2023-06-14",
+        "2023-06-15T15:00:00-04:00",
+    );
+    c.execute(
+        "INSERT INTO issuer_filing_item (issuer_cik, known_on, form, accession, item)
+         VALUES (500, DATE '2023-06-20', '8-K', '8k-early', '2.02'),
+                (500, DATE '2023-06-20', '8-K', '8k-early', '9.01'),
+                (500, DATE '2023-06-05', 'NT 10-Q', 'nt-early', '')",
+        &[],
+    )
+    .unwrap();
+    add_filing(
+        c,
+        "proxy-early",
+        "PREC14A",
+        777,
+        "2023-06-10T15:00:00-04:00",
+    );
+    c.execute(
+        "INSERT INTO contest_filing (accession, form, subject_cik, subject_name)
+         VALUES ('proxy-early', 'PREC14A', 500, 'Alpha Corp')",
+        &[],
+    )
+    .unwrap();
+    // Schedule 13D: one text row (the version-2 rules), one with another extractor (never
+    // read), one structured filing.
+    c.execute(
+        "INSERT INTO schedule13_text_filing (accession, listed_cik, known_on, status, subject_cik, item4_group, extractor)
+         VALUES ('13d-text', 600, DATE '2023-05-01', 'ok', 500, 'engagement', 'R2@research.sc13d_history.v2'),
+                ('13d-text-e1', 600, DATE '2023-05-02', 'ok', 500, 'engagement', 'E1@research.sc13d_text.v1')",
+        &[],
+    )
+    .unwrap();
+    add_filing(
+        c,
+        "13d-xml",
+        "SCHEDULE 13D",
+        600,
+        "2023-05-10T15:00:00-04:00",
+    );
+    c.execute(
+        "INSERT INTO schedule13_filing (accession, submission_type, schedule, issuer_cik, issuer_name, class_title, rules, purpose_of_transaction)
+         VALUES ('13d-xml', 'SCHEDULE 13D', 'D', 500, 'Alpha Corp', 'Common', ARRAY[]::text[],
+                 'The reporting person intends to seek board representation and to engage with management.')",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "n144-early", "144", 10, "2023-06-20T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships, plan_adoption_dates)
+         VALUES ('n144-early', 500, 'Alpha Corp', 'Seller Ten', ARRAY['Officer']::text[], ARRAY[]::date[])",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "i408-early", "10-Q", 500, "2023-06-25T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO trading_arrangement (accession, position, registrant_cik, rule_10b5_1_adopted,
+                                          rule_10b5_1_terminated, non_rule_adopted, non_rule_terminated)
+         VALUES ('i408-early', 0, 500, true, false, false, false)",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "end-marker", "4", 999, "2024-07-15T15:00:00-04:00");
+
+    let case = |day: &str, issuer: i64| SeqCase {
+        case_ref: format!("{issuer}|{day}"),
+        issuer_cik: issuer,
+        known_on: day.to_string(),
+    };
+    let cases = vec![case("2023-06-30", 500), case("2023-06-30", 501)];
+    let before_nb = build_sequences(c, SeqTarget::NextBuyer, &cases).unwrap();
+    let before_sfn = build_sequences(c, SeqTarget::SaleFollowsNotice, &cases).unwrap();
+    let kinds =
+        |v: &Vec<oe_store::model_sequences::SeqToken>| v.iter().map(|t| t.kind).collect::<Vec<_>>();
+    // Oldest first: 13D text (05-01), 13D xml (05-10), NT (06-05), contest (06-10), buy (06-15), 8-K (06-20).
+    assert_eq!(kinds(&before_nb[0]), vec![6, 6, 4, 5, 1, 3]);
+    // The notice target adds the Form 144 (06-20, after the 8-K) and the Item 408 (06-25).
+    assert_eq!(kinds(&before_sfn[0]), vec![6, 6, 4, 5, 1, 3, 7, 8]);
+    assert_eq!(before_nb[0][5].sub, (1 << 3) | (1 << 14));
+    assert_eq!(before_nb[0].last().unwrap().age, 10);
+    assert!(before_nb[1].is_empty(), "another issuer has no tokens");
+
+    // After T: every source, an amendment of the early buy, a later sale.
+    add_filing(c, "f4a-late", "4/A", 10, "2023-07-02T15:00:00-04:00");
+    add_trade(
+        c,
+        "f4a-late",
+        10,
+        "P",
+        "A",
+        7777.0,
+        "2023-06-14",
+        "2023-07-02T15:00:00-04:00",
+    );
+    add_filing(c, "f4-late-sell", "4", 12, "2023-07-04T15:00:00-04:00");
+    add_trade(
+        c,
+        "f4-late-sell",
+        12,
+        "S",
+        "D",
+        50000.0,
+        "2023-07-03",
+        "2023-07-04T15:00:00-04:00",
+    );
+    c.execute(
+        "INSERT INTO issuer_filing_item (issuer_cik, known_on, form, accession, item)
+         VALUES (500, DATE '2023-07-05', '8-K', '8k-late', '5.02'),
+                (500, DATE '2023-07-06', 'NT 10-K', 'nt-late', '')",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "proxy-late", "PREC14A", 777, "2023-07-08T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO contest_filing (accession, form, subject_cik, subject_name)
+         VALUES ('proxy-late', 'PREC14A', 500, 'Alpha Corp')",
+        &[],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO schedule13_text_filing (accession, listed_cik, known_on, status, subject_cik, item4_group, extractor)
+         VALUES ('13d-text-late', 600, DATE '2023-07-09', 'ok', 500, 'deal_or_placement', 'R2@research.sc13d_history.v2')",
+        &[],
+    )
+    .unwrap();
+    add_filing(
+        c,
+        "13d-xml-late",
+        "SCHEDULE 13D",
+        600,
+        "2023-07-10T15:00:00-04:00",
+    );
+    c.execute(
+        "INSERT INTO schedule13_filing (accession, submission_type, schedule, issuer_cik, issuer_name, class_title, rules)
+         VALUES ('13d-xml-late', 'SCHEDULE 13D', 'D', 500, 'Alpha Corp', 'Common', ARRAY[]::text[])",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "n144-late", "144", 11, "2023-07-09T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships, plan_adoption_dates)
+         VALUES ('n144-late', 500, 'Alpha Corp', 'Other Seller', ARRAY['Director']::text[], ARRAY[]::date[])",
+        &[],
+    )
+    .unwrap();
+    add_filing(c, "i408-late", "10-Q", 500, "2023-07-12T15:00:00-04:00");
+    c.execute(
+        "INSERT INTO trading_arrangement (accession, position, registrant_cik, rule_10b5_1_adopted,
+                                          rule_10b5_1_terminated, non_rule_adopted, non_rule_terminated)
+         VALUES ('i408-late', 0, 500, false, true, false, false)",
+        &[],
+    )
+    .unwrap();
+
+    assert_eq!(
+        before_nb,
+        build_sequences(c, SeqTarget::NextBuyer, &cases).unwrap(),
+        "next_buyer sequences leaked future rows"
+    );
+    assert_eq!(
+        before_sfn,
+        build_sequences(c, SeqTarget::SaleFollowsNotice, &cases).unwrap(),
+        "sale_follows_notice sequences leaked future rows"
+    );
+    // The test is not vacuous: a later case does see them.
+    let later = vec![case("2023-07-31", 500)];
+    let seen = build_sequences(c, SeqTarget::SaleFollowsNotice, &later).unwrap();
+    assert!(
+        seen[0].len() > before_sfn[0].len() + 6,
+        "later case sees the new rows"
+    );
+    s.finish();
+}
+
 /// Finding #19: verify `scan_bulk` and `scan_targeted` in `f13_position_changes`
 /// produce identical events on the same periods.
 #[test]

@@ -23,13 +23,14 @@ use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 const USAGE: &str =
-    "usage: oe model-export <name>... | --all | --round2 | --freeze [--out data/research/exports]";
+    "usage: oe model-export <name>... | --all | --round2 | --freeze | --sequences <round2 folder> [--out data/research/exports]";
 
 pub fn model_export(args: &[String]) -> Result<(), String> {
     let mut names: Vec<String> = Vec::new();
     let mut all = false;
     let mut round2 = false;
     let mut freeze = false;
+    let mut sequences: Option<PathBuf> = None;
     let mut out_root: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -37,10 +38,15 @@ pub fn model_export(args: &[String]) -> Result<(), String> {
             "--all" => all = true,
             "--round2" => round2 = true,
             "--freeze" => freeze = true,
+            "--sequences" => sequences = Some(folder(&mut it, "--sequences")?),
             "--out" => out_root = Some(folder(&mut it, "--out")?),
             s if s.starts_with('-') => return Err(format!("unknown option {s:?} ({USAGE})")),
             s => names.push(s.to_string()),
         }
+    }
+    if let Some(dir) = sequences {
+        let root = out_root.unwrap_or_else(|| PathBuf::from("data/research/exports_seq"));
+        return crate::seqexport::export_sequences(&dir, &root);
     }
     if freeze {
         let root = out_root.unwrap_or_else(|| PathBuf::from("data/research/exports_freeze"));

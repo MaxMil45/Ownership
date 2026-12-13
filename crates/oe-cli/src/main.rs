@@ -50,6 +50,7 @@ mod sc13dtext;
 mod scorecardcmd;
 #[cfg(feature = "db")]
 mod seccompanies;
+mod seqexport;
 #[cfg(feature = "db")]
 mod serve;
 #[cfg(feature = "db")]
