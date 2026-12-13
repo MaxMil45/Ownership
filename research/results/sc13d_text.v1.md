@@ -58,3 +58,7 @@ The spec asks the maintainer to spot-check at least 15 test gold rows. At the ma
 **Result: 18 of 18 rows are right.** One first reading differed (`0000921895-23-002462`, a 10-person cover): it read 8.5% and 8,974,245 from the first five rows only; the remaining rows show 16.5% and 17,437,375, which is what the gold says. That was a reading slip, not a gold error. No gold row was changed and the pilot score stands.
 
 **This does not replace the independent check.** The same author wrote the gold, the extractor and this re-read, so it can only catch slips, not a shared misunderstanding of a form. The maintainer's own spot check of at least 15 rows remains open and is still owed.
+
+### Second pass, same day: the other 32 rows
+
+The remaining 32 test filings were then re-read the same way (cover pages and Item 4 first, gold opened afterwards). **All 32 match the gold on every field: 0 differences.** With the first 18, all 50 test gold rows have now been re-read: 50 of 50 right after the one reading slip above. It is still the same author re-reading, so the independent maintainer spot check is still open; it can now be done on any 15 rows.
