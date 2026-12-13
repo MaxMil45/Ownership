@@ -852,8 +852,8 @@ export interface OwnershipChangesResponse {
 
 export const getOwnershipChanges = (cik: number, families: boolean, signal?: AbortSignal) =>
   request<OwnershipChangesResponse>(`/holdings/changes?cik=${cik}${families ? "&families=1" : ""}`, { signal });
-export const getHolderView = (cik: number, signal?: AbortSignal) =>
-  request<HolderViewResponse>(`/holders?cik=${cik}&limit=30`, { signal });
+export const getHolderView = (cik: number, signal?: AbortSignal, limit = 30) =>
+  request<HolderViewResponse>(`/holders?cik=${cik}&limit=${limit}`, { signal });
 export const getFundHoldings = (cik: number, signal?: AbortSignal) =>
   request<FundHoldingsResponse>(`/holdings/fund?cik=${cik}&limit=200`, { signal });
 export const getFamily = (cik: number, issuer?: number, signal?: AbortSignal) =>

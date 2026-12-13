@@ -13,6 +13,7 @@ import { CompanyFunds } from "../FundsHolding";
 import { AsOfPanel } from "../AsOfPanel";
 import { HolderView } from "../HolderView";
 import { OwnershipOverTime } from "../OwnershipOverTime";
+import { OwnershipMap } from "../OwnershipMap";
 import { count, daysBefore, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
 import { ExternalLink, Loaded, ReceiptLink } from "../ui";
@@ -253,6 +254,10 @@ export function Company({ route }: { route: Route }) {
                 funds such as ETF trusts have no insiders reporting to the SEC. What funds hold of it, and its events if
                 any, are in Holders &amp; Funds and Events &amp; Congress.
               </div>
+            )}
+
+            {(tab === "overview" || tab === "holders" || tab === "all") && (
+              <OwnershipMap cik={c.cik} name={c.name} ticker={c.ticker} />
             )}
 
             {showOverview && c.filings > 0 && (
