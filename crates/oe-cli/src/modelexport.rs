@@ -181,7 +181,10 @@ fn export_round2(names: &[String], out_root: &Path) -> Result<(), String> {
 
 fn export_freeze(names: &[String], out_root: &Path) -> Result<(), String> {
     let defs: Vec<&'static oe_store::FrozenModelDef> = if names.is_empty() {
-        FROZEN_MODELS.iter().collect()
+        FROZEN_MODELS
+            .iter()
+            .filter(|m| m.retired.is_none())
+            .collect()
     } else {
         names
             .iter()

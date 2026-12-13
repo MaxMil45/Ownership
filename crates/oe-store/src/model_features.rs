@@ -1221,6 +1221,16 @@ pub fn extract_round2_dataset(
 const NEXT_BUYER_V2_SPEC: &str = include_str!("../../../models/specs/insider.next_buyer.v2.md");
 const SALE_FOLLOWS_NOTICE_V3_SPEC: &str =
     include_str!("../../../models/specs/insider.sale_follows_notice.v3.md");
+const NEXT_BUYER_V3_SPEC: &str = include_str!("../../../models/specs/insider.next_buyer.v3.md");
+const SALE_FOLLOWS_NOTICE_V4_SPEC: &str =
+    include_str!("../../../models/specs/insider.sale_follows_notice.v4.md");
+const NEXT_BUYER_V3_FREEZE: &str =
+    include_str!("../../../models/frozen/insider.next_buyer.v3.freeze");
+const SALE_FOLLOWS_NOTICE_V4_FREEZE: &str =
+    include_str!("../../../models/frozen/insider.sale_follows_notice.v4.freeze");
+
+/// Why `@2`/`@3` were retired without a look (`models/method.v4.md`, "Why").
+const RETIRED_FORWARD_CHECK: &str = "retired without a lockbox look: window started before the freeze, predictions not logged, no completeness lag (models/method.v4.md)";
 
 pub const NB_V2_BASE_NAMES: &[&str] = &[
     "prior_90d_other_buyers",
@@ -1311,6 +1321,16 @@ pub struct FrozenModelDef {
     pub default_artifact_path: &'static str,
     pub base_names: &'static [&'static str],
     pub full_names: &'static [&'static str],
+    /// `Some(reason)`: kept for its record only; never logged or opened.
+    pub retired: Option<&'static str>,
+    /// `model_method@4` committed freeze registration (`None` before `@4`).
+    pub registration: Option<&'static str>,
+    /// Days after `known_on` by which a prediction must be logged (§3.2).
+    pub log_deadline_days: i32,
+    /// Completeness lag `L` added to the horizon before a label counts (§3.3).
+    pub completeness_lag_days: i32,
+    /// Form types that must appear on every business day of the window (§3.3).
+    pub coverage_forms: &'static [&'static [&'static str]],
 }
 
 impl FrozenModelDef {
@@ -1342,6 +1362,11 @@ pub const FROZEN_MODELS: &[FrozenModelDef] = &[
         default_artifact_path: "data/models/frozen/insider.next_buyer.v2.artifact",
         base_names: NB_V2_BASE_NAMES,
         full_names: NB_V2_FULL_NAMES,
+        retired: Some(RETIRED_FORWARD_CHECK),
+        registration: None,
+        log_deadline_days: 0,
+        completeness_lag_days: 0,
+        coverage_forms: &[],
     },
     FrozenModelDef {
         name: "insider.sale_follows_notice",
@@ -1361,6 +1386,59 @@ pub const FROZEN_MODELS: &[FrozenModelDef] = &[
         default_artifact_path: "data/models/frozen/insider.sale_follows_notice.v3.artifact",
         base_names: SFN_V3_BASE_NAMES,
         full_names: SFN_V3_FULL_NAMES,
+        retired: Some(RETIRED_FORWARD_CHECK),
+        registration: None,
+        log_deadline_days: 0,
+        completeness_lag_days: 0,
+        coverage_forms: &[],
+    },
+    FrozenModelDef {
+        name: "insider.next_buyer",
+        version: 3,
+        target: Round2Target::NextBuyer,
+        arm: "r2_filings",
+        method: crate::models::MODEL_METHOD_V4,
+        spec: NEXT_BUYER_V3_SPEC,
+        horizon_days: 30,
+        embargo_days: 30,
+        lockbox_start: "2027-01-01",
+        lockbox_end: "2027-12-31",
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        max_ece: 0.02,
+        max_abs_cox_intercept: 0.20,
+        default_artifact_path: "data/models/frozen/insider.next_buyer.v3.artifact",
+        base_names: NB_V2_BASE_NAMES,
+        full_names: NB_V2_FULL_NAMES,
+        retired: None,
+        registration: Some(NEXT_BUYER_V3_FREEZE),
+        log_deadline_days: 14,
+        completeness_lag_days: 14,
+        coverage_forms: &[&["4"]],
+    },
+    FrozenModelDef {
+        name: "insider.sale_follows_notice",
+        version: 4,
+        target: Round2Target::SaleFollowsNotice,
+        arm: "r2_filings",
+        method: crate::models::MODEL_METHOD_V4,
+        spec: SALE_FOLLOWS_NOTICE_V4_SPEC,
+        horizon_days: 30,
+        embargo_days: 30,
+        lockbox_start: "2027-01-01",
+        lockbox_end: "2027-12-31",
+        pass_min_skill: 0.02,
+        kill_below_skill: 0.01,
+        max_ece: 0.02,
+        max_abs_cox_intercept: 0.20,
+        default_artifact_path: "data/models/frozen/insider.sale_follows_notice.v4.artifact",
+        base_names: SFN_V3_BASE_NAMES,
+        full_names: SFN_V3_FULL_NAMES,
+        retired: None,
+        registration: Some(SALE_FOLLOWS_NOTICE_V4_FREEZE),
+        log_deadline_days: 14,
+        completeness_lag_days: 14,
+        coverage_forms: &[&["4"], &["144"]],
     },
 ];
 
@@ -1451,9 +1529,16 @@ pub fn extract_frozen_model_dataset(
 
     let mut rows = Vec::with_capacity(raw.rows.len());
     for r in raw.rows {
-        let resolved =
+        // Training needs the label window closed; a forward label also waits
+        // the completeness lag (`model_method@4` §3.3; 0 before `@4`).
+        let window_closed =
             oe_model::add_days_ymd(&r.known_on, def.horizon_days).as_str() <= ledger_end.as_str();
-        if !include_lockbox_and_later && (!resolved || r.known_on.as_str() > train_cutoff.as_str())
+        let resolved =
+            oe_model::add_days_ymd(&r.known_on, def.horizon_days + def.completeness_lag_days)
+                .as_str()
+                <= ledger_end.as_str();
+        if !include_lockbox_and_later
+            && (!window_closed || r.known_on.as_str() > train_cutoff.as_str())
         {
             continue;
         }

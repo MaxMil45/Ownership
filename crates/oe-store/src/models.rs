@@ -28,6 +28,8 @@ pub const MODEL_METHOD_V2_SPEC: &str = include_str!("../../../models/method.v2.m
 /// Frozen tree ensemble with Purged Blocked K-Fold Ensemble calibration (`models/method.v3.md`).
 pub const MODEL_METHOD_V3: &str = "model_method@3";
 pub const MODEL_METHOD_V3_SPEC: &str = include_str!("../../../models/method.v3.md");
+pub const MODEL_METHOD_V4: &str = "model_method@4";
+pub const MODEL_METHOD_V4_SPEC: &str = include_str!("../../../models/method.v4.md");
 
 /// The text of a model method by its id.
 pub fn model_method_spec(method: &str) -> Option<&'static str> {
@@ -35,6 +37,7 @@ pub fn model_method_spec(method: &str) -> Option<&'static str> {
         MODEL_METHOD => Some(MODEL_METHOD_SPEC),
         MODEL_METHOD_V2 => Some(MODEL_METHOD_V2_SPEC),
         MODEL_METHOD_V3 => Some(MODEL_METHOD_V3_SPEC),
+        MODEL_METHOD_V4 => Some(MODEL_METHOD_V4_SPEC),
         _ => None,
     }
 }

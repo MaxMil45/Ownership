@@ -99,7 +99,8 @@ fn migrate_is_idempotent() {
             "0034_outcome_build",
             "0035_link_override",
             "0036_distress_inputs",
-            "0037_eight_k_document"
+            "0037_eight_k_document",
+            "0038_forward_prediction"
         ]
     );
     assert!(
@@ -5179,5 +5180,70 @@ fn filing_view_shows_rows_amendments_and_citing_events() {
     assert!(oe_store::filing_view(c, "0000000010-26-000099")
         .unwrap()
         .is_none());
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn forward_prediction_log_is_append_only_and_chained() {
+    use oe_store::{append_forward_predictions, forward_log, NewPrediction};
+    let mut s = Scratch::new("forward_log");
+    migrate(&mut s.client).unwrap();
+    let case = |r: &str, p: f64| NewPrediction {
+        case_ref: r.to_string(),
+        known_on: "2027-01-04".into(),
+        issuer_cik: 7,
+        month: "2027-01".into(),
+        base_features: oe_model::encode_features(&[1.0, f64::NAN]),
+        full_features: oe_model::encode_features(&[1.0, f64::NAN, 0.1]),
+        p_base: p / 2.0,
+        p_full: p,
+    };
+    let sha = "ab".repeat(32);
+    let added = append_forward_predictions(
+        &mut s.client,
+        "m@1",
+        &sha,
+        &[case("a", 0.3), case("b", 0.4), case("a", 0.9)],
+    )
+    .unwrap();
+    assert_eq!(added, 2, "a duplicate in one call is logged once");
+    // A later call keeps the first prediction of a case and continues the chain.
+    let added = append_forward_predictions(
+        &mut s.client,
+        "m@1",
+        &sha,
+        &[case("a", 0.8), case("c", 0.5)],
+    )
+    .unwrap();
+    assert_eq!(added, 1);
+    append_forward_predictions(&mut s.client, "other@1", &sha, &[case("a", 0.1)]).unwrap();
+
+    let log = forward_log(&mut s.client, "m@1").unwrap();
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[0].row.p_full, 0.3);
+    assert!(oe_model::decode_features(&log[0].row.full_features).unwrap()[1].is_nan());
+    assert_eq!(log[0].logged_on.len(), 10);
+    let (n, head) = oe_model::verify_chain(
+        log.iter()
+            .map(|p| (&p.row, p.prev_hash.as_str(), p.row_hash.as_str())),
+    )
+    .unwrap();
+    assert_eq!((n, head.as_str()), (3, log[2].row_hash.as_str()));
+
+    for sql in [
+        "UPDATE forward_prediction SET p_full = 0.99 WHERE case_ref = 'a'",
+        "DELETE FROM forward_prediction WHERE case_ref = 'a'",
+        "TRUNCATE forward_prediction",
+    ] {
+        assert!(
+            s.client.batch_execute(sql).is_err(),
+            "{sql} must be refused"
+        );
+    }
+    assert_eq!(
+        forward_log(&mut s.client, "m@1").unwrap()[0].row.p_full,
+        0.3
+    );
     s.finish();
 }

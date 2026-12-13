@@ -8,6 +8,7 @@
 //! embargoed expanding walk-forward validation, and live scorecard decay checks.
 
 pub mod calibrate;
+pub mod forward;
 pub mod logistic;
 pub mod metrics;
 pub mod tree;
@@ -16,6 +17,10 @@ pub mod walkforward;
 pub use calibrate::{
     beta_binomial_shrink, normal_normal_shrink, CalibrationKind, Calibrator, IsotonicBlock,
     IsotonicCalibrator, PlattCalibrator, ISOTONIC_MIN_CASES,
+};
+pub use forward::{
+    decode_features, encode_features, log_coverage_ok, logged_in_time, missing_business_days,
+    us_federal_holidays, verify_chain, FreezeRegistration, LogRow, CHAIN_GENESIS,
 };
 pub use logistic::{
     fit_logistic, fit_logistic_fixed, logit, sigmoid, LogisticModel, SignConstraint,

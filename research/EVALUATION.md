@@ -74,7 +74,8 @@ The project's guardrails — pre-registration before code, single-look lockboxes
 
 ## What results still need to be produced (Prioritized Roadmap)
 
-1. **Forward confirmation — FROZEN & ACCUMULATING (2026-12-12, awaiting `2027-11-30` resolution):**
+1. **Forward confirmation v2 — REGISTERED (2026-12-13, `model_method@4`, ADR 0016 addendum 5):** the v1 check below was invalid (window before the freeze, no prediction log, no completeness lag, early-open route) and is retired without a look. `insider.next_buyer@3` and `insider.sale_follows_notice@4` (same features) were frozen and registered 2026-12-13 for `2027-01-01..2027-12-31`; predictions are logged once in an append-only hash-chained table; the window opens once when the ledger reaches `2028-02-13`.
+   *Superseded v1 (2026-12-12):*
    - Versioned, checksummed `oe.tree_ensemble.v1` schema + std-only Rust scorer in `oe-model` (`crates/oe-model/src/tree.rs`) verified to `< 1e-12` on fixed Python/Rust score fixtures (numeric, `NaN`, `Zero`, `None`, categorical, isotonic calibration) and a separate exact TreeSHAP parity fixture (`crates/oe-model/tests/tree_parity.rs`).
    - Pre-registered `models/method.v3.md`, `models/specs/insider.next_buyer.v2.md` (25 pure-SEC `r2_filings` features), and `models/specs/insider.sale_follows_notice.v3.md` (22 pure-SEC `r2_filings` features); both frozen locally (`trained_through=2026-09-01`) and verified live via zero-peeking `oe model-scorecard` (`next_buyer@2`: 2,659 cases; `sale_follows_notice@3`: 3,987 cases as of `2026-12-04`; early-open guard blocks accidental peeking before `2027-11-30`).
 2. **Round 3 — Staged GPU-native SEC research (Colab L4/A100, `196.32` units remaining):**

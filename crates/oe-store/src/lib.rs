@@ -22,6 +22,7 @@ pub mod events;
 pub mod f13;
 pub mod f13_events;
 pub mod filing_view;
+pub mod forward;
 pub mod gate3;
 pub mod holders;
 pub mod house;
@@ -95,6 +96,10 @@ pub use f13_events::{
 pub use filing_view::{
     filing_view, is_accession, AmendmentRef, EventRef, FilingLine, FilingOwner, FilingView, Section,
 };
+pub use forward::{
+    append_forward_predictions, filing_days, filing_items_through, forward_log, NewPrediction,
+    StoredPrediction,
+};
 pub use gate3::{gate3_coverage, gate3_sample, Gate3Coverage, Gate3Line};
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
@@ -123,7 +128,8 @@ pub use models::{
     model_method_spec, model_run_detail, record_frozen_lockbox_run, run_model, ModelDataset,
     ModelDef, ModelSource, RawInsiderEvent, RunDiagnostics, StoredModelRun, StoredModelScore,
     TimedInvestorLink, Track1Dataset, MODELS, MODEL_METHOD, MODEL_METHOD_SPEC, MODEL_METHOD_V2,
-    MODEL_METHOD_V2_SPEC, MODEL_METHOD_V3, MODEL_METHOD_V3_SPEC,
+    MODEL_METHOD_V2_SPEC, MODEL_METHOD_V3, MODEL_METHOD_V3_SPEC, MODEL_METHOD_V4,
+    MODEL_METHOD_V4_SPEC,
 };
 pub use notices::{investor_notices, Form144Class, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{

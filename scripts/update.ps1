@@ -241,6 +241,12 @@ try {
     Say "measuring what happened after events and trades (when prices are imported)"
     & $oe outcomes-build
     Check-DbStep "outcomes-build"
+    # model_method@4: log each new forward case's frozen prediction once (no labels
+    # read). A case only counts if logged within 14 days of its filing, so run
+    # this script at least once a week during the 2027 window.
+    Say "logging forward-check predictions"
+    & $oe model-scorecard --all
+    Check-DbStep "model-scorecard"
 
     # The rebuilds above analyze the tables they refill; this last pass also sets
     # the visibility maps after the day's loads (the first one, after db-load,

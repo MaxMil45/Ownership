@@ -14,7 +14,8 @@ Research estimates answer narrow, calibrated probability questions about what fo
 4. **Local-only display:** A passing Track 1 model may appear as one local line on a company or event detail page (*"What followed similar filings in the past; not a recommendation."*). Estimates never appear in alerts, webhooks, browser extension, feed, or cross-company ranked lists.
 5. **Nothing priced is committed:** `data/models/` is local output only.
 6. **Written results:** `models/results/<name>.v<N>.md` holds the aggregate result of a Track 1 model whose lockbox was opened (no per-case scores; ADR 0016 addendum 3).
-7. **Lockbox condition:** a spec may say when its lockbox may be opened; `--open-lockbox` then keeps it closed unless the run's walk-forward result meets that condition. A window any version has opened is spent for all later versions.
+7. **Forward checks (`model_method@4`):** a frozen tree model's forward window starts after its freeze registration (`models/frozen/<name>.v<N>.freeze`) is committed; `oe model-scorecard --all` (run by `scripts/update.ps1`) logs each case's prediction once in the append-only, hash-chained `forward_prediction` table; the window opens once (`oe model-scorecard <name> --open-lockbox`) only after the completeness lag and the coverage check, scoring the logged probabilities. `--anchor` appends the chain head to `models/forward/anchors.tsv` for a public timestamp.
+8. **Lockbox condition:** a spec may say when its lockbox may be opened; `--open-lockbox` then keeps it closed unless the run's walk-forward result meets that condition. A window any version has opened is spent for all later versions.
 
 ## Commands
 

@@ -1287,6 +1287,7 @@ fn research_from_files() -> String {
     let study = read_schema_file(std::path::Path::new(RESEARCH_SUMMARY), "oe.research_ui.v1");
     let forward: Vec<String> = oe_store::FROZEN_MODELS
         .iter()
+        .filter(|m| m.retired.is_none())
         .filter_map(|m| {
             let path = std::path::PathBuf::from(format!(
                 "data/models/scorecards/{}.v{}/status.json",
