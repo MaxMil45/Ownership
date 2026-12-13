@@ -212,19 +212,34 @@ function CandidateCard({
       </div>
 
       {c.roles.length > 0 && (
-        <>
+        <section className="profile-section">
           <h2>Roles in companies</h2>
-          <ul>
-            {c.roles.map((r) => (
-              <li key={r.issuer_cik}>
-                {roleText(r)} at{" "}
-                <a href={hashFor("/company", { cik: String(r.issuer_cik) })}>{r.issuer_name}</a>
-                {r.ticker ? ` (${r.ticker})` : ""}, {r.first_on} to {r.last_on}, {r.filings} filing
-                {r.filings === 1 ? "" : "s"}
-              </li>
-            ))}
-          </ul>
-        </>
+          <table>
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th>Role</th>
+                <th>Period</th>
+                <th className="num">Filings</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.roles.map((r) => (
+                <tr key={r.issuer_cik}>
+                  <td>
+                    {r.ticker && <span className="ticker">{r.ticker}</span>}{" "}
+                    <a href={hashFor("/company", { cik: String(r.issuer_cik) })}>{r.issuer_name}</a>
+                  </td>
+                  <td>{roleText(r)}</td>
+                  <td className="num">
+                    {r.first_on} – {r.last_on}
+                  </td>
+                  <td className="num">{count(r.filings)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       )}
 
       {fundCik !== null && <FundHoldings cik={fundCik} />}
@@ -235,36 +250,73 @@ function CandidateCard({
       {hasNoticeIds && <InvestorNotices investorKey={lookupKey} />}
 
       {c.trades.length > 0 && (
-        <>
+        <section className="profile-section">
           <h2>Latest open-market trades</h2>
-          <ul>
-            {c.trades.map((t, i) => (
-              <li key={i}>
-                {t.transaction_date} {t.code === "P" ? "bought" : "sold"}{" "}
-                {t.shares !== null ? count(t.shares) : "?"} shares of {t.ticker ?? t.issuer_name}
-                {t.value !== null ? ` for ${money(t.value)}` : ""}; filed {t.receipt.known_on}
-                {t.receipt.filing_date_only ? " (date only)" : ""} ·{" "}
-                <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>filing</ReceiptLink>
-              </li>
-            ))}
-          </ul>
-        </>
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Company</th>
+                <th>Side</th>
+                <th className="num">Shares</th>
+                <th className="num">Value</th>
+                <th>Filed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.trades.map((t, i) => (
+                <tr key={i}>
+                  <td className="num">{t.transaction_date}</td>
+                  <td>{t.ticker ? <span className="ticker">{t.ticker}</span> : t.issuer_name}</td>
+                  <td className={t.code === "P" ? "buy-text" : "sell-text"}>
+                    {t.code === "P" ? "Buy" : "Sale"}
+                  </td>
+                  <td className="num">{t.shares !== null ? count(t.shares) : "?"}</td>
+                  <td className="num">{t.value !== null ? money(t.value) : "–"}</td>
+                  <td>
+                    <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>
+                      {t.receipt.known_on}
+                    </ReceiptLink>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       )}
 
       {c.holdings.length > 0 && (
-        <>
+        <section className="profile-section">
           <h2>Stakes over 5% (Schedule 13D/13G)</h2>
-          <ul>
-            {c.holdings.map((h) => (
-              <li key={h.receipt.accession}>
-                {h.submission_type} of{" "}
-                <a href={hashFor("/company", { cik: String(h.issuer_cik) })}>{h.issuer_name}</a> ({h.class_title})
-                {h.percent !== null ? `, ${percent(h.percent)}` : ""}; filed {h.receipt.known_on} ·{" "}
-                <ReceiptLink url={h.receipt.url} accession={h.receipt.accession}>filing</ReceiptLink>
-              </li>
-            ))}
-          </ul>
-        </>
+          <table>
+            <thead>
+              <tr>
+                <th>Form</th>
+                <th>Company</th>
+                <th>Class</th>
+                <th className="num">Stake</th>
+                <th>Filed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.holdings.map((h) => (
+                <tr key={h.receipt.accession}>
+                  <td>{h.submission_type}</td>
+                  <td>
+                    <a href={hashFor("/company", { cik: String(h.issuer_cik) })}>{h.issuer_name}</a>
+                  </td>
+                  <td>{h.class_title}</td>
+                  <td className="num">{h.percent !== null ? percent(h.percent) : "–"}</td>
+                  <td>
+                    <ReceiptLink url={h.receipt.url} accession={h.receipt.accession}>
+                      {h.receipt.known_on}
+                    </ReceiptLink>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       )}
 
       {c.contests.length > 0 && (

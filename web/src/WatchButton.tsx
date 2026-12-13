@@ -12,7 +12,16 @@ export function WatchButton({ item }: { item: WatchItem }) {
       onClick={() => toggle(item)}
       title={watching ? "Remove from your local watchlist" : "Pin to your local watchlist on this browser"}
     >
-      <span aria-hidden="true">{watching ? "★" : "☆"}</span> {watching ? "Watching" : "Watch"}
+      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" className="watch-icon">
+        <path
+          d="M3.5 2.5h9a.5.5 0 0 1 .5.5v11l-5-3.2L3 14V3a.5.5 0 0 1 .5-.5z"
+          fill={watching ? "currentColor" : "none"}
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <span>{watching ? "Watching" : "Watch"}</span>
     </button>
   );
 }

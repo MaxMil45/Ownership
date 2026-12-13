@@ -37,11 +37,17 @@ function amountText(row: EventRow): string {
   return p !== undefined && p !== null ? percent(p) : "";
 }
 
-/** Events as a list, one row per company, day and kind; each opens to its details and SEC receipts. */
+/** Events as a scannable table-like list, one row per company, day and kind; each opens to details and SEC receipts. */
 export function EventList({ events }: { events: EventItem[] }) {
   if (events.length === 0) return <div className="empty">No events match.</div>;
   return (
     <div className="events">
+      <div className="events-head" aria-hidden="true">
+        <span>Public</span>
+        <span>Event</span>
+        <span>Company &amp; filer</span>
+        <span className="num">Amount</span>
+      </div>
       {rowsOf(events).map((row) => (
         <Row key={row.key} row={row} />
       ))}
@@ -59,7 +65,10 @@ function Row({ row }: { row: EventRow }) {
   return (
     <details className="ev">
       <summary>
-        <span className="date">{e.known_on ?? "?"}</span>
+        <span className="date">
+          <span className="ev-chev" aria-hidden="true">▸</span>
+          {e.known_on ?? "?"}
+        </span>
         <KindBadge ruleId={e.rule_id} />
         <span className="what">
           {ticker && <span className="ticker">{ticker}</span>}

@@ -140,42 +140,37 @@ function GroupCard({ group, counts, through }: { group: Group; counts: CountsRes
   );
   return (
     <section className="digest-card" style={{ borderTopColor: group.color }}>
-      <header>
+      <header className="digest-top">
         <h3>{group.title}</h3>
-        <p className="digest-q">{group.question}</p>
+        <a className="digest-all" href={group.href}>
+          All →
+        </a>
       </header>
       <div className="digest-count">
         <div>
-          <span className="digest-n">{count(w.thisWeek)}</span> this week
+          <span className="digest-n">{count(w.thisWeek)}</span>
+          <span className="digest-unit"> / 7d</span>
           <div className="digest-usual">{usualText(w.usual)}</div>
         </div>
         <Spark w={w} color={group.color} label={group.title} />
       </div>
-      {group.note && <p className="digest-note">{group.note}</p>}
       <Loaded state={items}>
         {(list) =>
           list.length === 0 ? (
-            <p className="muted digest-none">{group.itemDays
-                ? `None in the last ${Math.round(group.itemDays / 7)} weeks on this computer.`
-                : "None this week."}</p>
+            <p className="muted digest-none">
+              {group.itemDays
+                ? `None in the last ${Math.round(group.itemDays / 7)} weeks.`
+                : "None this week."}
+            </p>
           ) : (
-            <>
-              <p className="digest-sub">
-                {group.sort === "largest" ? "Largest" : "Latest"}{" "}
-                {group.itemDays ? `in the last ${Math.round(group.itemDays / 7)} weeks` : "this week"}
-              </p>
-              <ul className="digest-items">
-                {list.map((e) => (
-                  <Item key={e.key} e={e} />
-                ))}
-              </ul>
-            </>
+            <ul className="digest-items">
+              {list.map((e) => (
+                <Item key={e.key} e={e} />
+              ))}
+            </ul>
           )
         }
       </Loaded>
-      <a className="digest-all" href={group.href}>
-        See all →
-      </a>
     </section>
   );
 }
@@ -214,32 +209,26 @@ function CongressCard({ through }: { through: string }) {
   );
   return (
     <section className="digest-card" style={{ borderTopColor: CONGRESS_COLOR }}>
-      <header>
-        <h3>Members of Congress</h3>
-        <p className="digest-q">The latest trades House members reported</p>
+      <header className="digest-top">
+        <h3>Congress</h3>
+        <a className="digest-all" href="#/congress">
+          All →
+        </a>
       </header>
-      <p className="digest-note">
-        Members have up to 45 days to report, so recent weeks fill in later; amounts are ranges.
-      </p>
+      <div className="digest-usual">Latest reported House trades (45-day window)</div>
       <Loaded state={trades}>
         {(r) =>
           r.length === 0 ? (
             <p className="muted digest-none">No House reports in the last 120 days.</p>
           ) : (
-            <>
-              <p className="digest-sub">Latest reported</p>
-              <ul className="digest-items">
-                {r.map((t) => (
-                  <TradeItem key={`${t.doc_id}-${t.line_no}`} t={t} />
-                ))}
-              </ul>
-            </>
+            <ul className="digest-items">
+              {r.map((t) => (
+                <TradeItem key={`${t.doc_id}-${t.line_no}`} t={t} />
+              ))}
+            </ul>
           )
         }
       </Loaded>
-      <a className="digest-all" href="#/congress">
-        See all →
-      </a>
     </section>
   );
 }
@@ -247,15 +236,12 @@ function CongressCard({ through }: { through: string }) {
 /** What each kind of filing did in the last week of data, against its usual week. */
 export function Digest({ counts, through }: { counts: CountsResponse; through: string }) {
   return (
-    <>
+    <section className="digest-section" aria-label="Last 7 days summary">
       <div className="digest-head">
         <h2>
-          The last 7 days: {shortDay(daysBefore(through, WEEK - 1))} – {shortDay(through)} {through.slice(0, 4)}
+          7-day pulse · {shortDay(daysBefore(through, WEEK - 1))} – {shortDay(through)} {through.slice(0, 4)}
         </h2>
-        <p className="muted">
-          Up to the newest event on this computer. Each kind is compared with its median week over the{" "}
-          {HISTORY_WEEKS} weeks before; the bars are events per week, the last {WEEK} days in color.
-        </p>
+        <span className="muted">vs. {HISTORY_WEEKS}-week median</span>
       </div>
       <div className="digest">
         {GROUPS.map((g) => (
@@ -263,6 +249,6 @@ export function Digest({ counts, through }: { counts: CountsResponse; through: s
         ))}
         <CongressCard through={through} />
       </div>
-    </>
+    </section>
   );
 }
