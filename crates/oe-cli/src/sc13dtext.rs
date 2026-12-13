@@ -7,6 +7,11 @@
 //!   downloads each complete submission text file under the SEC rate limiter,
 //!   and writes the plain text for reading -> `sample.tsv`, `docs/`, `text/`.
 //! * `show <accession>` prints a sampled filing's plain text.
+//! * `extract [--split dev|test]` runs extractor E1 (`oe_sched13::extract`) on
+//!   a split -> `e1.<split>.tsv`.
+//! * `score` runs E1 on the test split and scores it against the committed
+//!   gold (`research/gold/sc13d_text.test.v1.tsv`) -> `score.e1.md`. The spec
+//!   allows one scoring run per extractor.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -18,12 +23,15 @@ const SUBMISSIONS_ZIP: &str = "data/sec/submissions.zip";
 const STUDY: &str = "research.sc13d_text@1";
 const FIRST_DAY: &str = "2015-01-01";
 const LAST_DAY: &str = "2024-12-22";
+#[cfg(feature = "net")]
 const PER_SPLIT: usize = 5;
 /// A main document needs this many non-space characters to count as readable.
+#[cfg(feature = "net")]
 const MIN_TEXT: usize = 1_000;
 
 const USAGE: &str =
-    "usage: oe sc13d-text list [--zip data/sec/submissions.zip] | fetch | show <accession>";
+    "usage: oe sc13d-text list [--zip data/sec/submissions.zip] | fetch | show <accession> | extract [--split dev|test] | score";
+const GOLD: &str = "research/gold/sc13d_text.test.v1.tsv";
 
 pub fn sc13d_text(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -36,8 +44,249 @@ pub fn sc13d_text(args: &[String]) -> Result<(), String> {
             print!("{text}");
             Ok(())
         }
+        Some("extract") => {
+            let split = match args.get(1..).unwrap_or_default() {
+                [] => "dev",
+                [flag, v] if flag == "--split" && (v == "dev" || v == "test") => v.as_str(),
+                _ => return Err(USAGE.into()),
+            };
+            let rows = extract_split(split)?;
+            let path = Path::new(ROOT).join(format!("e1.{split}.tsv"));
+            let mut out = String::from(
+                "accession\tsubject_cik\tevent_date\tlargest_percent\tlargest_shares\tpersons\titem4_group\titem4_span\n",
+            );
+            for r in &rows {
+                let _ = writeln!(out, "{}", r.tsv());
+            }
+            fs::write(&path, &out).map_err(|e| format!("{}: {e}", path.display()))?;
+            print!("{out}");
+            eprintln!("{} filings -> {}", rows.len(), path.display());
+            Ok(())
+        }
+        Some("score") => score(),
         _ => Err(USAGE.into()),
     }
+}
+
+/// E1's answer for one filing.
+struct Extracted {
+    accession: String,
+    subject_cik: Option<u64>,
+    fields: oe_sched13::extract::TextFields,
+}
+
+fn opt<T: std::fmt::Display>(v: &Option<T>) -> String {
+    v.as_ref().map_or("none".into(), |v| v.to_string())
+}
+
+impl Extracted {
+    fn tsv(&self) -> String {
+        let f = &self.fields;
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            self.accession,
+            opt(&self.subject_cik),
+            opt(&f.event_date),
+            opt(&f.largest_percent),
+            opt(&f.largest_shares),
+            f.persons,
+            f.item4_group,
+            f.item4_span
+                .map_or("none".into(), |(s, e)| format!("{s}..{e}"))
+        )
+    }
+}
+
+fn extract_split(split: &str) -> Result<Vec<Extracted>, String> {
+    let root = Path::new(ROOT);
+    let sample = fs::read_to_string(root.join("sample.tsv"))
+        .map_err(|e| format!("sample.tsv: {e} (run `oe sc13d-text fetch` first)"))?;
+    let mut out = Vec::new();
+    for line in sample.lines().skip(1) {
+        let c: Vec<&str> = line.split('\t').collect();
+        if c.first() != Some(&split) {
+            continue;
+        }
+        let acc = c[3];
+        let raw_path = root.join("docs").join(format!("{acc}.txt"));
+        let raw = fs::read(&raw_path).map_err(|e| format!("{}: {e}", raw_path.display()))?;
+        let filing = oe_sched13::text::read_submission(&String::from_utf8_lossy(&raw))
+            .ok_or_else(|| format!("{acc}: no SGML header"))?;
+        out.push(Extracted {
+            accession: acc.to_string(),
+            subject_cik: filing.subject_cik,
+            fields: oe_sched13::extract::extract(&filing.body),
+        });
+    }
+    Ok(out)
+}
+
+/// The Wilson 95% interval of `k` successes in `n`.
+fn wilson(k: usize, n: usize) -> (f64, f64) {
+    if n == 0 {
+        return (0.0, 1.0);
+    }
+    let (z, n_f) = (1.959_963_984_540_054_f64, n as f64);
+    let p = k as f64 / n_f;
+    let centre = p + z * z / (2.0 * n_f);
+    let half = z * (p * (1.0 - p) / n_f + z * z / (4.0 * n_f * n_f)).sqrt();
+    let denom = 1.0 + z * z / n_f;
+    ((centre - half) / denom, (centre + half) / denom)
+}
+
+/// Gated fields: (name, accuracy gate, Wilson lower-bound gate).
+const GATES: [(&str, f64, f64); 4] = [
+    ("largest_percent", 0.95, 0.85),
+    ("event_date", 0.95, 0.85),
+    ("fires", 0.95, 0.85),
+    ("item4_group", 0.90, 0.75),
+];
+
+fn score() -> Result<(), String> {
+    let gold_text = fs::read_to_string(GOLD).map_err(|e| format!("{GOLD}: {e}"))?;
+    let mut gold: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut header: Vec<String> = Vec::new();
+    for line in gold_text.lines().filter(|l| !l.starts_with('#')) {
+        let c: Vec<String> = line.split('\t').map(str::to_string).collect();
+        if header.is_empty() {
+            header = c;
+            continue;
+        }
+        gold.insert(c[0].clone(), c);
+    }
+    let col = |name: &str| {
+        header
+            .iter()
+            .position(|h| h == name)
+            .ok_or(format!("gold has no {name}"))
+    };
+    let (c_date, c_pct, c_shares, c_persons, c_group, c_cik) = (
+        col("event_date")?,
+        col("largest_percent")?,
+        col("largest_shares")?,
+        col("persons")?,
+        col("item4_group")?,
+        col("subject_cik")?,
+    );
+    let rows = extract_split("test")?;
+    if rows.len() != gold.len() {
+        return Err(format!(
+            "{} test filings but {} gold rows",
+            rows.len(),
+            gold.len()
+        ));
+    }
+    let num = |s: &str| s.parse::<f64>().ok();
+    let mut right: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wrong: Vec<String> = Vec::new();
+    for r in &rows {
+        let g = gold
+            .get(&r.accession)
+            .ok_or(format!("{}: no gold row", r.accession))?;
+        let f = &r.fields;
+        let g_pct = num(&g[c_pct]);
+        let checks: [(&str, bool, String, String); 7] = [
+            (
+                "largest_percent",
+                match (g_pct, f.largest_percent) {
+                    (Some(a), Some(b)) => (a - b).abs() <= 0.05 + 1e-9,
+                    (None, None) => true,
+                    _ => false,
+                },
+                g[c_pct].clone(),
+                opt(&f.largest_percent),
+            ),
+            (
+                "event_date",
+                g[c_date] == opt(&f.event_date),
+                g[c_date].clone(),
+                opt(&f.event_date),
+            ),
+            (
+                "fires",
+                g_pct.is_some_and(|v| v >= 5.0) == f.largest_percent.is_some_and(|v| v >= 5.0),
+                g_pct.is_some_and(|v| v >= 5.0).to_string(),
+                f.largest_percent.is_some_and(|v| v >= 5.0).to_string(),
+            ),
+            (
+                "item4_group",
+                g[c_group] == f.item4_group,
+                g[c_group].clone(),
+                f.item4_group.to_string(),
+            ),
+            (
+                "largest_shares",
+                match (num(&g[c_shares]), f.largest_shares) {
+                    (Some(a), Some(b)) => (a - b).abs() < 0.5,
+                    (None, None) => true,
+                    _ => false,
+                },
+                g[c_shares].clone(),
+                opt(&f.largest_shares),
+            ),
+            (
+                "persons",
+                g[c_persons] == f.persons.to_string(),
+                g[c_persons].clone(),
+                f.persons.to_string(),
+            ),
+            (
+                "subject_cik",
+                g[c_cik] == opt(&r.subject_cik),
+                g[c_cik].clone(),
+                opt(&r.subject_cik),
+            ),
+        ];
+        for (name, ok, gv, ev) in checks {
+            if ok {
+                *right.entry(name).or_default() += 1;
+            } else {
+                wrong.push(format!("| {} | {name} | {gv} | {ev} |", r.accession));
+            }
+        }
+    }
+    let n = rows.len();
+    let mut md = format!("# `research.sc13d_text@1`: E1 (rules) on the test split\n\n{n} filings, gold `{GOLD}`.\n\n| Field | Gated | Right | Accuracy | Wilson 95% | Gate |\n| --- | --- | --- | --- | --- | --- |\n");
+    let mut pass = true;
+    for name in [
+        "largest_percent",
+        "event_date",
+        "fires",
+        "item4_group",
+        "largest_shares",
+        "persons",
+        "subject_cik",
+    ] {
+        let k = right.get(name).copied().unwrap_or(0);
+        let (lo, hi) = wilson(k, n);
+        let acc = k as f64 / n as f64;
+        let gate = GATES.iter().find(|g| g.0 == name);
+        let verdict = match gate {
+            Some(&(_, a, l)) => {
+                let ok = acc >= a && lo >= l;
+                pass &= ok;
+                format!(
+                    "{} (acc >= {a:.2}, lower >= {l:.2})",
+                    if ok { "met" } else { "NOT met" }
+                )
+            }
+            None => "reported".into(),
+        };
+        let _ = writeln!(
+            md,
+            "| `{name}` | {} | {k}/{n} | {acc:.3} | [{lo:.3}, {hi:.3}] | {verdict} |",
+            if gate.is_some() { "yes" } else { "no" }
+        );
+    }
+    let _ = writeln!(md, "\n**Verdict: E1 {}.**\n\n## Every wrong field\n\n| Accession | Field | Gold | E1 |\n| --- | --- | --- | --- |", if pass { "passes every gate" } else { "fails at least one gate" });
+    for w in &wrong {
+        let _ = writeln!(md, "{w}");
+    }
+    let path = Path::new(ROOT).join("score.e1.md");
+    fs::write(&path, &md).map_err(|e| format!("{}: {e}", path.display()))?;
+    print!("{md}");
+    eprintln!("-> {}", path.display());
+    Ok(())
 }
 
 /// `CIK0000320193.json` or `CIK0000320193-submissions-001.json` -> 320193.
@@ -120,6 +369,7 @@ fn list(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg_attr(not(feature = "net"), allow(dead_code))]
 struct Listed {
     accession: String,
     cik: u64,
@@ -283,5 +533,10 @@ mod tests {
             .collect();
         assert_eq!(a, b);
         assert_eq!(cik_of("CIK0000320193-submissions-001.json"), Some(320193));
+        let (lo, hi) = wilson(48, 50);
+        assert!(
+            (lo - 0.8654).abs() < 1e-3 && (hi - 0.9890).abs() < 1e-3,
+            "{lo} {hi}"
+        );
     }
 }
