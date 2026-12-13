@@ -46,6 +46,7 @@ pub mod registry;
 pub mod relationships;
 pub mod review;
 pub mod rows;
+pub mod sc13d_text;
 pub mod shares;
 pub mod sources;
 pub mod study;
