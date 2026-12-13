@@ -1,31 +1,58 @@
 # Contributing
 
-Thanks for helping. The most valuable contributions are often not code.
+Thanks for considering a contribution. Bug reports, parser fixtures, documentation corrections, and evidence-backed registry fixes are all welcome.
 
-## Good first contributions
+## Before you start
 
-1. **A real filing that breaks the parser.** Add it to `fixtures/form4/real/`, describe the edge case in `fixtures/README.md`, and open an issue or a pull request with a failing test.
-2. **A Field Guide correction.** If `docs/field-guide/` gets a rule wrong, fix it and cite the SEC source.
-3. **Registry corrections**: a wrong or missing link between filer identities, as one line in `registry/corrections.tsv` with the filing that proves it. See [`docs/corrections-guide.md`](docs/corrections-guide.md) for the format, the accepted proofs and what counts as evidence. `cargo test --workspace` checks the file.
+- Search existing issues and pull requests so work is not duplicated.
+- Work on a topic branch and open a pull request; do not commit directly to `main`.
+- Keep each pull request focused on one topic. Include the relevant code, tests, specifications, and documentation together.
+- For substantial changes, open an issue first to agree on the problem and scope.
 
-## One topic per pull request
+## Project-specific requirements
 
-Work on a branch, not on `main`. A pull request is one finished topic: the code, its tests, any spec, and the documentation, roadmap and changelog lines that go with it. Keep unrelated changes for another pull request.
+- A parser fix should include a small fixture and a regression test. Use invented data where possible; see [fixture guidance](fixtures/README.md).
+- A change to an event rule requires a new version and a specification in `events/specs/`.
+- New studies and research models must be registered and specified before running them; follow the existing methods in `studies/` and `models/`.
+- Do not add credentials, local databases, downloaded datasets, private information, licensed price data, CUSIP lists, or donor data. See [ADR 0003](docs/adr/0003-data-licence.md).
+- Keep point-in-time behavior intact: amendments supersede earlier facts; they do not overwrite history.
+- Do not include an individual's home address or other private information in fixtures.
+- Contributions are licensed under Apache-2.0, consistent with the project licence.
 
-## Before opening a pull request
+## Run the checks
+
+From the repository root:
 
 ```powershell
-cargo fmt --all
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p oe-cli --no-default-features --all-targets -- -D warnings
 cargo test --workspace
+cargo build --workspace --no-default-features
 ```
 
-## Rules
+For web and extension changes, run from each directory:
 
-- Every behaviour change to an event rule is a new version with its own spec in `events/specs/`.
-- Every parser fix comes with a fixture that reproduces the bug.
-- No private individuals. The project covers people only in public or market roles.
-- No licensed data in the repository (CUSIP masters, price files, paid datasets).
-- AI-assisted code is welcome; you are responsible for reviewing and understanding every line you submit.
+```powershell
+npm ci
+npm test
+npm run build
+```
 
-By contributing you agree that your contributions are licensed under Apache-2.0.
+For Python research changes, run from `research/`:
+
+```powershell
+python -m pytest -q
+```
+
+Changes to `oe-store` should also run the PostgreSQL tests against a disposable test database:
+
+```powershell
+cargo test -p oe-store --test postgres -- --ignored --test-threads=1
+```
+
+See the [install guide](docs/guide/install.md) for prerequisites and [CI](.github/workflows/ci.yml) for the checks run on pull requests.
+
+## Pull requests
+
+Explain the user-visible change and why it is needed. Include the commands used to test it, note any tests you could not run, and link related issues. Do not include downloaded data or secrets in screenshots, logs, or attachments.
