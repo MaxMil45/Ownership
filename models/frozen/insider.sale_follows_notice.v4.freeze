@@ -1,0 +1,4 @@
+# model_method@4 freeze registration: commit before the forward window starts.
+artifact_sha256=d15c1ccaa1123d700b167ce1cd371d97d489ea2e00f58b4b3d1a162579923e40
+frozen_on=2026-12-13
+trained_through=2026-10-30
