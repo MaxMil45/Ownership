@@ -51,6 +51,8 @@ mod scorecardcmd;
 #[cfg(feature = "db")]
 mod seccompanies;
 #[cfg(feature = "db")]
+mod seqexport;
+#[cfg(feature = "db")]
 mod serve;
 #[cfg(feature = "db")]
 mod sharescmd;
