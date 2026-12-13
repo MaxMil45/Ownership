@@ -27,6 +27,7 @@ A read-only audit on 2026-12-12 found that the forward check of `model_method@3`
 
 * Every forward case is **logged once** in the database table `forward_prediction` the first time the scorecard sees it: model id, case reference, `known_on`, issuer, month, the exact base and full feature vectors, both calibrated probabilities, the artifact SHA-256, the log time, and a SHA-256 hash chain (`row_hash = SHA-256(prev_hash | fields)`, per model, in log order). The table refuses `UPDATE`, `DELETE` and `TRUNCATE`.
 * Logging reads only feature data; it never reads or stores the label.
+* **Input freshness** (clarification committed 2026-12-13, before any registration or logged row): a case is logged only once the 8-K item table (`issuer_filing_item`, refreshed weekly from the SEC's bulk submissions file) reaches `known_on - 1`, so the logged features see the same 8-K history the training data did. Until then the case waits; the log deadline still applies.
 * **Log deadline `D_log = 14` days:** a case counts in the lockbox only if its prediction was logged on or before `known_on + 14` (US Eastern date of `logged_at`). Cases logged later are kept in the log but marked late and left out of the evaluation.
 * **Anchors:** the scorecard reports the chain head (count and last `row_hash`). `oe model-scorecard <name> --anchor` appends `date, model, count, head` to `models/forward/anchors.tsv`; committing that file gives the log a public timestamp. Anchors are recommended monthly; they are evidence, not a gate.
 
