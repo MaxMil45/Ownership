@@ -83,7 +83,7 @@ Details of the extension (MVP):
 
 ### 3. Public officials: House first, local only, never redistributed
 
-**What was checked.** Nothing in this section was checked against the live sites or the text of the statute for this ADR: no page was opened, nothing downloaded. Everything about the external sources comes from general knowledge as of 2026 and is marked **(unverified)** where a detail matters for the code. Task O0 below confirms these points by hand before any code is written. What *was* checked comes from this repository: the SEC sources and parsers already built, ADR 0003, `CLAUDE.md` and principle 4.
+**What was checked.** Nothing in this section was checked against the live sites or the text of the statute for this ADR: no page was opened, nothing downloaded. Everything about the external sources comes from general knowledge as of 2026 and is marked **(unverified)** where a detail matters for the code. Task O0 below confirms these points by hand before any code is written. What *was* checked comes from this repository: the SEC sources and parsers already built, ADR 0003, `AGENTS.md` and principle 4.
 
 #### 3.1 Sources and formats
 
@@ -113,7 +113,7 @@ What this means for this project (not legal advice; the maintainer should get ad
 - **No published data, ever.** ADR 0003 will choose CC-BY, ODbL or CC0 for published data; all three allow commercial reuse, so officials data is excluded from any release, from the static index (option B), and from any hosted service. ADR 0003 already lists this constraint; its decision should say "officials data excluded" explicitly.
 - **No real reports in the repository.** Fixtures for officials are **synthetic** (invented, like `fixtures/form4/synthetic/`), not real PTRs: a committed real report is a redistribution. Real documents used for checking stay in `data/` (not committed); tests that need them are `#[ignore]` and read from `data/`, as the database tests do.
 - **Alerts** go to the user's own destinations only. The docs warn that posting officials alerts to a paid or commercial channel is the user's legal responsibility.
-- **No donor data.** No FEC contributions, no FEC or OpenSecrets ids imported, no "who funds this member" (`CLAUDE.md`; FEC data has its own restriction on using contributor names).
+- **No donor data.** No FEC contributions, no FEC or OpenSecrets ids imported, no "who funds this member" (`AGENTS.md`; FEC data has its own restriction on using contributor names).
 - **Privacy inside a PTR.** Only the official is indexed and searchable. Trades by a spouse or dependent child show as an owner code ("spouse", "dependent child", "joint") on the official's report; no spouse's or child's name is stored. No addresses (PTRs normally carry none; the parser takes fields from an allowlist anyway).
 
 #### 3.3 Point-in-time model

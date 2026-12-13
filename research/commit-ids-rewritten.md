@@ -1,6 +1,6 @@
 # Commit IDs rewritten on 2026-12-13
 
-On 2026-12-13 the messages of 17 commits were rewritten to remove a co-author trailer that `CLAUDE.md` forbids. Only the messages changed: every commit keeps its files (identical tree hashes, checked pair by pair), its author and its dates, so the order of pre-registration, code and results is unchanged. Result notes were updated to the new IDs. Registered specs were not edited; an old ID in a spec (for example `10d853b` in `research/specs/sc13d_history.v1.md`) resolves through this table.
+On 2026-12-13 the messages of 17 commits were rewritten to remove a co-author trailer that `AGENTS.md` forbids. Only the messages changed: every commit keeps its files (identical tree hashes, checked pair by pair), its author and its dates, so the order of pre-registration, code and results is unchanged. Result notes were updated to the new IDs. Registered specs were not edited; an old ID in a spec (for example `10d853b` in `research/specs/sc13d_history.v1.md`) resolves through this table.
 
 | Old ID | New ID | Commit |
 | --- | --- | --- |

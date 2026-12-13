@@ -1,4 +1,4 @@
-# research.sc13d_text@1 gold, test split (50 filings). Written 2026-12-13 by Claude from reading each filing's cover pages and Item 4, before any extractor code existed.
+# research.sc13d_text@1 gold, test split (50 filings). Written 2026-12-13 by the AI assistant from reading each filing's cover pages and Item 4, before any extractor code existed.
 # item4_group = the registered activist.new_13d_by_intent@1 rules on the Item 4 text from its heading to the Item 5 heading. Values as written on the cover pages; no names, addresses or document text.
 accession	subject_cik	event_date	largest_percent	largest_shares	persons	item4_group	note
 0001193125-15-222008	1561566	2015-06-02	31.3	17470862	1	engagement	footnote markers glued to the row 11 and row 13 values (17,470,8624; 31.3%5)

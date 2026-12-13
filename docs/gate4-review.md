@@ -55,7 +55,7 @@ When you have decided, tick Gate 4 in `ROADMAP.md` yourself.
 
 ## 5. Review record (2026-12-06)
 
-The maintainer asked Claude to do this review and the sign-off. This record is Claude's, written for the maintainer, who can overturn any answer below. If you overturn one, untick Gate 4 in `ROADMAP.md`.
+The maintainer asked the AI assistant to do this review and the sign-off. This record is the AI assistant's, written for the maintainer, who can overturn any answer below. If you overturn one, untick Gate 4 in `ROADMAP.md`.
 
 **Reproduces.** All eight latest studies were run on the real ledger (2026-12-04) and the user's Stooq file, then `oe study verify` was run on each. All eight came back `same`:
 

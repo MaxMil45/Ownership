@@ -31,7 +31,7 @@ Original Schedule 13D filings (`form` exactly `SC 13D`; `SC 13D/A` excluded) acc
 
 ## Gold
 
-* Written by Claude for the **test split before any extractor code exists**, from reading each filing's cover pages and Item 4, and committed (accession and field values only: no names, addresses or document text). A field the filing does not state is gold `none`.
+* Written by the AI assistant for the **test split before any extractor code exists**, from reading each filing's cover pages and Item 4, and committed (accession and field values only: no names, addresses or document text). A field the filing does not state is gold `none`.
 * The gold `item4_group` is the registered rule applied to the Item 4 text as delimited by the reader (from the Item 4 heading to the next item heading).
 * The maintainer spot-checks at least 15 test filings; a disagreement is corrected in the gold file before scoring, with a note.
 * Dev filings may be read freely while building extractors; they are never scored for the result.

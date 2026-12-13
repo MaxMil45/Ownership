@@ -1,6 +1,6 @@
 # Security review: `oe serve`, the web app, the extension and the parsers
 
-Reviewed 2026-12-08 (roadmap Phase 5, hardening). This is a code review done by Claude, **not an outside audit**; the maintainer's own read is still welcome.
+Reviewed 2026-12-08 (roadmap Phase 5, hardening). This is a code review done by the AI assistant, **not an outside audit**; the maintainer's own read is still welcome.
 
 ## In short
 

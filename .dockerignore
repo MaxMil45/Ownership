@@ -3,10 +3,8 @@
 # installs itself.
 target
 data
-.git
-.claude
-.env
-.env.*
+# Hidden folders and files: git, editor and tool settings, .env secrets.
+.*
 **/node_modules
 web/dist
 extension
