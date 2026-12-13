@@ -15,7 +15,7 @@ net = ["dep:ureq", "dep:rustls", "dep:webpki-roots"]
 oe-core.workspace = true
 oe-events.workspace = true
 oe-edgar.workspace = true
-ureq = { version = "2.10", optional = true }
+ureq = { version = "3.6", optional = true }
 # Already in the build through ureq; used directly for SMTP over TLS.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki-roots = { version = "0.26", optional = true }
