@@ -28,10 +28,11 @@ import {
 import { Loaded, Term } from "../ui";
 import { useAsync } from "../useAsync";
 
-/** The tab strip shared by the three research pages. */
-export function ResearchTabs({ current }: { current: "/research" | "/studies" | "/models" }) {
+/** The tab strip shared by the four research & evidence pages. */
+export function ResearchTabs({ current }: { current: "/history" | "/research" | "/studies" | "/models" }) {
   const tabs = [
     { path: "/research", label: "Prediction research" },
+    { path: "/history", label: "What happened after" },
     { path: "/studies", label: "Studies" },
     { path: "/models", label: "Earlier models" },
   ] as const;

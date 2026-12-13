@@ -4,6 +4,7 @@ import { count, ruleLabel } from "../format";
 import { hashFor } from "../router";
 import { Loaded } from "../ui";
 import { useAsync } from "../useAsync";
+import { ResearchTabs } from "./Research";
 
 const BASELINE = "baseline.any_month";
 const FAMILIES: { family: string; label: string }[] = [
@@ -167,7 +168,9 @@ export function History() {
   const h = useAsync((s) => getHistory(s), []);
   const [family, setFamily] = useState("insider.cluster_buy");
   return (
-    <Loaded state={h}>
+    <>
+      <ResearchTabs current="/history" />
+      <Loaded state={h}>
       {(d) => {
         if (d.prices.series_ok === 0) {
           return (
@@ -290,6 +293,7 @@ export function History() {
           </>
         );
       }}
-    </Loaded>
+      </Loaded>
+    </>
   );
 }

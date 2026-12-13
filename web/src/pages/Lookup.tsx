@@ -24,6 +24,7 @@ import { count, money, percent, today } from "../format";
 import { hashFor, type Route } from "../router";
 import { ExternalLink, ReceiptLink } from "../ui";
 import { useAsync } from "../useAsync";
+import { WatchButton } from "../WatchButton";
 
 function roleText(r: Candidate["roles"][number]): string {
   const parts: string[] = [];
@@ -173,7 +174,17 @@ function CandidateCard({
           Redirected from <code>{redirectedFrom}</code> (merged by a reviewed correction).
         </div>
       )}
-      <h3>{c.display_name}</h3>
+      <div className="company-title-row">
+        <h3>{c.display_name}</h3>
+        <WatchButton
+          item={{
+            kind: "investor",
+            id: c.investor_id ?? c.key,
+            name: c.display_name,
+            sub: c.kinds[0] ? kindLabel(c.kinds[0]) : undefined,
+          }}
+        />
+      </div>
       <div className="sub">
         {c.kinds.map((k) => (
           <span className={`tag kind-${k}`} key={k}>

@@ -4,6 +4,7 @@ import { EventsChart } from "../charts";
 import { RangeSwitch } from "../RangeSwitch";
 import { EventList } from "../EventList";
 import { count, RULES } from "../format";
+import { SCREENER_PRESETS } from "../presets";
 import { hashFor, type Route } from "../router";
 import { Loaded } from "../ui";
 import { useAsync } from "../useAsync";
@@ -37,6 +38,51 @@ export function Events({ route }: { route: Route }) {
 
   return (
     <>
+      <div className="preset-bar" role="group" aria-label="Quick screener presets">
+        <button
+          type="button"
+          className={FIELDS.every((f) => !applied[f]) ? "preset-chip on" : "preset-chip"}
+          onClick={() =>
+            go({ rule: "", ticker: "", cik: "", investor: "", q: "", since: "", until: "", min_amount: "" }, 0)
+          }
+        >
+          All events
+        </button>
+        {SCREENER_PRESETS.map((p) => {
+          const on =
+            applied.rule === (p.params.rule ?? "") &&
+            applied.min_amount === (p.params.min_amount ?? "") &&
+            !applied.ticker &&
+            !applied.cik &&
+            !applied.investor &&
+            !applied.q;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className={on ? "preset-chip on" : "preset-chip"}
+              title={p.note}
+              onClick={() =>
+                go(
+                  {
+                    rule: p.params.rule ?? "",
+                    ticker: "",
+                    cik: "",
+                    investor: "",
+                    q: "",
+                    since: "",
+                    until: "",
+                    min_amount: p.params.min_amount ?? "",
+                  },
+                  0,
+                )
+              }
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
       <form
         className="filters"
         onSubmit={(e) => {
