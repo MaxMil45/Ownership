@@ -24,14 +24,17 @@ import { useAsync } from "./useAsync";
 
 const NAV: { path: string; label: string; also?: string[] }[] = [
   { path: "/", label: "Home" },
-  { path: "/events", label: "Latest events" },
-  { path: "/company", label: "Companies" },
+  { path: "/events", label: "Screener" },
+  { path: "/company", label: "Companies", also: ["/fund", "/filing"] },
   { path: "/congress", label: "Congress" },
-  { path: "/history", label: "What happened after" },
-  { path: "/research", label: "Research", also: ["/studies", "/models"] },
-  { path: "/review", label: "Review" },
+  { path: "/research", label: "Research", also: ["/history", "/studies", "/models"] },
+];
+
+const MORE_NAV: { path: string; label: string }[] = [
+  { path: "/review", label: "Review queue" },
   { path: "/data", label: "Data health" },
   { path: "/guide", label: "Guide" },
+  { path: "/settings", label: "Settings" },
 ];
 
 /** Each page's title, what it shows, and the words to know for it. */
@@ -47,9 +50,9 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     terms: ["insider", "open_market", "form4", "13d", "13f", "ptr"],
   },
   "/events": {
-    title: "Latest events",
+    title: "Events screener",
     intro:
-      "Filings that matched one of the app's rules, newest first: cluster buys, planned sales, ended trading plans, new activist stakes, proxy fights. Filter by kind, ticker or date; click an event for what it means.",
+      "Filings that matched one of the app's rules, newest first: cluster buys, planned sales, ended trading plans, new activist stakes, proxy fights, and 13F moves. Pick a preset or filter by kind, ticker, amount, or date.",
     terms: ["event", "cluster", "form144", "plan", "13d", "proxy", "known_on"],
   },
   "/company": {
@@ -174,6 +177,30 @@ export function App() {
         </nav>
         {path !== "/" && path !== "/search" && <SearchBox />}
         <span className="right">
+          <details className="more-menu">
+            <summary
+              aria-current={MORE_NAV.some((m) => m.path === path) ? "page" : undefined}
+              className={MORE_NAV.some((m) => m.path === path) ? "more-btn on" : "more-btn"}
+            >
+              More ▾
+            </summary>
+            <div className="more-panel" role="menu">
+              {MORE_NAV.map((m) => (
+                <a
+                  key={m.path}
+                  role="menuitem"
+                  href={`#${m.path}`}
+                  aria-current={path === m.path ? "page" : undefined}
+                  onClick={(e) => {
+                    const d = e.currentTarget.closest("details");
+                    if (d) d.open = false;
+                  }}
+                >
+                  {m.label}
+                </a>
+              ))}
+            </div>
+          </details>
           <a
             href={status.error ? "#/settings" : "#/data"}
             className={attention ? "status attention" : "status"}
