@@ -23,6 +23,7 @@
 //! ```
 
 mod parse;
+pub mod text;
 
 pub use parse::{parse, ParseError};
 
