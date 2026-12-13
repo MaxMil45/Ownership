@@ -44,6 +44,7 @@ mod people;
 mod periodic;
 #[cfg(feature = "db")]
 mod registrycmd;
+mod sc13dtext;
 #[cfg(feature = "db")]
 mod scorecardcmd;
 #[cfg(feature = "db")]
@@ -480,6 +481,7 @@ fn main() -> ExitCode {
             _ => Err("fetch needs a URL and an output file".into()),
         },
         Some("recent-form4") => recent_form4(&args[1..]),
+        Some("sc13d-text") => sc13dtext::sc13d_text(&args[1..]),
         #[cfg(feature = "net")]
         Some("daily-form4") => live::daily_form4(&args[1..]),
         #[cfg(feature = "net")]

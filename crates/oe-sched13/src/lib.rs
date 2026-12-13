@@ -22,7 +22,10 @@
 //! assert!(!s.is_amendment());
 //! ```
 
+pub mod extract;
 mod parse;
+pub mod pattern;
+pub mod text;
 
 pub use parse::{parse, ParseError};
 
