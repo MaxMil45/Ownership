@@ -88,6 +88,8 @@ def main(argv=None) -> int:
     sq.add_argument("--cpu", action="store_true", help="Force CPU even when a GPU is available")
     sq.add_argument("--draws", type=int, default=sequence.DRAWS)
     sq.add_argument("--ece-draws", type=int, default=sequence.ECE_DRAWS)
+    sq.add_argument("--max-hours", type=float, default=6.5,
+                    help="Wall-clock budget; the run stops between folds when it is spent (spec: 12 units on L4)")
     sq.add_argument("--smoke", action="store_true",
                     help="Smoke test only: one seed, 2 epochs, no benchmarks, no evaluation (never a result)")
 
@@ -179,7 +181,7 @@ def main(argv=None) -> int:
             exports, a.out, targets=a.targets, years=a.years, threads=a.threads,
             use_gpu=False if a.cpu else None, draws=a.draws, ece_draws=a.ece_draws,
             epochs_cap=2 if a.smoke else sequence.MAX_EPOCHS,
-            seeds=(0,) if a.smoke else sequence.SEEDS, skip_bench=a.smoke,
+            seeds=(0,) if a.smoke else sequence.SEEDS, skip_bench=a.smoke, max_hours=a.max_hours,
         )
         return 0
 

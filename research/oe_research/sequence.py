@@ -601,7 +601,7 @@ def _write_predictions(path: Path, ex: Round2Export, scores: list[FoldSeq]) -> N
 def run_sequence(exports_dir, out_dir, targets: Optional[list[str]] = None, years: Optional[list[int]] = None,
                  threads: int = 0, use_gpu: Optional[bool] = None, draws: int = DRAWS,
                  ece_draws: int = ECE_DRAWS, epochs_cap: int = MAX_EPOCHS, seeds=SEEDS,
-                 skip_bench: bool = False) -> dict:
+                 skip_bench: bool = False, max_hours: Optional[float] = None) -> dict:
     from . import learners_v2 as L2
 
     exports_dir, out_dir = Path(exports_dir), Path(out_dir)
@@ -614,8 +614,9 @@ def run_sequence(exports_dir, out_dir, targets: Optional[list[str]] = None, year
         "calibration": f"purged_blocked_kfold_K{N_KBLOCKS}_inner_es", "seeds": list(seeds),
         "lr_grid": list(LR_GRID), "max_epochs": epochs_cap, "draws": draws, "ece_draws": ece_draws,
         "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "python": sys.version.split()[0], "hardware": hw,
-        "complete_run": False, "targets": {},
+        "complete_run": False, "stopped_by_budget": False, "max_hours": max_hours, "targets": {},
     }
+    deadline = None if max_hours is None else time.time() + max_hours * 3600.0
     for name in names:
         ex = load_round2_export(exports_dir / f"{name}.r2", require_pure_sec=True)
         sd = load_sequences(exports_dir / f"{name}.seq", ex)
@@ -629,9 +630,19 @@ def run_sequence(exports_dir, out_dir, targets: Optional[list[str]] = None, year
 
         dev = torch.device("cuda" if (use_gpu is not False and torch.cuda.is_available()) else "cpu")
         base_t = _Tensors(sd, np.zeros((len(ex), 1)), ex.y, dev)
-        scores = [run_fold(ex, base_t, f, threads, use_gpu, skip_bench=skip_bench, epochs_cap=epochs_cap, seeds=seeds)
-                  for f in fs]
+        scores = []
+        for f in fs:
+            if deadline is not None and time.time() > deadline:
+                # Spec: a hard stop at the compute budget; the run is incomplete and graduates nothing.
+                results["stopped_by_budget"] = True
+                log(f"  budget of {max_hours} h reached before {ex.target} {f.year}: stopping")
+                break
+            scores.append(run_fold(ex, base_t, f, threads, use_gpu, skip_bench=skip_bench,
+                                   epochs_cap=epochs_cap, seeds=seeds))
         del base_t
+        if results["stopped_by_budget"]:
+            results["targets"][ex.target] = {"stopped_by_budget": True, "folds_done": [f.year for f in scores]}
+            break
         if skip_bench:
             results["targets"][ex.target] = {"skipped_evaluation": "benchmarks skipped (smoke run)"}
             continue
@@ -647,7 +658,8 @@ def run_sequence(exports_dir, out_dir, targets: Optional[list[str]] = None, year
         (out_dir / "results.json").write_text(json.dumps(results, indent=1, default=_json_default), encoding="utf-8")
         log(f"  DECISION {ex.target}: {ev['decision']} (reproduction ok={ev['reproduction']['ok']}) ({ev['seconds']} s)")
     results["complete_run"] = bool(
-        not skip_bench and not years and set(results["targets"]) == {"next_buyer", "sale_follows_notice"}
+        not skip_bench and not years and not results["stopped_by_budget"]
+        and set(results["targets"]) == {"next_buyer", "sale_follows_notice"}
     )
     results["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     (out_dir / "results.json").write_text(json.dumps(results, indent=1, default=_json_default), encoding="utf-8")
@@ -670,7 +682,10 @@ def render_report(results: dict) -> str:
          f"**{results['complete_run']}**.", ""]
     for tname, t in results["targets"].items():
         if "learners" not in t:
-            L += [f"## {tname}", "", t.get("skipped_evaluation", "not evaluated"), ""]
+            why = t.get("skipped_evaluation") or (
+                f"stopped by the compute budget after folds {t.get('folds_done')}: incomplete, graduates nothing"
+                if t.get("stopped_by_budget") else "not evaluated")
+            L += [f"## {tname}", "", why, ""]
             continue
         rep = t["reproduction"]
         L += [f"## {tname}", "",

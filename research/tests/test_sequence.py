@@ -189,3 +189,12 @@ def test_preflight_and_sanitize_check_sequence_folders(tmp_path):
     # Anything else in the folder (a name list, a price file) blocks the upload.
     (good / "next_buyer.seq" / "names.csv").write_text("x", encoding="utf-8")
     assert not preflight_exports([good / "next_buyer.seq"])["ok"]
+
+
+def test_a_spent_budget_stops_the_run_and_marks_it_incomplete(tmp_path):
+    pytest.importorskip("torch")
+    root = _write_pair(tmp_path / "in")
+    res = S.run_sequence(root, tmp_path / "out", targets=["next_buyer"], use_gpu=False, max_hours=0.0)
+    assert res["stopped_by_budget"] is True and res["complete_run"] is False
+    assert res["targets"]["next_buyer"]["folds_done"] == []
+    assert "incomplete" in (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
