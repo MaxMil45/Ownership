@@ -50,7 +50,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Whole-ledger answers (status, daily flow) take seconds; they are kept
 /// this long.
 const CACHE_FOR: Duration = Duration::from_secs(600);
-const MAX_CACHE_ENTRIES: usize = 64;
+const MAX_CACHE_ENTRIES: usize = 256;
 const MAX_LOGIN_CODES: usize = 16;
 const LOOKUP_LIMIT: usize = 10;
 

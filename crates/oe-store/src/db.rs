@@ -177,6 +177,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0040_schedule13_text_versions",
         include_str!("../../../migrations/0040_schedule13_text_versions.sql"),
     ),
+    (
+        "0041_step_stamp",
+        include_str!("../../../migrations/0041_step_stamp.sql"),
+    ),
 ];
 
 #[derive(Debug)]
@@ -703,6 +707,20 @@ pub fn trade_history(
             code: r.get(3),
         })
         .collect())
+}
+
+/// Number of Form 3/A, 4/A, 5/A filings in the database with no link yet.
+pub fn waiting_amendments(client: &mut Client) -> Result<u64, StoreError> {
+    check_schema(client)?;
+    let n: i64 = client
+        .query_one(
+            "SELECT count(*) FROM filing f
+             WHERE f.form_type IN ('3/A', '4/A', '5/A')
+               AND NOT EXISTS (SELECT 1 FROM amendment_link l WHERE l.amendment_accession = f.accession)",
+            &[],
+        )?
+        .get(0);
+    Ok(n as u64)
 }
 
 /// One amendment linking pass in its own transaction.

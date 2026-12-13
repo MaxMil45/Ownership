@@ -14,6 +14,23 @@ pub const SHARES_CONCEPTS: &[(&str, &str)] = &[
     ("us-gaap", "CommonStockSharesOutstanding"),
 ];
 
+/// Returns the stored row count when this exact frame (`file_sha256`) is
+/// already loaded, letting callers skip parsing the JSON file.
+pub fn shares_frame_loaded(
+    client: &mut Client,
+    concept: &str,
+    frame: &str,
+    sha256: &str,
+) -> Result<Option<u64>, StoreError> {
+    check_schema(client)?;
+    Ok(client
+        .query_opt(
+            "SELECT rows FROM shares_outstanding_load WHERE concept = $1 AND frame = $2 AND file_sha256 = $3",
+            &[&concept, &frame, &sha256],
+        )?
+        .map(|r| r.get::<_, i32>(0) as u64))
+}
+
 /// Replaces one frame's values (`concept` like `dei:EntityCommonStockSharesOutstanding`).
 /// Counts of zero or less are left out. Returns the rows stored.
 pub fn replace_shares_frame(
@@ -25,6 +42,14 @@ pub fn replace_shares_frame(
     sha256: &str,
 ) -> Result<u64, StoreError> {
     check_schema(client)?;
+    // The same file again: nothing to replace (and nothing for the steps
+    // after this one to rebuild).
+    if let Some(row) = client.query_opt(
+        "SELECT rows FROM shares_outstanding_load WHERE concept = $1 AND frame = $2 AND file_sha256 = $3",
+        &[&concept, &frame, &sha256],
+    )? {
+        return Ok(row.get::<_, i32>(0) as u64);
+    }
     let mut tx = client.transaction()?;
     tx.execute(
         "DELETE FROM shares_outstanding_fact WHERE concept = $1 AND frame = $2",
@@ -163,7 +188,9 @@ pub fn store_cover_counts(client: &mut Client, counts: &[CoverCount]) -> Result<
             "INSERT INTO shares_outstanding_fact (concept, frame, frame_end, cik, as_of, shares, accession)
              VALUES ($1, $2, $3::text::date, $4, $5::text::date, $6, $2)
              ON CONFLICT (concept, frame, cik) DO UPDATE
-             SET frame_end = EXCLUDED.frame_end, as_of = EXCLUDED.as_of, shares = EXCLUDED.shares",
+             SET frame_end = EXCLUDED.frame_end, as_of = EXCLUDED.as_of, shares = EXCLUDED.shares
+             WHERE (shares_outstanding_fact.frame_end, shares_outstanding_fact.as_of, shares_outstanding_fact.shares)
+                   IS DISTINCT FROM (EXCLUDED.frame_end, EXCLUDED.as_of, EXCLUDED.shares)",
             &[&COVER_CONCEPT, &c.accession, &c.report_date, &c.cik, &c.as_of, &c.shares],
         )?;
         n += 1;

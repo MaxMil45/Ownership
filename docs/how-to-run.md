@@ -459,7 +459,7 @@ It reads a page only when you ask: the popup's **Find people and companies on th
 
 ### Keeping the database fast
 
-`docker/compose.yaml` gives PostgreSQL memory for the 40 GB database (2 GB shared buffers, 64 MB per sort, SSD costs, parallel scans, no JIT) and a minute to shut down cleanly; run `docker-compose -f docker/compose.yaml up -d` once after upgrading to apply it (the data stays). `& $oe db-maintain` refreshes the statistics the query planner uses (`VACUUM (ANALYZE)`, about 10 seconds); `scripts\update.ps1` runs it after every load. `docker\bench.sql` times the queries the app uses:
+`docker/compose.yaml` gives PostgreSQL memory for the 40 GB database (2 GB shared buffers, 64 MB per sort, SSD costs, parallel scans, no JIT) and a minute to shut down cleanly; run `docker-compose -f docker/compose.yaml up -d` once after upgrading to apply it (the data stays). `& $oe db-maintain` refreshes the statistics the query planner uses (`VACUUM (ANALYZE)`, about 10 seconds); `scripts\update.ps1` runs it with `--if-changed`. All rebuild steps in `update.ps1` use `--if-changed` (`oe step-stamps` lists recorded runs, `oe step-stamps --clear` forces a full rebuild): on the 49 GB database an unchanged `update.ps1` run takes ~12 s instead of 36 min. `docker\bench.sql` times the queries the app uses:
 
 ```powershell
 Get-Content docker\bench.sql | docker exec -i oe-postgres psql -U oe -d ownership

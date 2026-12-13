@@ -59,6 +59,8 @@ mod sharescmd;
 #[cfg(feature = "db")]
 mod siccmd;
 #[cfg(feature = "db")]
+mod stepgate;
+#[cfg(feature = "db")]
 mod studycmd;
 #[cfg(feature = "db")]
 mod studyjson;
@@ -435,6 +437,16 @@ USAGE:
         Refresh the database's statistics and visibility maps (VACUUM ANALYZE), so queries
         stay fast after large loads. Safe at any time; scripts/update.ps1 runs it.
 
+    oe <step> ... --if-changed
+        Run a rebuild step (ptr-load, shares-outstanding, sic-codes, aliases, company-directory,
+        people-index, registry-build, events-build, outcomes-build, model-scorecard, db-maintain)
+        only when a table, file or the program it depends on changed since its last successful
+        --if-changed run; otherwise print that it was skipped. scripts/update.ps1 uses it.
+
+    oe step-stamps [--clear]
+        When each --if-changed step last ran and how long it took; --clear forgets them, so
+        every step runs again.
+
     oe fetch <url> <output-file>
         Download one EDGAR document politely.
 
@@ -449,9 +461,9 @@ fn version_line() -> String {
     format!("oe {}", env!("CARGO_PKG_VERSION"))
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match args.first().map(String::as_str) {
+/// Runs one command (`oe <command> ...`).
+fn run(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
         Some("parse-form4") => match args.get(1) {
             Some(file) => parse_form4(Path::new(file)),
             None => Err("parse-form4 needs a file".into()),
@@ -530,6 +542,8 @@ fn main() -> ExitCode {
         #[cfg(feature = "db")]
         Some("db-maintain") => dbcmd::maintain(&args[1..]),
         #[cfg(feature = "db")]
+        Some("step-stamps") => stepgate::step_stamps(&args[1..]),
+        #[cfg(feature = "db")]
         Some("officials-load") => officials_db::officials_load(&args[1..]),
         #[cfg(feature = "db")]
         Some("official") => officials_db::official(&args[1..]),
@@ -602,6 +616,7 @@ fn main() -> ExitCode {
         | Some("as-of")
         | Some("filing")
         | Some("db-maintain")
+        | Some("step-stamps")
         | Some("officials-load")
         | Some("official")
         | Some("ptr-load")
@@ -644,7 +659,22 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some(other) => Err(format!("unknown command {other:?}\n\n{USAGE}")),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "db")]
+    let result = match args.iter().position(|a| a == stepgate::FLAG) {
+        Some(i) => {
+            let mut rest = args.clone();
+            rest.remove(i);
+            stepgate::if_changed(&rest, run)
+        }
+        None => run(&args),
     };
+    #[cfg(not(feature = "db"))]
+    let result = run(&args);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -666,25 +696,123 @@ pub(crate) fn find_xml_files(root: &Path) -> Result<Vec<PathBuf>, String> {
 /// Every file with the extension ``ext`` (any letter case) under ``root``,
 /// sorted by path, skipping the ``unparsed`` folder.
 pub(crate) fn find_files(root: &Path, ext: &str) -> Result<Vec<PathBuf>, String> {
-    fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    find_files_with(root, &[ext], None)
+}
+
+/// Every file with one of the extensions ``exts`` (any letter case) under
+/// ``root``, sorted by path, skipping the ``unparsed`` folder; with
+/// ``modified_since``, only files modified at or after that time.
+///
+/// One pass over the tree, reading each entry's type and times from the
+/// folder listing itself (no extra call per file: on Windows a separate
+/// `metadata` call opens every file, which took minutes for the ~470,000
+/// downloaded filings).
+pub(crate) fn find_files_with(
+    root: &Path,
+    exts: &[&str],
+    modified_since: Option<std::time::SystemTime>,
+) -> Result<Vec<PathBuf>, String> {
+    fn walk(
+        dir: &Path,
+        exts: &[&str],
+        since: Option<std::time::SystemTime>,
+        out: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
         for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.is_dir() {
-                if path.file_name().is_some_and(|n| n == UNPARSED_DIR) {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if kind.is_dir() {
+                if entry.file_name() == UNPARSED_DIR {
                     continue;
                 }
-                walk(&path, ext, out)?;
-            } else if path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case(ext))
+                walk(&path, exts, since, out)?;
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| exts.iter().any(|e| x.eq_ignore_ascii_case(e)))
             {
+                if let Some(since) = since {
+                    let fresh = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|t| t >= since);
+                    if !fresh {
+                        continue;
+                    }
+                }
                 out.push(path);
             }
         }
         Ok(())
     }
     let mut files = Vec::new();
-    walk(root, ext, &mut files)?;
+    let mut subdirs = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if kind.is_dir() {
+            if entry.file_name() == UNPARSED_DIR {
+                continue;
+            }
+            subdirs.push(path);
+        } else if kind.is_file()
+            && path
+                .extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| exts.iter().any(|e| x.eq_ignore_ascii_case(e)))
+        {
+            if let Some(since) = modified_since {
+                let fresh = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t >= since);
+                if !fresh {
+                    continue;
+                }
+            }
+            files.push(path);
+        }
+    }
+    if subdirs.len() >= 16 {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 8))
+            .unwrap_or(4);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let parts: Vec<Result<Vec<PathBuf>, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut local = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(dir) = subdirs.get(i) else {
+                                break;
+                            };
+                            walk(dir, exts, modified_since, &mut local)?;
+                        }
+                        Ok(local)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("walk worker panicked".into()))
+                })
+                .collect()
+        });
+        for part in parts {
+            files.extend(part?);
+        }
+    } else {
+        for dir in &subdirs {
+            walk(dir, exts, modified_since, &mut files)?;
+        }
+    }
     files.sort();
     Ok(files)
 }

@@ -1370,15 +1370,15 @@ fn f13_period_fingerprints_on(
     }
     let mut shares_stats: HashMap<String, String> = HashMap::new();
     for r in conn.query(
-        "SELECT period::text, count(*), coalesce(sum(shares), 0.0)::float8
+        "SELECT period::text, count(*), coalesce(sum(shares::numeric), 0)::text
          FROM issuer_shares
          GROUP BY period",
         &[],
     )? {
         let p: String = r.get(0);
         let n: i64 = r.get(1);
-        let sum_s: f64 = r.get(2);
-        shares_stats.insert(p, format!("{n}:{:.0}", sum_s));
+        let sum_s: String = r.get(2);
+        shares_stats.insert(p, format!("{n}:{sum_s}"));
     }
 
     let empty = "";

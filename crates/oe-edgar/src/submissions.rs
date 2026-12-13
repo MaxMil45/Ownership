@@ -135,6 +135,137 @@ fn str_field(v: &Json, key: &str) -> String {
         .to_string()
 }
 
+/// Parses only the top-level `"formerNames"` array of a submissions API JSON
+/// response without parsing the large `"filings"` tables that follow it.
+/// Matches [`parse_submissions`] on every valid submissions document.
+pub fn parse_former_names(text: &str) -> Result<Vec<FormerName>, SubmissionsError> {
+    if let Some(slice) = find_top_level_array(text, "formerNames") {
+        let arr = json::parse(slice)?;
+        return Ok(arr
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .map(|f| FormerName {
+                name: str_field(f, "name"),
+                from: str_field(f, "from"),
+                to: str_field(f, "to"),
+            })
+            .collect());
+    }
+    Ok(parse_submissions(text)?.former_names)
+}
+
+/// Returns the raw `[...]` JSON slice for top-level object `key` if found
+/// before the large `"filings"` key, respecting JSON strings and escapes.
+fn find_top_level_array<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let skip_ws = |p: &mut usize| {
+        while *p < len && matches!(bytes[*p], b' ' | b'\t' | b'\r' | b'\n') {
+            *p += 1;
+        }
+    };
+    let skip_str = |p: &mut usize| -> Option<(usize, usize)> {
+        if *p >= len || bytes[*p] != b'"' {
+            return None;
+        }
+        *p += 1;
+        let start = *p;
+        while *p < len {
+            match bytes[*p] {
+                b'\\' => *p += 2,
+                b'"' => {
+                    let end = *p;
+                    *p += 1;
+                    return Some((start, end));
+                }
+                _ => *p += 1,
+            }
+        }
+        None
+    };
+    let skip_val = |p: &mut usize| -> Option<(usize, usize)> {
+        skip_ws(p);
+        if *p >= len {
+            return None;
+        }
+        let start = *p;
+        match bytes[*p] {
+            b'"' => {
+                skip_str(p)?;
+                Some((start, *p))
+            }
+            b'{' | b'[' => {
+                let mut depth = 0usize;
+                while *p < len {
+                    match bytes[*p] {
+                        b'"' => {
+                            skip_str(p)?;
+                        }
+                        b'{' | b'[' => {
+                            depth += 1;
+                            *p += 1;
+                        }
+                        b'}' | b']' => {
+                            depth = depth.checked_sub(1)?;
+                            *p += 1;
+                            if depth == 0 {
+                                return Some((start, *p));
+                            }
+                        }
+                        _ => *p += 1,
+                    }
+                }
+                None
+            }
+            _ => {
+                while *p < len
+                    && !matches!(bytes[*p], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                {
+                    *p += 1;
+                }
+                Some((start, *p))
+            }
+        }
+    };
+
+    skip_ws(&mut i);
+    if i >= len || bytes[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    loop {
+        skip_ws(&mut i);
+        if i >= len || bytes[i] == b'}' {
+            return None;
+        }
+        let (ks, ke) = skip_str(&mut i)?;
+        let k = &text[ks..ke];
+        skip_ws(&mut i);
+        if i >= len || bytes[i] != b':' {
+            return None;
+        }
+        i += 1;
+        skip_ws(&mut i);
+        if k == key {
+            if i < len && bytes[i] == b'[' {
+                let (vs, ve) = skip_val(&mut i)?;
+                return Some(&text[vs..ve]);
+            }
+            return None;
+        }
+        if k == "filings" {
+            return None;
+        }
+        skip_val(&mut i)?;
+        skip_ws(&mut i);
+        if i < len && bytes[i] == b',' {
+            i += 1;
+        }
+    }
+}
+
 /// Parses a submissions API response.
 pub fn parse_submissions(text: &str) -> Result<Submissions, SubmissionsError> {
     let root = json::parse(text)?;
@@ -485,5 +616,21 @@ mod tests {
         let e = find_ticker(&entries, "synw").unwrap();
         assert_eq!(e.cik, 9_999_901);
         assert!(find_ticker(&entries, "NOPE").is_none());
+    }
+
+    #[test]
+    fn parse_former_names_matches_full_submissions() {
+        let sample = r#"{"cik":"320193","name":"Apple Inc.","formerNames":[{"name":"APPLE COMPUTER INC","from":"1994-01-26T00:00:00.000Z","to":"2007-01-09T00:00:00.000Z"},{"name":"\"QUOTED\" [CO]","from":"1990-01-01T00:00:00.000Z","to":"1994-01-25T00:00:00.000Z"}],"filings":{"recent":{"accessionNumber":[],"form":[],"filingDate":[],"reportDate":[],"acceptanceDateTime":[],"primaryDocument":[]}}}"#;
+        let fast = parse_former_names(sample).unwrap();
+        let full = parse_submissions(sample).unwrap().former_names;
+        assert_eq!(fast, full);
+        assert_eq!(fast.len(), 2);
+        assert_eq!(fast[1].name, "\"QUOTED\" [CO]");
+
+        let syn = fixture("submissions_synthetic.json");
+        assert_eq!(
+            parse_former_names(&syn).unwrap(),
+            parse_submissions(&syn).unwrap().former_names
+        );
     }
 }

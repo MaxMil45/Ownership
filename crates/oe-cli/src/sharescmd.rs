@@ -119,9 +119,15 @@ pub fn shares_outstanding(argv: &[String]) -> Result<(), String> {
         for (taxonomy, tag) in oe_store::SHARES_CONCEPTS {
             let file = dir.join(format!("{taxonomy}-{tag}-{frame}.json"));
             // A frame keeps changing while companies file for that quarter
-            // (up to about a year for annual reporters): fetched again then.
+            // (up to about a year for annual reporters): fetched again at most once a day.
             let settled = now_year - year_of(&end) >= 1.5;
-            if !offline && !(settled && file.exists()) {
+            let fresh_today = file
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() < 86_400);
+            if !offline && !((settled || fresh_today) && file.exists()) {
                 download(&oe_edgar::frame_url(taxonomy, tag, "shares", &frame), &file)?;
             }
             if !file.exists() {
@@ -130,34 +136,71 @@ pub fn shares_outstanding(argv: &[String]) -> Result<(), String> {
             }
             let text =
                 std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let concept = format!("{taxonomy}:{tag}");
+            let sha = oe_core::sha256_hex(text.as_bytes());
+            if let Some(n) = oe_store::shares_frame_loaded(&mut client, &concept, &frame, &sha)
+                .map_err(|e| e.to_string())?
+            {
+                println!("{frame} {taxonomy}:{tag}: {n} companies (unchanged)");
+                continue;
+            }
             let parsed =
                 oe_edgar::parse_frame(&text).map_err(|e| format!("{}: {e}", file.display()))?;
             let n = oe_store::replace_shares_frame(
                 &mut client,
-                &format!("{taxonomy}:{tag}"),
+                &concept,
                 &frame,
                 &end,
                 &parsed.facts,
-                &oe_core::sha256_hex(text.as_bytes()),
+                &sha,
             )
             .map_err(|e| e.to_string())?;
             println!("{frame} {taxonomy}:{tag}: {n} companies");
         }
     }
-    let (rows, earlier) = oe_store::build_issuer_shares(&mut client).map_err(|e| e.to_string())?;
-    println!(
-        "from the frames: {rows} company-quarters ({earlier} from a count more than 3 months before the quarter end)"
-    );
+    // `issuer_shares` is rebuilt only when what it is built from changed:
+    // the rebuild rewrites 420,000 rows, and every step after this one would
+    // then count it as changed.
+    let gate = |client: &mut oe_store::Client| {
+        oe_store::stamp::tables_unchanged(client, BUILD_KEY, BUILD_TABLES)
+            .map_err(|e| e.to_string())
+    };
+    if !gate(&mut client)? {
+        let (rows, earlier) =
+            oe_store::build_issuer_shares(&mut client).map_err(|e| e.to_string())?;
+        println!(
+            "from the frames: {rows} company-quarters ({earlier} from a count more than 3 months before the quarter end)"
+        );
+    }
     if covers {
         cover_counts(&mut client, offline)?;
     }
+    if gate(&mut client)? {
+        println!(
+            "shares outstanding: no new count since the last build, kept ({:.0} s)",
+            started.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
+    let t = std::time::Instant::now();
     let (rows, earlier) = oe_store::build_issuer_shares(&mut client).map_err(|e| e.to_string())?;
+    oe_store::stamp::remember_tables(
+        &mut client,
+        BUILD_KEY,
+        BUILD_TABLES,
+        t.elapsed().as_secs_f64(),
+    )
+    .map_err(|e| e.to_string())?;
     println!(
         "shares outstanding picked for {rows} company-quarters ({earlier} from a count more than 3 months before the quarter end) in {:.0} s",
         started.elapsed().as_secs_f64()
     );
     Ok(())
 }
+
+const BUILD_KEY: &str = "shares-outstanding: issuer_shares";
+/// What `build_issuer_shares` reads, and what it writes.
+const BUILD_TABLES: &[&str] = &["shares_outstanding_fact", "f13_period", "issuer_shares"];
 
 /// Counts from cover pages for the companies the frames leave out (share
 /// classes reported apart: Meta, Berkshire, Comcast, UPS).

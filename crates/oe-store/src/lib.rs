@@ -50,6 +50,7 @@ pub mod rows;
 pub mod sc13d_text;
 pub mod shares;
 pub mod sources;
+pub mod stamp;
 pub mod study;
 pub mod study_read;
 
@@ -70,8 +71,8 @@ pub use company::{
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,
-    maintain, migrate, status, trade_history, FlowDay, HistoryTrade, LinkReport, LoadReport,
-    MaintainReport, Status, StoreError, MIGRATIONS,
+    maintain, migrate, status, trade_history, waiting_amendments, FlowDay, HistoryTrade,
+    LinkReport, LoadReport, MaintainReport, Status, StoreError, MIGRATIONS,
 };
 pub use delisting::{
     delisting_count, load_delistings, DelistingRow, DELISTING_8K_ITEMS, DELISTING_FORMS,
@@ -186,8 +187,8 @@ pub use rows::{
 };
 pub use shares::{
     build_issuer_shares, companyfacts_loaded_ciks, missing_share_counts, periods_for_shares,
-    replace_shares_frame, store_companyfacts_shares, store_cover_counts, CoverCount, COVER_CONCEPT,
-    SHARES_CONCEPTS,
+    replace_shares_frame, shares_frame_loaded, store_companyfacts_shares, store_cover_counts,
+    CoverCount, COVER_CONCEPT, SHARES_CONCEPTS,
 };
 pub use sources::{
     data_health, freshness, outdated, BuildHealth, DataHealth, Freshness, SourceHealth,
