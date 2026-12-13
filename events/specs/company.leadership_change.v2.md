@@ -28,7 +28,7 @@ A sentence is cut at ". " followed by a capital letter or at a line break.
 ## Acceptance test (fixed now, applied once, before anything is shown)
 
 1. Draw **50** filings with seed `5020001` (the filing's accession number hashed with FNV-1a; the 50 smallest hashes) from the readable filings filed 2024-01-01 to 2026-11-30 (the modern HTML format).
-2. A person (the maintainer or Claude, saying which) reads each section and records, for every extracted change: kind right or wrong; person right (the person the sentence is about), wrong, or none; role right, wrong or none. Changes the reader missed are counted as **missed**.
+2. A person (the maintainer or the AI assistant, saying which) reads each section and records, for every extracted change: kind right or wrong; person right (the person the sentence is about), wrong, or none; role right, wrong or none. Changes the reader missed are counted as **missed**.
 3. The extracted names and roles are shown in the product only for the field that reaches **at least 90%** of extracted values right (kind, person and role judged separately). A field below 90% is not shown; the event then reads like version 1 plus the kinds that passed.
 4. The sample, the verdicts and the numbers are kept in `data/review/leadership-sample-checked.tsv` and written into the ADR addendum. The sample is **not** redrawn after a rule is changed; a changed word list is `company.leadership_change@3` and a new sample.
 5. Also reported (no threshold): the share of filings unreadable, the share of readable filings with kind `other`, and how many changes were missed in the 50.
@@ -49,7 +49,7 @@ As version 1: `known_on` is the 8-K's filing date (US Eastern); the receipt is t
 
 ## Result of the acceptance test (2026-12-11)
 
-Sample: the 50 readable filings with the smallest hashes (seed `5020001`) filed 2024-01-01 to 2026-11-30 (all 50 of the first 50 listed were readable). Reader and judge: Claude (the same author as the reader, so the maintainer should spot-check `data/review/leadership-sample-checked.tsv`, one line per extracted change). One implementation fault was found after the first look at the sample and fixed before judging: the item's printed title ("Departure of Directors or Certain Officers; ...") was read as part of the section and produced false departures; the title lines are now dropped as part of finding the section. No word list was changed. The 50 filings were then read again from the SEC with the fixed section finder.
+Sample: the 50 readable filings with the smallest hashes (seed `5020001`) filed 2024-01-01 to 2026-11-30 (all 50 of the first 50 listed were readable). Reader and judge: the AI assistant (the same author as the reader, so the maintainer should spot-check `data/review/leadership-sample-checked.tsv`, one line per extracted change). One implementation fault was found after the first look at the sample and fixed before judging: the item's printed title ("Departure of Directors or Certain Officers; ...") was read as part of the section and produced false departures; the title lines are now dropped as part of finding the section. No word list was changed. The 50 filings were then read again from the SEC with the fixed section finder.
 
 | Field | Extracted | Right | Share | Needed |
 |---|---|---|---|---|

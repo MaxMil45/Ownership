@@ -16,7 +16,7 @@ For each filing: download the complete submission text file under the SEC rate l
 | C2 fields present | among `ok` rows: largest percent present; event date present; Item 4 span found | each >= 0.95 |
 | C3 plausible | among `ok` rows with an event date: event date on or before the acceptance date and no more than 10 years before it | >= 0.97 |
 | C3b subject | among `ok` rows: subject CIK present | >= 0.99 |
-| C4 audit | 30 filings drawn from the population outside the pilot sample (ascending FNV-1a 64 of `"research.sc13d_history@1|" + accession`, first 30 readable), read by Claude **before E1's answers for them are looked at**; gold written and committed first; scored on largest percent (±0.05 pp), event date, fires (>= 5) and Item 4 group | each field >= 28/30 |
+| C4 audit | 30 filings drawn from the population outside the pilot sample (ascending FNV-1a 64 of `"research.sc13d_history@1|" + accession`, first 30 readable), read by the AI assistant **before E1's answers for them are looked at**; gold written and committed first; scored on largest percent (±0.05 pp), event date, fires (>= 5) and Item 4 group | each field >= 28/30 |
 
 A row whose event date fails C3 keeps its date and is flagged `event_date_suspect`; a later rule must leave flagged dates out. Every check and its count is written to the load log (`schedule13_text_load`) and to `research/results/sc13d_history.v1.md`.
 

@@ -32,7 +32,7 @@ The only wrong field: `0001193125-16-588873`, `largest_shares`. Gold is 0; E1 an
 
 ## What this result does and does not show
 
-* **The gold and the extractor have the same author.** Claude wrote the test gold, then E1. E1 was tuned on the dev split only, but its author had already read the 50 test filings. What was learned about their layouts (glued footnote markers, a percentage with no `%` sign, several classes on one cover) may have shaped the rules. The 50/50 agreement is therefore an upper bound on E1's accuracy on unseen filings. The maintainer's spot check (below) is the independent part.
+* **The gold and the extractor have the same author.** The AI assistant wrote the test gold, then E1. E1 was tuned on the dev split only, but its author had already read the 50 test filings. What was learned about their layouts (glued footnote markers, a percentage with no `%` sign, several classes on one cover) may have shaped the rules. The 50/50 agreement is therefore an upper bound on E1's accuracy on unseen filings. The maintainer's spot check (below) is the independent part.
 * **`item4_group` mostly checks the implementation.** The gold group is the registered rule applied to the text between the Item 4 and Item 5 headings, with spans fixed by reading. E1 uses the same boundary rule, and its pattern matcher gives the same groups as Python `re` on all 50 dev texts. The 50/50 shows that E1 finds the same span and applies the rules faithfully. Whether those rules capture intent was settled when `activist.new_13d_by_intent@1` was registered; this pilot does not test it.
 * **`fires` was trivially met.** Every test filing states a largest percentage of 5% or more. The test cannot show whether E1 separates filings under 5% (a 13D under 5% occurs, as one dev filing at 2.33% shows).
 * **50 filings bound the error rate loosely.** The Wilson lower bound of 0.929 means E1 could still misread up to about 7% of filings of these kinds. Rare layouts (PDF-only filings, scanned pages, non-English covers) are outside the readable population by construction.
@@ -51,9 +51,9 @@ oe sc13d-text extract --split dev
 oe sc13d-text score           # writes data/sc13d_text/score.e1.md
 ```
 
-## Addendum, 2026-12-13: spot check of the test gold (re-read by Claude, not independent)
+## Addendum, 2026-12-13: spot check of the test gold (re-read by the AI assistant, not independent)
 
-The spec asks the maintainer to spot-check at least 15 test gold rows. At the maintainer's request Claude re-read 18 of the 50 test filings, blind to the gold: the filings were chosen by the SHA-256 of `"spot|" + accession` (the 18 smallest), and event date, largest percent, largest shares, number of reporting persons and the Item 4 span and group were read afresh from the filing text before the gold was opened.
+The spec asks the maintainer to spot-check at least 15 test gold rows. At the maintainer's request the AI assistant re-read 18 of the 50 test filings, blind to the gold: the filings were chosen by the SHA-256 of `"spot|" + accession` (the 18 smallest), and event date, largest percent, largest shares, number of reporting persons and the Item 4 span and group were read afresh from the filing text before the gold was opened.
 
 **Result: 18 of 18 rows are right.** One first reading differed (`0000921895-23-002462`, a 10-person cover): it read 8.5% and 8,974,245 from the first five rows only; the remaining rows show 16.5% and 17,437,375, which is what the gold says. That was a reading slip, not a gold error. No gold row was changed and the pilot score stands.
 

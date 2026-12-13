@@ -244,7 +244,7 @@ nobody), a decision history on the page, House members linked to officers.
 
 ## Addendum 10 (2026-12-04): Wrong links found by the gold sample, and the @2 rules
 
-A first full gold sample (281 pairs, checked by Claude against the filings and public records, not yet by the
+A first full gold sample (281 pairs, checked by the AI assistant against the filings and public records, not yet by the
 maintainer) found five wrong automatic links:
 
 * Lightyear Fund III GP, L.P. (13D/G) joined to Lightyear Fund II GP, L.P.; MSD Aqua Partners L.P. joined to the LLC.

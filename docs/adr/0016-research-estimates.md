@@ -4,7 +4,7 @@
 
 ## Context
 
-Evidence studies (ADR 0015) describe what followed each kind of filing; under `method@2` none of the eight found a robust difference. The maintainer wants a predictive model. Any model must keep the project's rules: the point-in-time ledger (ADR 0002), bring-your-own prices with nothing priced published (ADR 0003), pre-registration (ADR 0015), and no buy or sell recommendations (`CLAUDE.md`, 2026-11-25 decision).
+Evidence studies (ADR 0015) describe what followed each kind of filing; under `method@2` none of the eight found a robust difference. The maintainer wants a predictive model. Any model must keep the project's rules: the point-in-time ledger (ADR 0002), bring-your-own prices with nothing priced published (ADR 0003), pre-registration (ADR 0015), and no buy or sell recommendations (`AGENTS.md`, 2026-11-25 decision).
 
 ## Decision
 
@@ -35,7 +35,7 @@ The second Track 1 model asks what a Form 144 notice is followed by in Form 4s (
 
 ## Addendum 2 (2026-12-06): `model_method@2` and `insider.sale_follows_notice@2`
 
-* **Decision on `@1`'s lockbox.** The maintainer asked Claude to decide. `@1` was retired without a lockbox look: its walk-forward ECE (0.031, both years above 0.02) made a `not_shown` almost certain, and a look would have spent the window for nothing. An unopened window may serve a later version (§4).
+* **Decision on `@1`'s lockbox.** The maintainer asked the AI assistant to decide. `@1` was retired without a lockbox look: its walk-forward ECE (0.031, both years above 0.02) made a `not_shown` almost certain, and a look would have spent the window for nothing. An unopened window may serve a later version (§4).
 * **`model_method@2`** (`models/method.v2.md`, pushed with the `@2` spec in `f17fd7e` before any code): `@1` with isotonic calibration on the out-of-fold logits (pool-adjacent-violators, blocks of at least `max(50, n/100)` cases, probabilities `(positives + 0.5) / (cases + 1)`, linear between block mean logits). Code: `oe_model::{IsotonicCalibrator, Calibrator, CalibrationKind}`, chosen from the spec's method (`EvalConfig.calibration`). To keep the map non-decreasing as §2 states, a block's smoothed probability is never below the one before it (`raised`, reported; 0 in the real run). Specs on `model_method@1` keep Platt scaling.
 * **The opening rule is in the program.** A spec may name a condition for opening its lockbox (`ModelDef.lockbox_gate`, `oe_model::LockboxGate`). With `--open-lockbox`, the run checks the condition on its own walk-forward result first and keeps the lockbox closed if it fails (`lockbox_withheld`, shown in the report and on `#/models`). `@2`'s condition: positive skill in both years and pooled walk-forward ECE at most 0.02.
 * **A spent window is spent for every version.** `run_model` refuses `--open-lockbox` if any version of the same model has opened an overlapping window (it checked only the same version before). A bare model name now runs the latest version.
@@ -43,11 +43,11 @@ The second Track 1 model asks what a Form 144 notice is followed by in Form 4s (
 
 ## Addendum 3 (2026-12-06): written results of Track 1 models
 
-§11 ties publishing Track 1 reports to ADR 0003's licence, while Gate 4b asks for a written result in `models/`. The maintainer asked Claude to decide, and the decision is: written results with aggregate figures only (cases, positives, log loss, skill and its range, AUC, ECE, verdict, what it means) are committed under `models/results/`. They are derived only from SEC filings, which carry no third-party licence (ADR 0003's constraints are CUSIP data, prices and congressional disclosures), and they hold no per-case score, company or person. Per-case scores (`model_score`), fitted weights of Track 2 and anything priced stay local as before. ADR 0003's choice of licence for published data sets still applies to data releases and is still open. First results: `insider.next_buyer.v1.md` (killed, Gate 4b) and `insider.sale_follows_notice.v2.md` (`not_shown`).
+§11 ties publishing Track 1 reports to ADR 0003's licence, while Gate 4b asks for a written result in `models/`. The maintainer asked the AI assistant to decide, and the decision is: written results with aggregate figures only (cases, positives, log loss, skill and its range, AUC, ECE, verdict, what it means) are committed under `models/results/`. They are derived only from SEC filings, which carry no third-party licence (ADR 0003's constraints are CUSIP data, prices and congressional disclosures), and they hold no per-case score, company or person. Per-case scores (`model_score`), fitted weights of Track 2 and anything priced stay local as before. ADR 0003's choice of licence for published data sets still applies to data releases and is still open. First results: `insider.next_buyer.v1.md` (killed, Gate 4b) and `insider.sale_follows_notice.v2.md` (`not_shown`).
 
 ## Addendum 4 (2026-12-08): the next slice is a filings-only distress target
 
-**Question.** The maintainer asked for "the best stock recommendation right now", then asked Claude to research which next step is the highest-value and most scientifically honest one, and to build it.
+**Question.** The maintainer asked for "the best stock recommendation right now", then asked the AI assistant to research which next step is the highest-value and most scientifically honest one, and to build it.
 
 **Options compared** (scored 1-5 on resistance to survivorship and look-ahead bias, upside given the eight `method@4` studies and the two Track 1 models, fit with ADRs 0001/0002/0003/0016, and effort with reuse):
 

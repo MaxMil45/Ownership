@@ -10,7 +10,7 @@ For each report id you are given:
 ```json
 {
   "doc_id": "9112454",
-  "reader": "house.scan@1/claude-haiku-5-5",
+  "reader": "house.scan@1/small-model",
   "pages": 1,
   "handwritten": false,
   "transactions": [

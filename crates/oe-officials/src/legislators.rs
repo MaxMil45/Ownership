@@ -7,7 +7,7 @@
 //! names, and each term's chamber, dates, state, district and party; the
 //! committees' ids, names and chamber; who sits on which committee. Not read:
 //! birthdays, gender, office addresses and phone numbers, and the FEC and
-//! OpenSecrets ids (no donor data, `CLAUDE.md`).
+//! OpenSecrets ids (no donor data, `AGENTS.md`).
 
 use oe_core::Date;
 use oe_edgar::json::{self, Json};

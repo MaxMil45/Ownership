@@ -14,7 +14,7 @@ documented in `nport_readme.pdf`.
 
 ## Decision
 
-The maintainer asked Claude to decide (2026-12-04); the recommended option of the plan was taken:
+The maintainer asked the AI assistant to decide (2026-12-04); the recommended option of the plan was taken:
 
 - **What:** common and preferred stock held in shares only (`ASSET_CAT` EC or EP, `UNIT` NS). Bonds, cash,
   derivatives and other units are counted and dropped while reading.

@@ -11,20 +11,20 @@ says so.
 
 ## Rules for whoever does the work
 
-- Read `CLAUDE.md` first. Its ground rules apply to every task here.
+- Read `AGENTS.md` first. Its ground rules apply to every task here.
 - Commit straight to `main` (no pull requests, maintainer's decision 2026-12-09). Before each push:
   `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo clippy --workspace --all-targets --no-default-features -- -D warnings`,
   `cargo test --workspace`, and in `web/` and `extension/`: `npm test` and `npm run build`.
   DB tests when the store changed: `cargo test -p oe-store --test postgres -- --ignored --test-threads=1`.
-- No Claude co-author or attribution line in commits.
+- No the AI assistant co-author or attribution line in commits.
 - A new event rule or study = its spec committed **before** any code (`events/specs/`, `studies/specs/`).
 - Never set `OE_OFFICIALS_ACK`, never open a model lockbox, never use third-party price, CUSIP or
   donor data in the repo, never bypass the SEC rate limiter.
 - Jobs longer than ~10 minutes: write the command or script, then ask the maintainer to run it in
   their own PowerShell window.
 - Windows ignores case in file names: never make two files that differ only in case.
-- When a task is done: tick it here, add a line to `CHANGELOG.md` and to `CLAUDE.md` "Next steps",
+- When a task is done: tick it here, add a line to `CHANGELOG.md` and to `AGENTS.md` "Next steps",
   and update `ROADMAP.md`.
 
 ---

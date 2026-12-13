@@ -20,7 +20,7 @@ R2 may be built and tuned on everything already seen: the pilot's dev and test s
 ## Gate: a fresh blind audit (C4)
 
 * **Sample:** 60 filings from the population, leaving out the pilot sample and the `@1` audit. Order: ascending FNV-1a 64 of `"research.sc13d_history@2|" + accession`. Take the first 60 readable (same readability rule as before); replacements listed.
-* **Gold:** written by Claude from reading each filing, before R2 is run on any of them, and committed before scoring. Same columns and rules as the `@1` audit gold (the Item 4 group is the registered rule on the true Item 4 text).
+* **Gold:** written by the AI assistant from reading each filing, before R2 is run on any of them, and committed before scoring. Same columns and rules as the `@1` audit gold (the Item 4 group is the registered rule on the true Item 4 text).
 * **Pass:** each gated field (largest percent ±0.05 pp, event date, fires, Item 4 group) has accuracy `>= 0.95` (Item 4 group `>= 0.90`) and Wilson 95% lower bound `>= 0.85` (Item 4 group `>= 0.75`), the pilot's gate. Scored once.
 
 ## Build and load checks
