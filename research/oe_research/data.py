@@ -387,13 +387,57 @@ def _is_round2_dir(d: Path) -> bool:
         return False
 
 
+def _is_sequence_dir(d: Path) -> bool:
+    mp = d / "meta.json"
+    if not mp.exists():
+        return False
+    try:
+        return json.loads(mp.read_text(encoding="utf-8")).get("schema") == "sequence.v1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def check_sequence_dir(d: Path) -> list[str]:
+    """`research.sequence_transformer@1` token files: the meta gates, and every case in `cases.csv`
+    strictly before the lockbox start (read from the file, not trusted from the meta)."""
+    from .sequence import MAX_TOKENS, RECORD_BYTES, check_sequence_meta
+
+    d = Path(d)
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    problems = [f"{d.name}: {p}" for p in check_sequence_meta(meta)]
+    cases = pd.read_csv(d / "cases.csv", dtype={"case_ref": str, "known_on": str})
+    if len(cases) and str(cases["known_on"].max()) >= str(meta.get("lockbox_start", "")):
+        problems.append(f"{d.name}: a case on or after the lockbox start {meta.get('lockbox_start')}")
+    size = (d / "tokens.bin").stat().st_size
+    if size != len(cases) * MAX_TOKENS * RECORD_BYTES:
+        problems.append(f"{d.name}: tokens.bin size does not match cases.csv")
+    extra = sorted(p.name for p in d.iterdir() if p.name not in {"meta.json", "cases.csv", "tokens.bin"})
+    if extra:
+        problems.append(f"{d.name}: unexpected files {extra}")
+    return problems
+
+
 def preflight_exports(export_dirs, require_pure_sec: bool = True) -> dict:
-    """Audit every export directory (legacy or `round2.v1`) for lockbox safety, Track 2 exclusion,
-    and price-derived columns."""
+    """Audit every export directory (legacy, `round2.v1` or `sequence.v1`) for lockbox safety,
+    Track 2 exclusion, and price-derived columns."""
     problems = []
     summary = []
     for d in export_dirs:
         d = Path(d)
+        if _is_sequence_dir(d):
+            try:
+                seq_problems = check_sequence_dir(d)
+            except Exception as exc:  # noqa: BLE001
+                seq_problems = [f"{d}: {exc}"]
+            problems += seq_problems
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+            summary.append({
+                "dir": str(d), "target": meta.get("target"), "model_id": meta.get("study"),
+                "rows": meta.get("rows"), "max_known_on": meta.get("max_known_on"),
+                "lockbox_start": meta.get("lockbox_start"), "price_derived_columns": [],
+                "pure_sec": not seq_problems,
+            })
+            continue
         try:
             ex = load_round2_export(d, require_pure_sec=False) if _is_round2_dir(d) else load_export(d)
         except Exception as exc:  # noqa: BLE001
@@ -426,6 +470,16 @@ def sanitize_exports_for_remote(export_dirs, dst_root) -> dict:
     stripped_report = {}
     for d in export_dirs:
         d = Path(d)
+        if _is_sequence_dir(d):
+            seq_problems = check_sequence_dir(d)
+            if seq_problems:
+                raise ValueError("; ".join(seq_problems))
+            out_dir = dst_root / d.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for f in ("meta.json", "cases.csv", "tokens.bin"):
+                (out_dir / f).write_bytes((d / f).read_bytes())
+            stripped_report[d.name] = []
+            continue
         if _is_round2_dir(d):
             ex_r2 = load_round2_export(d, require_pure_sec=True)
             out_dir = dst_root / d.name

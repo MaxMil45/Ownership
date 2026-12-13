@@ -6,6 +6,7 @@
     capacity    --exports DIR... --out DIR  research.model_capacity@1 (legacy)
     capacity-v2 --exports DIR... --out DIR  research.model_capacity@2 (pure-SEC, matched-arm, GPU-ready)
     headroom    --exports DIR... --out DIR  research.feature_headroom@1 (Round 2 cross-filing + distress)
+    sequence    --exports DIR --out DIR     research.sequence_transformer@1 (Round 3b filing-sequence Transformer)
     freeze      --exports DIR... [--out DIR] train and freeze checksummed oe.tree_ensemble.v1 artifacts
     ui-summary  [--run DIR] [--out FILE]     aggregate-only summary of a headroom run for the web app
 """
@@ -16,7 +17,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import artifact, capacity, capacity_v2, headroom, uisummary
+from . import artifact, capacity, capacity_v2, headroom, sequence, uisummary
 from .data import (folds, load_export, load_round2_export, preflight_exports,
                    sanitize_exports_for_remote)
 
@@ -77,6 +78,18 @@ def main(argv=None) -> int:
     h1.add_argument("--draws", type=int, default=headroom.DRAWS)
     h1.add_argument("--ece-draws", type=int, default=headroom.ECE_DRAWS)
     h1.add_argument("--kblocks", type=int, default=headroom.N_KBLOCKS)
+
+    sq = sub.add_parser("sequence")
+    sq.add_argument("--exports", required=True, help="Folder holding <target>.r2 and <target>.seq")
+    sq.add_argument("--out", required=True)
+    sq.add_argument("--targets", nargs="+", choices=["next_buyer", "sale_follows_notice"])
+    sq.add_argument("--years", nargs="+", type=int)
+    sq.add_argument("--threads", type=int, default=0)
+    sq.add_argument("--cpu", action="store_true", help="Force CPU even when a GPU is available")
+    sq.add_argument("--draws", type=int, default=sequence.DRAWS)
+    sq.add_argument("--ece-draws", type=int, default=sequence.ECE_DRAWS)
+    sq.add_argument("--smoke", action="store_true",
+                    help="Smoke test only: one seed, 2 epochs, no benchmarks, no evaluation (never a result)")
 
     fz = sub.add_parser("freeze")
     fz.add_argument("--exports", nargs="+", required=True)
@@ -153,6 +166,20 @@ def main(argv=None) -> int:
             draws=a.draws,
             ece_draws=a.ece_draws,
             n_blocks=a.kblocks,
+        )
+        return 0
+
+    if a.cmd == "sequence":
+        exports = Path(a.exports)
+        pf = preflight_exports(sorted(d for d in exports.iterdir() if (d / "meta.json").exists()),
+                               require_pure_sec=True)
+        if not pf["ok"]:
+            raise SystemExit("preflight failed: " + "; ".join(pf["problems"]))
+        sequence.run_sequence(
+            exports, a.out, targets=a.targets, years=a.years, threads=a.threads,
+            use_gpu=False if a.cpu else None, draws=a.draws, ece_draws=a.ece_draws,
+            epochs_cap=2 if a.smoke else sequence.MAX_EPOCHS,
+            seeds=(0,) if a.smoke else sequence.SEEDS, skip_bench=a.smoke,
         )
         return 0
 
