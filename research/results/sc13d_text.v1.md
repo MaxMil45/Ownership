@@ -50,3 +50,11 @@ oe sc13d-text fetch           # the fixed sample, 100+ downloads
 oe sc13d-text extract --split dev
 oe sc13d-text score           # writes data/sc13d_text/score.e1.md
 ```
+
+## Addendum, 2026-12-13: spot check of the test gold (re-read by Claude, not independent)
+
+The spec asks the maintainer to spot-check at least 15 test gold rows. At the maintainer's request Claude re-read 18 of the 50 test filings, blind to the gold: the filings were chosen by the SHA-256 of `"spot|" + accession` (the 18 smallest), and event date, largest percent, largest shares, number of reporting persons and the Item 4 span and group were read afresh from the filing text before the gold was opened.
+
+**Result: 18 of 18 rows are right.** One first reading differed (`0000921895-23-002462`, a 10-person cover): it read 8.5% and 8,974,245 from the first five rows only; the remaining rows show 16.5% and 17,437,375, which is what the gold says. That was a reading slip, not a gold error. No gold row was changed and the pilot score stands.
+
+**This does not replace the independent check.** The same author wrote the gold, the extractor and this re-read, so it can only catch slips, not a shared misunderstanding of a form. The maintainer's own spot check of at least 15 rows remains open and is still owed.
