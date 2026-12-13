@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a reproducible problem with Ownership Engine.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security vulnerabilities, do not use this form. See [SECURITY.md](https://github.com/MaxMil45/Ownership/blob/main/SECURITY.md).
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: Describe the behavior you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include the exact command or page and a concise error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest repeatable set of steps. Use synthetic data where possible.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Ownership Engine commit/version, and relevant Rust, Node, or Docker versions.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed credentials, private information, database contents, and downloaded datasets from this report.
+          required: true

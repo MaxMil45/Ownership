@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup and usage documentation
+    url: https://github.com/MaxMil45/Ownership/tree/main/docs/guide
+    about: Check the install, first-run, and daily-use guides before opening an issue.
+  - name: Security vulnerability
+    url: https://github.com/MaxMil45/Ownership/security
+    about: Do not report security vulnerabilities in public issues. Use private reporting if enabled.
