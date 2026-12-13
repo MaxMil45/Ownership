@@ -61,43 +61,35 @@ export function Overview() {
 
   return (
     <>
-      <section className="hero compact-hero">
-        <div className="hero-top">
-          <div>
-            <h1>Ownership workspace</h1>
-            <p className="intro">
-              Insiders, 5% activists, 13F institutions, and Congress from public filings on this computer. Every fact
-              links to its <Term id="receipt">source filing</Term>.
-            </p>
-          </div>
+      <section className="command-bar">
+        <div className="command-bar-main">
+          <SearchBox big />
           {through && (
-            <p className="freshness">
-              <span className="dot" aria-hidden="true" /> Newest event: <b>{longDay(through)}</b>
-            </p>
+            <span className="freshness">
+              <span className="dot" aria-hidden="true" /> Through <b>{longDay(through)}</b>
+            </span>
           )}
         </div>
-        <SearchBox big />
         <div className="quick-bar">
           {watchlist.items.length > 0 ? (
             <>
-              <span className="muted">Watchlist:</span>
+              <span className="micro-label">Watchlist</span>
               {watchlist.items.slice(0, 8).map((w) => (
-                <a key={watchKey(w)} className="quick-pill" href={watchHref(w)}>
+                <a key={watchKey(w)} className="quick-link" href={watchHref(w)}>
                   {w.kind === "company" && w.ticker ? <span className="ticker">{w.ticker}</span> : null}
-                  <span>{w.kind === "company" && w.ticker ? w.name : w.name}</span>
+                  <span>{w.name}</span>
                 </a>
               ))}
             </>
           ) : (
-            <p className="examples">
-              Try:{" "}
-              {EXAMPLES.map((e, i) => (
-                <span key={e}>
-                  {i > 0 && " · "}
-                  <a href={hashFor("/search", { q: e })}>{e}</a>
-                </span>
+            <>
+              <span className="micro-label">Jump to</span>
+              {EXAMPLES.map((e) => (
+                <a key={e} className="quick-link" href={hashFor("/search", { q: e })}>
+                  {e}
+                </a>
               ))}
-            </p>
+            </>
           )}
         </div>
       </section>
@@ -116,7 +108,7 @@ export function Overview() {
                   All
                 </button>
                 <button type="button" aria-pressed={kind === "watchlist"} onClick={() => setKind("watchlist")}>
-                  ★ Watchlist{watchlist.items.length > 0 ? ` (${watchlist.items.length})` : ""}
+                  Watchlist{watchlist.items.length > 0 ? ` (${watchlist.items.length})` : ""}
                 </button>
                 {GROUPS.map((g) => (
                   <button key={g.id} type="button" aria-pressed={kind === g.id} onClick={() => setKind(g.id)}>
@@ -148,8 +140,8 @@ export function Overview() {
               </Loaded>
             ) : kind === "watchlist" && watchlist.items.length === 0 ? (
               <div className="empty">
-                Your watchlist is empty. Open any company or investor profile and click <strong>☆ Watch</strong> to
-                track all of their filings here.
+                No watched companies or investors yet. Open any profile and click <strong>Watch</strong> to filter
+                this stream to your list.
               </div>
             ) : (
               <Loaded state={latest}>{(l) => <EventList events={l} />}</Loaded>
@@ -182,8 +174,8 @@ export function Overview() {
             </div>
             {watchlist.items.length === 0 ? (
               <p className="sub">
-                Pin companies, insiders, funds, or members of Congress from any profile page with{" "}
-                <strong>☆ Watch</strong>. Saved locally in this browser.
+                Pin companies, insiders, funds, or members of Congress from any profile with <strong>Watch</strong>.
+                Stored locally in this browser.
               </p>
             ) : (
               <ul className="watch-list">
