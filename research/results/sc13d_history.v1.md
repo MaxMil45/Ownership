@@ -1,16 +1,16 @@
 # Result: `research.sc13d_history@1`. Stopped at the blind audit (C4 failed)
 
-**Spec:** `research/specs/sc13d_history.v1.md` (commit `f79534d`, before any filing outside the pilot sample was downloaded) · **Run:** 2026-12-13 · **Data:** SEC filings only
+**Spec:** `research/specs/sc13d_history.v1.md` (commit `6628f54`, before any filing outside the pilot sample was downloaded) · **Run:** 2026-12-13 · **Data:** SEC filings only
 
 ## Order of work
 
 | Step | Commit |
 | --- | --- |
-| Spec pre-registered | `f79534d` |
-| Audit drawn (`oe sc13d-text audit-fetch`: the first 30 filings in audit order were all readable) and read; audit gold written before E1 ran on any of them; history and load commands; migration `0039_schedule13_text` | `6f95711` |
+| Spec pre-registered | `6628f54` |
+| Audit drawn (`oe sc13d-text audit-fetch`: the first 30 filings in audit order were all readable) and read; audit gold written before E1 ran on any of them; history and load commands; migration `0039_schedule13_text` | `126337c` |
 | C4 scored once (`oe sc13d-text audit-score`) | this file |
 
-## C4: E1 (frozen at `10d853b`) on the blind audit
+## C4: E1 (frozen at `e3a1da3`) on the blind audit
 
 | Field | Gated | Right | Pass at |
 | --- | --- | --- | --- |

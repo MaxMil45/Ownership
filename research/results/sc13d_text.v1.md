@@ -8,8 +8,8 @@
 | --- | --- |
 | Spec pre-registered | `ecbb70d` |
 | Sampler (`oe sc13d-text list|fetch|show`) and the 50-row test gold, before any extractor code | `52e69b6` |
-| Item 4 line spans of the test gold (`research/gold/sc13d_text.test_spans.v1.tsv`), before any extractor code | `acf56a1` |
-| E1 (`oe_sched13::extract`, `oe_sched13::pattern`), built on the dev split only, committed before scoring | `10d853b` |
+| Item 4 line spans of the test gold (`research/gold/sc13d_text.test_spans.v1.tsv`), before any extractor code | `4206ef1` |
+| E1 (`oe_sched13::extract`, `oe_sched13::pattern`), built on the dev split only, committed before scoring | `e3a1da3` |
 | One scoring run (`oe sc13d-text score`) | this file |
 
 Population: 12,874 original `SC 13D` filings accepted 2015-01-01..2024-12-22 (from `submissions.zip`; 1,053 to 1,558 a year). The sample has 5 test and 5 dev filings per year. One filing was unreadable (HTTP 404 at its archive path) and was replaced by the next in sample order, as listed in `research/gold/sc13d_text.sample.v1.tsv`.

@@ -1,6 +1,6 @@
 # research.sc13d_history@2: result
 
-**Status: accepted** (2026-12-13). Spec: `research/specs/sc13d_history.v2.md` (committed first, `4e0d5dc`); rules R2 committed before the audit was drawn (`63e0111`); audit gold committed before scoring (`16b5a03`). SEC filings only; no Colab.
+**Status: accepted** (2026-12-13). Spec: `research/specs/sc13d_history.v2.md` (committed first, `370e30d`); rules R2 committed before the audit was drawn (`983ea60`); audit gold committed before scoring (`8560816`). SEC filings only; no Colab.
 
 ## Blind audit (C4), scored once
 
