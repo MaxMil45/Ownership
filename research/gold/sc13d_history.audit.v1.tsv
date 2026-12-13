@@ -1,0 +1,33 @@
+# research.sc13d_history@1 C4 audit gold (30 filings outside the pilot sample, drawn by FNV-1a of "research.sc13d_history@1|"+accession; all 30 first-drawn filings were readable). Written 2026-12-13 by Claude from reading each filing, before E1 was run on any of them.
+# item4_group = the registered activist.new_13d_by_intent@1 rules on the true Item 4 text (heading to the next item heading). Values as written; no names, addresses or document text.
+accession	subject_cik	event_date	largest_percent	largest_shares	persons	item4_group	note
+0001104659-18-049799	1713923	2018-08-06	8.1	34031421	3	investment_only	
+0000919574-15-003367	1551739	2015-04-02	9.8	335000	4	investment_only	
+0000950170-22-010769	1846576	2021-12-16	9.7	17036411	1	deal_or_placement	a sentence in Item 6 starts with "Item 4 above summarizes"; the true Item 4 ends at the Item 5 heading
+0000950170-22-010766	1846576	2021-12-16	8.3	14398929	1	deal_or_placement	same layout as 0000950170-22-010769
+0001213900-21-035771	1784168	2021-06-25	47.8	59291874	3	deal_or_placement	
+0001193125-18-356778	1724344	2018-09-28	9.0	1180178	3	insider_or_controller	event date misspelled "Setember 28, 2018"
+0001213900-21-035754	1131554	2021-06-25	16.7	13826538	6	engagement	
+0001104659-21-034702	1638287	2021-03-09	13.0	2880612	1	engagement	
+0001193125-18-356786	1315255	2018-12-21	19.9	10900000	5	investment_only	footnote marker glued to the percent (19.9%1)
+0001477932-21-003931	860543	2021-05-26	13.2	9899846	1	insider_or_controller	
+0001213900-22-005523	1874315	2022-01-25	23.9	13776353	6	deal_or_placement	footnote marker glued to row 11 (13,776,3531)
+0001011438-16-000494	1230276	2016-05-04	8.3	19066942	2	engagement	
+0000950159-21-000371	1872529	2021-11-08	22.8	35504584	3	deal_or_placement	row 14 label printed before its number
+0001011438-16-000483	791915	2016-03-03	7.1	22462774	5	investment_only	
+0001213900-22-005519	1823587	2022-01-25	93.2	21119503	1	deal_or_placement	row 13 states 93.2% of Class A and 32.6% of combined voting stock
+0000950159-21-000369	1494650	2021-11-18	15.2	12500000	3	deal_or_placement	
+0001213900-21-052188	1314196	2020-08-15	42.67	3888564	1	investment_only	
+0001493152-24-030617	1941500	2024-08-01	66.33	21584800	3	insider_or_controller	
+0001144204-18-040782	98338	2018-07-20	19.2	376100	2	investment_only	
+0001193125-18-296914	1740547	2018-10-01	75.6	22703669	4	investment_only	
+0001493152-23-005394	1645260	2023-02-16	9.01	151404000	2	investment_only	
+0001654954-21-004737	1014763	2021-04-15	70.3	100000000	1	deal_or_placement	Item 4 heading written "Items 4."
+0001104659-21-132497	1813756	2021-10-20	2.9	20471310	11	insider_or_controller	largest percent under 5% (does not fire)
+0001214659-17-007344	1717452	2017-12-06	11.5	3085687	1	investment_only	
+0001214659-17-007345	1717452	2017-12-06	45.4	12202338	3	insider_or_controller	
+0000921895-17-000278	868725	2017-02-01	15.9	3686727	2	investment_only	
+0001099910-22-000260	1698022	2022-12-09	5.2	159187	2	deal_or_placement	
+0001140361-21-032612	1588978	2021-09-17	26.3	11388191	4	investment_only	
+0001062993-18-004233	1117057	2018-10-16	21.4	1176471	1	insider_or_controller	label and value on one line
+0001062993-18-004234	1117057	2018-10-16	21.4	1176471	1	insider_or_controller	label and value on one line

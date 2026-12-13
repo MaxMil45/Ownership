@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ROOT: &str = "data/sc13d_text";
+pub(crate) const ROOT: &str = "data/sc13d_text";
 const SUBMISSIONS_ZIP: &str = "data/sec/submissions.zip";
 const STUDY: &str = "research.sc13d_text@1";
 const FIRST_DAY: &str = "2015-01-01";
@@ -30,7 +30,8 @@ const PER_SPLIT: usize = 5;
 const MIN_TEXT: usize = 1_000;
 
 const USAGE: &str =
-    "usage: oe sc13d-text list [--zip data/sec/submissions.zip] | fetch | show <accession> | extract [--split dev|test] | score";
+    "usage: oe sc13d-text list [--zip data/sec/submissions.zip] | fetch | show <accession> | extract [--split dev|test] | score
+       oe sc13d-text audit-fetch | audit-show <accession> | audit-score | history [--threads N] [--limit N] | load";
 const GOLD: &str = "research/gold/sc13d_text.test.v1.tsv";
 
 pub fn sc13d_text(args: &[String]) -> Result<(), String> {
@@ -64,18 +65,21 @@ pub fn sc13d_text(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("score") => score(),
+        Some(cmd) if crate::sc13dhistory::COMMANDS.contains(&cmd) => {
+            crate::sc13dhistory::run(cmd, &args[1..])
+        }
         _ => Err(USAGE.into()),
     }
 }
 
 /// E1's answer for one filing.
-struct Extracted {
-    accession: String,
-    subject_cik: Option<u64>,
-    fields: oe_sched13::extract::TextFields,
+pub(crate) struct Extracted {
+    pub(crate) accession: String,
+    pub(crate) subject_cik: Option<u64>,
+    pub(crate) fields: oe_sched13::extract::TextFields,
 }
 
-fn opt<T: std::fmt::Display>(v: &Option<T>) -> String {
+pub(crate) fn opt<T: std::fmt::Display>(v: &Option<T>) -> String {
     v.as_ref().map_or("none".into(), |v| v.to_string())
 }
 
@@ -107,22 +111,26 @@ fn extract_split(split: &str) -> Result<Vec<Extracted>, String> {
         if c.first() != Some(&split) {
             continue;
         }
-        let acc = c[3];
-        let raw_path = root.join("docs").join(format!("{acc}.txt"));
-        let raw = fs::read(&raw_path).map_err(|e| format!("{}: {e}", raw_path.display()))?;
-        let filing = oe_sched13::text::read_submission(&String::from_utf8_lossy(&raw))
-            .ok_or_else(|| format!("{acc}: no SGML header"))?;
-        out.push(Extracted {
-            accession: acc.to_string(),
-            subject_cik: filing.subject_cik,
-            fields: oe_sched13::extract::extract(&filing.body),
-        });
+        out.push(extract_file(&root.join("docs"), c[3])?);
     }
     Ok(out)
 }
 
+/// Runs E1 on `<docs>/<accession>.txt` (a complete submission file).
+pub(crate) fn extract_file(docs: &Path, acc: &str) -> Result<Extracted, String> {
+    let raw_path = docs.join(format!("{acc}.txt"));
+    let raw = fs::read(&raw_path).map_err(|e| format!("{}: {e}", raw_path.display()))?;
+    let filing = oe_sched13::text::read_submission(&String::from_utf8_lossy(&raw))
+        .ok_or_else(|| format!("{acc}: no SGML header"))?;
+    Ok(Extracted {
+        accession: acc.to_string(),
+        subject_cik: filing.subject_cik,
+        fields: oe_sched13::extract::extract(&filing.body),
+    })
+}
+
 /// The Wilson 95% interval of `k` successes in `n`.
-fn wilson(k: usize, n: usize) -> (f64, f64) {
+pub(crate) fn wilson(k: usize, n: usize) -> (f64, f64) {
     if n == 0 {
         return (0.0, 1.0);
     }
@@ -142,8 +150,12 @@ const GATES: [(&str, f64, f64); 4] = [
     ("item4_group", 0.90, 0.75),
 ];
 
-fn score() -> Result<(), String> {
-    let gold_text = fs::read_to_string(GOLD).map_err(|e| format!("{GOLD}: {e}"))?;
+/// Per-field agreement of E1 with a gold file: (filings, right per field,
+/// one markdown table row per wrong field).
+pub(crate) type Comparison = (usize, BTreeMap<&'static str, usize>, Vec<String>);
+
+pub(crate) fn compare(gold_path: &str, rows: &[Extracted]) -> Result<Comparison, String> {
+    let gold_text = fs::read_to_string(gold_path).map_err(|e| format!("{gold_path}: {e}"))?;
     let mut gold: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut header: Vec<String> = Vec::new();
     for line in gold_text.lines().filter(|l| !l.starts_with('#')) {
@@ -168,24 +180,23 @@ fn score() -> Result<(), String> {
         col("item4_group")?,
         col("subject_cik")?,
     );
-    let rows = extract_split("test")?;
     if rows.len() != gold.len() {
         return Err(format!(
-            "{} test filings but {} gold rows",
+            "{} filings but {} gold rows",
             rows.len(),
             gold.len()
         ));
     }
     let num = |s: &str| s.parse::<f64>().ok();
-    let mut right: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut right: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut wrong: Vec<String> = Vec::new();
-    for r in &rows {
+    for r in rows {
         let g = gold
             .get(&r.accession)
             .ok_or(format!("{}: no gold row", r.accession))?;
         let f = &r.fields;
         let g_pct = num(&g[c_pct]);
-        let checks: [(&str, bool, String, String); 7] = [
+        let checks: [(&'static str, bool, String, String); 7] = [
             (
                 "largest_percent",
                 match (g_pct, f.largest_percent) {
@@ -245,7 +256,12 @@ fn score() -> Result<(), String> {
             }
         }
     }
-    let n = rows.len();
+    Ok((rows.len(), right, wrong))
+}
+
+fn score() -> Result<(), String> {
+    let rows = extract_split("test")?;
+    let (n, right, wrong) = compare(GOLD, &rows)?;
     let mut md = format!("# `research.sc13d_text@1`: E1 (rules) on the test split\n\n{n} filings, gold `{GOLD}`.\n\n| Field | Gated | Right | Accuracy | Wilson 95% | Gate |\n| --- | --- | --- | --- | --- | --- |\n");
     let mut pass = true;
     for name in [
@@ -369,14 +385,13 @@ fn list(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg_attr(not(feature = "net"), allow(dead_code))]
-struct Listed {
-    accession: String,
-    cik: u64,
-    known_on: String,
+pub(crate) struct Listed {
+    pub(crate) accession: String,
+    pub(crate) cik: u64,
+    pub(crate) known_on: String,
 }
 
-fn read_list() -> Result<Vec<Listed>, String> {
+pub(crate) fn read_list() -> Result<Vec<Listed>, String> {
     let path = Path::new(ROOT).join("list.tsv");
     let text = fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e} (run `oe sc13d-text list` first)", path.display()))?;

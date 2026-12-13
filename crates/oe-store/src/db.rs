@@ -169,6 +169,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0038_forward_prediction",
         include_str!("../../../migrations/0038_forward_prediction.sql"),
     ),
+    (
+        "0039_schedule13_text",
+        include_str!("../../../migrations/0039_schedule13_text.sql"),
+    ),
 ];
 
 #[derive(Debug)]

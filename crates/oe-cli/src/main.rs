@@ -44,6 +44,7 @@ mod people;
 mod periodic;
 #[cfg(feature = "db")]
 mod registrycmd;
+mod sc13dhistory;
 mod sc13dtext;
 #[cfg(feature = "db")]
 mod scorecardcmd;
