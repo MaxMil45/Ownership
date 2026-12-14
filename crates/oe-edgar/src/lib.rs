@@ -26,7 +26,7 @@ pub use companyfacts::{
     FINANCIAL_CONCEPTS,
 };
 pub use cover::{parse_cover_shares, CoverShares};
-pub use daily_index::{daily_index_url, parse_form_index, FormIndex, IndexEntry};
+pub use daily_index::{daily_index_url, full_index_url, parse_form_index, FormIndex, IndexEntry};
 pub use feed::{
     latest_filings_url, parse_atom_feed, unique_accessions, FeedEntry, FeedError,
     LATEST_OWNERSHIP_FEED_URL,
