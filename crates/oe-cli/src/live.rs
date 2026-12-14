@@ -700,9 +700,24 @@ pub(crate) fn fetch_daily_index(client: &EdgarClient, date: Date) -> Result<Form
             Err(EdgarError::Status {
                 code: 403 | 404, ..
             }) => {
+                // The SEC sometimes stops publishing daily files for days while
+                // its quarterly full index (rebuilt nightly) already lists them.
+                if cacheable && is_weekday(date) {
+                    match full_index_day(client, date) {
+                        Ok(Some(index)) if !index.entries.is_empty() => {
+                            eprintln!(
+                                "{date}: no daily index; read {} rows from the quarterly full index",
+                                index.entries.len()
+                            );
+                            return Ok(index);
+                        }
+                        Ok(_) => {}
+                        Err(e) => eprintln!("{date}: quarterly full index not read: {e}"),
+                    }
+                }
                 return Err(format!(
                     "no daily index for {date} (weekend, holiday, or not published yet): {url}"
-                ))
+                ));
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -724,6 +739,47 @@ pub(crate) fn fetch_daily_index(client: &EdgarClient, date: Date) -> Result<Form
         );
     }
     Ok(index)
+}
+
+fn is_weekday(date: Date) -> bool {
+    // 1970-01-01 was a Thursday.
+    let days = Date::from_ymd(1970, 1, 1).expect("epoch").days_until(date);
+    !matches!(days.rem_euclid(7), 2 | 3)
+}
+
+/// Kept this long before the quarterly full index (about 36 MB) is fetched
+/// again: the SEC rebuilds it once a night.
+const FULL_INDEX_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// One complete day cut out of the quarterly full index (`None` when the index
+/// does not yet hold a later day). The file is cached in `data/sec/full-index/`.
+fn full_index_day(client: &EdgarClient, date: Date) -> Result<Option<FormIndex>, String> {
+    let (y, m, _) = date.ymd();
+    let path =
+        PathBuf::from("data/sec/full-index").join(format!("{y}QTR{}.form.idx", (m - 1) / 3 + 1));
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < FULL_INDEX_MAX_AGE);
+    if fresh {
+        if let Ok(body) = std::fs::read_to_string(&path) {
+            if let Some(day) = parse_form_index(&body).one_day(date) {
+                return Ok(Some(day));
+            }
+        }
+    }
+    let body = client
+        .get_text(&oe_edgar::full_index_url(date))
+        .map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("idx.tmp");
+    if std::fs::write(&tmp, &body).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+    Ok(parse_form_index(&body).one_day(date))
 }
 
 fn daily(args: &[String], kind: Kind) -> Result<(), String> {
@@ -1389,6 +1445,13 @@ fn save_feed_entry(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn weekdays_are_monday_to_friday() {
+        let d = |day| super::is_weekday(oe_core::Date::from_ymd(2026, 12, day).unwrap());
+        assert!(!d(5) && !d(6), "Saturday and Sunday");
+        assert!(d(4) && d(7), "Friday and Monday");
+    }
+
     use super::*;
 
     #[test]

@@ -84,7 +84,38 @@ pub fn daily_index_url(date: Date) -> String {
     )
 }
 
-/// Parses a `form.YYYYMMDD.idx` file. Header lines (everything up to the row
+/// URL of the quarterly full form index (`full-index/YYYY/QTRn/form.idx`):
+/// every filing of the quarter so far, rebuilt by the SEC each night. Used
+/// when a day's daily index is not published.
+pub fn full_index_url(date: Date) -> String {
+    let (y, m, _) = date.ymd();
+    let quarter = (m - 1) / 3 + 1;
+    format!("https://www.sec.gov/Archives/edgar/full-index/{y}/QTR{quarter}/form.idx")
+}
+
+impl FormIndex {
+    /// The rows filed on `day`, as a one-day index; `None` unless the index
+    /// also holds a later day (the SEC rebuilds the full index each night, so
+    /// a later day shows `day` is complete).
+    pub fn one_day(&self, day: Date) -> Option<FormIndex> {
+        if !self.entries.iter().any(|e| e.date_filed > day) {
+            return None;
+        }
+        Some(FormIndex {
+            entries: self
+                .entries
+                .iter()
+                .filter(|e| e.date_filed == day)
+                .cloned()
+                .collect(),
+            form_width: self.form_width,
+            skipped: 0,
+        })
+    }
+}
+
+/// Parses a `form.YYYYMMDD.idx` file (or the quarterly `form.idx`, whose
+/// dates are written `YYYY-MM-DD`). Header lines (everything up to the row
 /// of dashes) are ignored; a file without the dashed line yields no entries.
 pub fn parse_form_index(text: &str) -> FormIndex {
     let mut index = FormIndex::default();
@@ -145,7 +176,12 @@ fn parse_row(line: &str, form_width: usize) -> Option<IndexEntry> {
     let (rest, file_name) = rest.rsplit_once(char::is_whitespace)?;
     let (rest, date) = rest.trim_end().rsplit_once(char::is_whitespace)?;
     let (company, cik) = rest.trim_end().rsplit_once(char::is_whitespace)?;
-    let date_filed = compact_date(date)?;
+    // Daily files write `20261204`; the quarterly full index `2026-12-04`.
+    let date_filed = compact_date(date).or_else(|| {
+        (date.len() == 10)
+            .then(|| date.parse::<Date>().ok())
+            .flatten()
+    })?;
     Some(IndexEntry {
         form: form.to_string(),
         company: company.trim().to_string(),
@@ -190,6 +226,32 @@ mod tests {
             .filter(|f| f.contains(' '))
             .collect();
         assert_eq!(spaced, ["DEF 14A", "SC 13D"]);
+    }
+
+    #[test]
+    fn reads_the_quarterly_full_index_and_cuts_out_one_complete_day() {
+        let text = "Description: Master Index
+
+Form Type   Company Name  CIK  Date Filed  File Name
+-----------------------------------------------------------------------------------
+4                Synthetic Widgets Inc                                         9999901     2026-12-07  edgar/data/9999901/0009999901-26-000011.txt         
+4                Synthetic Gadgets Corp                                        9999902     2026-12-08  edgar/data/9999902/0009999902-26-000012.txt         
+SC 13D           Synthetic Holdings LP                                         9999903     2026-12-08  edgar/data/9999903/0009999903-26-000013.txt         
+";
+        let idx = parse_form_index(text);
+        assert_eq!(idx.skipped, 0);
+        assert_eq!(idx.entries.len(), 3);
+        let d7 = Date::from_ymd(2026, 12, 7).unwrap();
+        let d8 = Date::from_ymd(2026, 12, 8).unwrap();
+        let day = idx.one_day(d7).expect("a later day exists");
+        assert_eq!(day.entries.len(), 1);
+        assert_eq!(day.entries[0].accession(), Some("0009999901-26-000011"));
+        // The last day in the file may still be filling up: not used.
+        assert!(idx.one_day(d8).is_none());
+        assert_eq!(
+            full_index_url(d7),
+            "https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/form.idx"
+        );
     }
 
     #[test]
