@@ -744,6 +744,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oe-lab"
+version = "0.1.0-dev"
+dependencies = [
+ "oe-core",
+ "oe-edgar",
+]
+
+[[package]]
 name = "oe-ledger"
 version = "0.1.0-dev"
 dependencies = [
