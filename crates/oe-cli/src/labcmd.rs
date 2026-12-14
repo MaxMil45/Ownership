@@ -9,7 +9,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage:
-  oe lab signals [--congress]          rebuild the signal table from the ledger (minutes)
+  oe lab signals [--congress|--if-frozen]
+                                       rebuild the signal table from the ledger (minutes);
+                                       --if-frozen rebuilds only when a strategy is frozen,
+                                       keeping the last build's Congress setting
   oe lab check <file.json>             validate a strategy and print its hash
   oe lab new <file.json>               validate and save a strategy
   oe lab backtest <name|hash|file> [--holdout --yes-spend-look]
@@ -53,13 +56,30 @@ pub fn lab(argv: &[String]) -> Result<(), String> {
 
 fn signals(argv: &[String]) -> Result<(), String> {
     let mut congress = false;
+    let mut if_frozen = false;
     for a in argv {
         match a.as_str() {
             "--congress" => congress = true,
+            "--if-frozen" => if_frozen = true,
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
     let mut client = connect()?;
+    if if_frozen {
+        if congress {
+            return Err("--if-frozen keeps the last build's Congress setting; do not combine it with --congress".into());
+        }
+        if store::frozen_strategies(&mut client)
+            .map_err(err)?
+            .is_empty()
+        {
+            println!("no frozen strategies: signals not rebuilt");
+            return Ok(());
+        }
+        congress = store::last_signal_build(&mut client)
+            .map_err(err)?
+            .is_some_and(|b| b.1);
+    }
     let t = std::time::Instant::now();
     let b = store::build_signals(&mut client, congress).map_err(err)?;
     println!(
@@ -144,7 +164,7 @@ fn summary(j: &Json) -> String {
     let h = j.get("headline");
     let hf = |k: &str| h.map(|h| f(h, &[k])).unwrap_or(f64::NAN);
     format!(
-        "return {} a year (SPY {}), vs placebo {} [{}, {}], deflated Sharpe {:.2}, {} trades, {} positions on average, unpriceable {}",
+        "return {} a year (SPY {}), vs placebo {} [{}, {}], deflated Sharpe {:.2}, {} trades, {:.1} positions on average, unpriceable {}",
         pct(hf("ann_return")),
         pct(f(j, &["spy", "ann_return"])),
         pct(f(j, &["excess_placebo", "mean"])),
@@ -152,7 +172,7 @@ fn summary(j: &Json) -> String {
         pct(f(j, &["excess_placebo", "hi"])),
         f(j, &["deflated_sharpe"]),
         hf("trades"),
-        format!("{:.1}", hf("avg_positions")),
+        hf("avg_positions"),
         pct(f(j, &["unpriceable_share"])),
     )
 }

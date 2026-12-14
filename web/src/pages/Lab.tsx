@@ -7,7 +7,7 @@ import {
   type LabStrategyDetail,
 } from "../api";
 import { hashFor, type Route } from "../router";
-import { flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, TIER_NOTES, tierWords } from "../labText";
+import { receiptAccession, flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, TIER_NOTES, tierWords } from "../labText";
 import { Loaded } from "../ui";
 import { useAsync } from "../useAsync";
 
@@ -41,7 +41,11 @@ function Row({ r }: { r: LabRecommendation }) {
         {r.picks.map((p) => (
           <li key={p.hash + p.receipt}>
             <a href={hashFor("/lab", { hash: p.hash })}>{p.strategy}</a> · filed {p.known_on} ·{" "}
-            <a href={hashFor("/filing", { accession: p.receipt })}>filing</a>
+            {receiptAccession(p.receipt) ? (
+              <a href={hashFor("/filing", { accession: p.receipt })}>filing</a>
+            ) : (
+              "no single filing"
+            )}
             {p.change_since_entry !== null && <> · {signedPercent(p.change_since_entry)} since the first close after it</>}
             {p.excess_lo !== null && (
               <> · past edge vs random companies, low end {signedPercent(p.excess_lo)} a year</>

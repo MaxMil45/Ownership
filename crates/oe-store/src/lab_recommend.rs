@@ -128,11 +128,7 @@ fn family_evidence(
     let mut out = Vec::new();
     let h252 =
         |s: &crate::prices::OutcomeSummary| s.horizons.iter().find(|h| h.days == 252).cloned();
-    let fam_key = match family {
-        "insider.buy" => "insider.buy",
-        "insider.sale" => "insider.sale",
-        other => other,
-    };
+    let fam_key = family;
     let base = summary
         .iter()
         .find(|s| s.family == "baseline.any_month")
@@ -344,14 +340,20 @@ pub fn recommendations(
         if !families.contains(&st.family) {
             families.push(st.family.clone());
         }
+        let refs: Vec<String> = picks.iter().map(|c| c.reference.clone()).collect();
+        let receipts = crate::lab::signal_receipts(client, &st.family, &refs)?;
         for c in picks {
+            let receipt = receipts
+                .get(&c.reference)
+                .cloned()
+                .unwrap_or_else(|| c.reference.clone());
             by_issuer.entry(c.issuer_cik).or_default().push(PickBy {
                 strategy: st.name.clone(),
                 hash: f.strategy_hash.clone(),
                 tier,
                 family: st.family.clone(),
                 known_on: c.known_on.to_string(),
-                receipt: c.reference.clone(),
+                receipt,
                 rank_value: c.rank_value,
                 last_close: c.last_close,
                 change_since_entry: c.change_since_entry,

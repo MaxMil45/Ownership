@@ -29,6 +29,7 @@ function pages() {
     { src: "docs/guide/install.md", out: "install.html", section: "Start" },
     { src: "docs/guide/first-run.md", out: "first-run.html", section: "Start" },
     { src: "docs/guide/daily-use.md", out: "daily-use.html", section: "Start" },
+    { src: "docs/guide/lab.md", out: "lab.html", section: "Start" },
     { src: "extension/README.md", out: "extension.html", section: "Using it", nav: "The browser extension" },
     { src: "docs/how-to-run.md", out: "reference.html", section: "Using it", nav: "Command reference" },
     { src: "docs/api-v1.md", out: "api.html", section: "Using it", nav: "Local API (/v1)" },

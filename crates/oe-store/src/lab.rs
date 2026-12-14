@@ -467,6 +467,28 @@ pub fn load_inputs(
     Ok(inputs)
 }
 
+/// The filing (accession) behind each signal reference of a family, when the
+/// signal has one: what a pick's receipt link opens.
+pub fn signal_receipts(
+    client: &mut Client,
+    family: &str,
+    refs: &[String],
+) -> Result<HashMap<String, String>, LabError> {
+    check_schema(client)?;
+    let mut out = HashMap::new();
+    if refs.is_empty() {
+        return Ok(out);
+    }
+    for r in client.query(
+        "SELECT ref, receipt FROM lab_signal
+         WHERE family = $1 AND ref = ANY($2) AND receipt IS NOT NULL",
+        &[&family, &refs.to_vec()],
+    )? {
+        out.insert(r.get(0), r.get(1));
+    }
+    Ok(out)
+}
+
 /// The last day of the price file (SPY's last close).
 pub fn price_end(client: &mut Client) -> Result<Option<Date>, LabError> {
     check_schema(client)?;

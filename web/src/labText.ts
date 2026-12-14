@@ -63,3 +63,8 @@ export function resultSentence(r: LabResult): string {
 export function flagOrder(sev: string): number {
   return sev === "serious" ? 0 : sev === "warn" ? 1 : 2;
 }
+
+/** A pick's receipt is a filing page only when it is an accession number. */
+export function receiptAccession(receipt: string): string | null {
+  return /^\d{10}-\d{2}-\d{6}$/.test(receipt) ? receipt : null;
+}

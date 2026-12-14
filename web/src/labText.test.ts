@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LabResult } from "./api";
-import { flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, tierWords } from "./labText";
+import { receiptAccession, flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, tierWords } from "./labText";
 
 describe("signedPercent", () => {
   it("signs, rounds and hides what is missing", () => {
@@ -41,5 +41,12 @@ describe("tiers and flags", () => {
     expect(tierWords("T1")).toBe("Tested on the past only");
     expect(tierWords("odd")).toBe("odd");
     expect(["info", "serious", "warn"].sort((a, b) => flagOrder(a) - flagOrder(b))).toEqual(["serious", "warn", "info"]);
+  });
+});
+
+describe("receiptAccession", () => {
+  it("links only accession numbers", () => {
+    expect(receiptAccession("0001567619-23-001723")).toBe("0001567619-23-001723");
+    expect(receiptAccession("insider.cluster_buy@2|1|2024-01-02")).toBeNull();
   });
 });

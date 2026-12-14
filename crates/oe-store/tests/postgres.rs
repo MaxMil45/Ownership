@@ -103,7 +103,8 @@ fn migrate_is_idempotent() {
             "0038_forward_prediction",
             "0039_schedule13_text",
             "0040_schedule13_text_versions",
-            "0041_step_stamp"
+            "0041_step_stamp",
+            "0042_lab"
         ]
     );
     assert!(

@@ -1265,7 +1265,10 @@ impl Worker {
             Err(_) => None,
         };
         let Some(key) = key.filter(|k| !k.is_empty() && k.len() <= 64) else {
-            return Response::error(400, "expected ?hash=<strategy hash, 8+ characters, or name>");
+            return Response::error(
+                400,
+                "expected ?hash=<strategy hash, 8+ characters, or name>",
+            );
         };
         let client = match self.db() {
             Ok(c) => c,

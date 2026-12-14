@@ -99,13 +99,15 @@ pub fn paper(argv: &[String]) -> Result<(), String> {
         let inputs = store::load_inputs(&mut client, &store::families_of(&st), end.add_days(-60))
             .map_err(err)?;
         let (picks, _) = oe_lab::candidates(&inputs, &st, end, 10);
+        let refs: Vec<String> = picks.iter().map(|c| c.reference.clone()).collect();
+        let receipts = store::signal_receipts(&mut client, &st.family, &refs).map_err(err)?;
         let log: Vec<store::PaperPick> = picks
             .iter()
             .map(|c| store::PaperPick {
                 reference: c.reference.clone(),
                 issuer_cik: c.issuer_cik,
                 known_on: c.known_on.to_string(),
-                receipt: Some(c.reference.clone()),
+                receipt: receipts.get(&c.reference).cloned(),
                 rank_value: c.rank_value,
             })
             .collect();

@@ -58,9 +58,9 @@ const LOOKUP_LIMIT: usize = 10;
 mod api_docs_tests;
 pub(crate) mod auth;
 pub(crate) mod handlers;
-pub(crate) mod labjson;
 pub(crate) mod http;
 pub(crate) mod json;
+pub(crate) mod labjson;
 
 use auth::{app_response, check, load_or_make_token, new_token, Config, Decision};
 #[cfg(test)]
