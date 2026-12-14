@@ -149,6 +149,9 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/models/run"),
     ("GET", "/v1/models/score"),
     ("GET", "/v1/research"),
+    ("GET", "/v1/lab"),
+    ("GET", "/v1/lab/strategy"),
+    ("GET", "/v1/lab/recommendations"),
 ];
 
 pub(crate) struct Shared {
@@ -295,6 +298,9 @@ impl Worker {
             ("GET", "/v1/models/run") => self.model_run(req),
             ("GET", "/v1/models/score") => self.model_scores(req),
             ("GET", "/v1/research") => Response::json(200, research_from_files()),
+            ("GET", "/v1/lab") => self.lab_overview(),
+            ("GET", "/v1/lab/strategy") => self.lab_strategy(req),
+            ("GET", "/v1/lab/recommendations") => self.lab_recommendations(req),
             ("GET", "/v1/events/counts") => self.cached("events_counts", |c| {
                 oe_store::event_counts(c).map(|rows| counts_json(&rows))
             }),
@@ -1206,6 +1212,111 @@ impl Worker {
         match oe_store::match_page(client, &names, &tickers) {
             Ok(m) => Response::json(200, match_json(&m)),
             Err(e) => self.store_error(e),
+        }
+    }
+
+    fn lab_error(&mut self, e: oe_store::lab::LabError) -> Response {
+        match e {
+            oe_store::lab::LabError::Refused(m) => Response::error(409, &m),
+            oe_store::lab::LabError::Store(e) => self.store_error(e),
+        }
+    }
+
+    fn lab_overview(&mut self) -> Response {
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let built = (|| -> Result<String, oe_store::lab::LabError> {
+            let end = oe_store::lab::price_end(client)?.map(|d| d.to_string());
+            let trials = oe_store::lab::trial_count(client)?;
+            let (looks, _) = oe_store::lab::holdout_looks(client, "")?;
+            let rows = oe_store::lab::list_strategies(client)?;
+            let mut tiers = Vec::new();
+            for r in &rows {
+                let tier = oe_store::lab::tier_of(client, &r.hash)?;
+                let family = oe_lab::Strategy::from_json(&r.json)
+                    .map(|s| s.family)
+                    .unwrap_or_default();
+                tiers.push((tier.code(), family));
+            }
+            let lines: Vec<super::labjson::StrategyLine> = rows
+                .iter()
+                .zip(tiers)
+                .map(|(row, (tier, family))| super::labjson::StrategyLine { row, tier, family })
+                .collect();
+            Ok(super::labjson::lab_json(
+                end.as_deref(),
+                trials,
+                looks,
+                oe_store::lab::WORN_AFTER_LOOKS,
+                &lines,
+            ))
+        })();
+        match built {
+            Ok(body) => Response::json(200, body),
+            Err(e) => self.lab_error(e),
+        }
+    }
+
+    fn lab_strategy(&mut self, req: &Request) -> Response {
+        let key = match query_params(&req.query) {
+            Ok(p) => p.get("hash").map(|h| h.trim().to_string()),
+            Err(_) => None,
+        };
+        let Some(key) = key.filter(|k| !k.is_empty() && k.len() <= 64) else {
+            return Response::error(
+                400,
+                "expected ?hash=<strategy hash, 8+ characters, or name>",
+            );
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let built = (|| -> Result<Option<String>, oe_store::lab::LabError> {
+            let Some(row) = oe_store::lab::find_strategy(client, &key)? else {
+                return Ok(None);
+            };
+            let tier = oe_store::lab::tier_of(client, &row.hash)?;
+            let dev = oe_store::lab::latest_run(client, &row.hash, false)?;
+            let hold = oe_store::lab::latest_run(client, &row.hash, true)?;
+            let paper = oe_store::lab::paper_book(client, &row.hash)?.len();
+            let problems = oe_store::lab::verify_paper_chain(client, &row.hash)?;
+            Ok(Some(super::labjson::strategy_json(
+                &row,
+                tier.code(),
+                &dev,
+                &hold,
+                paper,
+                &problems,
+            )))
+        })();
+        match built {
+            Ok(Some(body)) => Response::json(200, body),
+            Ok(None) => Response::error(404, "strategy not found"),
+            Err(e) => self.lab_error(e),
+        }
+    }
+
+    fn lab_recommendations(&mut self, req: &Request) -> Response {
+        let params = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let as_of = match params.get("as_of") {
+            None => None,
+            Some(v) if is_date(v) => v.parse::<oe_core::Date>().ok(),
+            Some(_) => return Response::error(400, "as_of must be a date like 2026-12-11"),
+        };
+        let today = crate::labbook::today();
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::lab_recommend::recommendations(client, as_of, today) {
+            Ok(r) => Response::json(200, super::labjson::recommendations_json(&r)),
+            Err(e) => self.lab_error(e),
         }
     }
 

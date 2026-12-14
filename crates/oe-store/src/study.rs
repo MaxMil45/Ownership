@@ -296,7 +296,7 @@ SELECT 'event'::text AS kind, e.alert_key AS ref,
 FROM event_feed e
 WHERE e.rule_id = 'insider.plan_terminated@2' AND e.known_on <= $1";
 
-const NEW_13D_BY_INTENT: &str = "
+pub(crate) const NEW_13D_BY_INTENT: &str = "
 SELECT 'event'::text AS kind, e.alert_key AS ref,
        CASE WHEN s.purpose_of_transaction ~* '(nominat\\w*.{0,80}(director|board|candidate)|cooperation agreement|settlement agreement|special (general )?meeting|proxy (contest|fight|solicitation)|solicit\\w* (of )?proxies|(delivered|sent|submitted) (a|an open) letter|letter to the (board|issuer|company)|dissatisfied|disappointed|board representation|replace\\w* .{0,40}(directors|board|management|chief executive)|encourag\\w* the (issuer|company|board))'
                  THEN 'engagement'
@@ -1667,7 +1667,7 @@ pub struct StudyRun {
 /// Since `adj.factor = raw_price(t₀) / close(t₀)` (or `raw_close(t₀) / close(t₀)`),
 /// `S₀ × adj.factor × close(t)` equals `M̂(t)` and cancels all future splits
 /// and dividends after `t` identically (finding #1).
-const SIZE_BAND: &str = "CASE WHEN sh.shares IS NULL THEN 'unknown'
+pub(crate) const SIZE_BAND: &str = "CASE WHEN sh.shares IS NULL THEN 'unknown'
             WHEN sh.shares * adj.factor * en.close < 3e8 THEN 'micro'
             WHEN sh.shares * adj.factor * en.close < 2e9 THEN 'small'
             WHEN sh.shares * adj.factor * en.close < 1e10 THEN 'mid'
@@ -1677,7 +1677,7 @@ const SIZE_BAND: &str = "CASE WHEN sh.shares IS NULL THEN 'unknown'
 /// prefers `companyfacts` rows carrying exact `known_on <= t`, falling back to
 /// `issuer_shares` (`dei:`/`cover:`/`invented` with `as_of <= t - 30`, or
 /// `us-gaap:` with `as_of <= t - 100` to exclude late comparative restatements).
-fn shares_lateral(cik: &str, known_on: &str) -> String {
+pub(crate) fn shares_lateral(cik: &str, known_on: &str) -> String {
     format!(
         "LEFT JOIN LATERAL (
     SELECT shares, as_of FROM (
@@ -1707,7 +1707,7 @@ fn shares_lateral(cik: &str, known_on: &str) -> String {
 
 /// Unadjusted-to-adjusted price ratio `P₀ / close(t₀)` at `t₀ = sh.as_of`
 /// (from `price_daily.raw_close` when present, else `price_adjustment`).
-fn adj_lateral(cik: &str, symbol: &str) -> String {
+pub(crate) fn adj_lateral(cik: &str, symbol: &str) -> String {
     format!(
         "LEFT JOIN LATERAL (
     SELECT coalesce(

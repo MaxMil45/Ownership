@@ -90,6 +90,8 @@ What happened after each kind of filing, measured the same way every time, repro
 - [x] Rule review (2026-12-06, ADR 0015 addendum 3): no study finds a difference its adjusted range can separate from chance, so no event rule changes and no new rule version; an absence of evidence under short histories and survivor-only prices, not evidence that the filters do nothing. Where a study shows a rule's filters change little or a lot, a new rule version may follow (never a silent change); studies and estimates never produce buy or sell signals (ADR 0016)
 - [x] **Gate 4** (2026-12-06; reviewed and ticked by the AI assistant at the maintainer's request, record in `docs/gate4-review.md` section 5): each study runs from one command on a fresh ledger and the same price file with the same result (`oe study verify`: all eight latest studies `same`); method and caveats reviewed (`docs/gate4-review.md`); no figure without its count and range (unit-tested). No finding survives the `method@4` delisting sensitivity.
 
+- [x] Personal Strategy Lab (2026-12-14, ADR 0018, `docs/plans/strategy-lab.md`): user-written rules backtested on 2016 to 2024-12-13 against a same-size random-company placebo and the S&P 500, one counted look at the held-back years, a hash-chained paper book, and a local recommendations list with evidence and flags; local only, never in alerts or published; the four seed strategies found no edge
+
 ## Phase 4b: research estimates (ADR 0016)
 
 Pre-registered, calibrated local research estimates ("a study with a fitted part"). Never buy/sell/hold signals, never in alerts, webhooks, the extension, or cross-company ranked lists.

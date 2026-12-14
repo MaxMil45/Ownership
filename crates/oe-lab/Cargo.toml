@@ -1,0 +1,12 @@
+[package]
+name = "oe-lab"
+description = "Std-only Strategy Lab engine: strategy grammar, portfolio backtest with survivorship scenarios, placebo, block bootstrap, deflated Sharpe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# ADR 0001: core crates have zero external dependencies.
+[dependencies]
+oe-core.workspace = true
+oe-edgar.workspace = true

@@ -25,6 +25,10 @@ mod fund_events;
 mod gate3cmd;
 #[cfg(feature = "db")]
 mod history_db;
+#[cfg(feature = "db")]
+mod labbook;
+#[cfg(feature = "db")]
+mod labcmd;
 #[cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
 mod leadershipcmd;
 #[cfg(feature = "net")]
@@ -177,6 +181,12 @@ USAGE:
         yardstick of ordinary companies of the same size and month, with bootstrap ranges by entry
         month and every case counted (no series, ended, too recent). Needs prices and
         `oe outcomes-build`. Writes report.md, figures.csv and cases.csv (no prices).
+
+    oe lab signals|check|new|backtest|trials|candidates|report|freeze|paper|mark|recommend
+        The personal Strategy Lab (ADR 0018, lab/method.v1.md): write a strategy as JSON, backtest it as a
+        portfolio against SPY and a random-pick placebo with delisting scenarios, count every try, spend a
+        single holdout look, freeze it, paper-trade it forward and list recommendations with the evidence
+        for and against. Local only; run `oe lab` for the commands.
 
     oe gate3-check [--companies 30] [--top 5] [--min-holders 20] [--seed 2026] [--out data/review/gate3-worksheet.tsv]
         Roadmap Gate 3: print how many companies have a holder view (holders, shares outstanding,
@@ -603,6 +613,8 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("study") => studycmd::study(&args[1..]),
         #[cfg(feature = "db")]
+        Some("lab") => labcmd::lab(&args[1..]),
+        #[cfg(feature = "db")]
         Some("model-train") => modelcmd::model_train(&args[1..]),
         #[cfg(feature = "db")]
         Some("model-export") => modelexport::model_export(&args[1..]),
@@ -628,6 +640,7 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("prices-import")
         | Some("outcomes-build")
         | Some("study")
+        | Some("lab")
         | Some("model-train")
         | Some("model-export")
         | Some("model-scorecard")

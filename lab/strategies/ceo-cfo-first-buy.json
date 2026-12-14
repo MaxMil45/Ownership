@@ -1,0 +1,12 @@
+{
+  "grammar": 1,
+  "name": "ceo-cfo-first-buy",
+  "signal": { "family": "insider.buy" },
+  "filters": [
+    { "field": "role_group", "op": "in", "value": ["ceo", "cfo"] },
+    { "field": "first_buy_in_days", "op": ">=", "value": 365 },
+    { "field": "value_usd", "op": ">=", "value": 100000 }
+  ],
+  "rank": { "by": "value_usd", "order": "desc" },
+  "portfolio": { "max_positions": 20, "weight": "equal", "hold_trading_days": 252, "one_position_per_issuer": true }
+}

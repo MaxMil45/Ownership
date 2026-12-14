@@ -190,6 +190,6 @@ Started 2026-12-12 at the maintainer's request: research program and playground 
 
 ## Not doing (decided)
 
-- Buy/sell recommendations or predictions for users (investment advice).
+- Buy/sell recommendations or predictions for users (investment advice). Exception: the personal local Strategy Lab (ADR 0018, 2026-12-14).
 - Senate eFD, OGE 278-T, published data or a hosted lookup until the maintainer decides (M4).
 - Short interest or any paid-vendor data.

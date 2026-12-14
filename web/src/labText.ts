@@ -1,0 +1,70 @@
+// Plain words for the personal Strategy Lab (ADR 0018). Pure, so it is tested.
+
+import type { LabInterval, LabResult } from "./api";
+
+/** `0.153` -> `+15.3%`; anything missing or not finite -> `–`. */
+export function signedPercent(v: number | null | undefined, digits = 1): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "–";
+  const t = (v * 100).toFixed(digits);
+  if (Number(t) === 0) return `${(0).toFixed(digits)}%`;
+  return `${v > 0 ? "+" : ""}${t}%`;
+}
+
+export const TIER_WORDS: Record<string, string> = {
+  T0: "Written down, not tested",
+  T1: "Tested on the past only",
+  T2: "Passed its one test on held-back years",
+  T3: "Passed twelve months of paper trading",
+  retired: "Failed a test or retired",
+};
+
+export const TIER_NOTES: Record<string, string> = {
+  T0: "No backtest yet.",
+  T1: "Looks only at years it was built on. Many ideas look good there by luck.",
+  T2: "Judged once on years it never saw, against random same-size companies.",
+  T3: "Picks were written down before the prices existed and held up for a year.",
+  retired: "Do not rely on it.",
+};
+
+export function tierWords(tier: string): string {
+  return TIER_WORDS[tier] ?? tier;
+}
+
+/** Does the interval leave out zero? A range that spans zero is not an edge. */
+export function intervalVerdict(i: LabInterval | null | undefined): "above" | "below" | "spans" | "none" {
+  if (!i || i.lo === null || i.hi === null || !Number.isFinite(i.lo) || !Number.isFinite(i.hi)) return "none";
+  if (i.lo > 0) return "above";
+  if (i.hi < 0) return "below";
+  return "spans";
+}
+
+export function intervalText(i: LabInterval | null | undefined): string {
+  if (!i || i.mean === null) return "–";
+  return `${signedPercent(i.mean)} a year (range ${signedPercent(i.lo)} to ${signedPercent(i.hi)})`;
+}
+
+/** One sentence on what a backtest says, facts only. */
+export function resultSentence(r: LabResult): string {
+  const spy = signedPercent(r.spy.ann_return);
+  const strat = signedPercent(r.headline.ann_return);
+  const verdict = intervalVerdict(r.excess_placebo);
+  const tail =
+    verdict === "above"
+      ? "Its range against random same-size companies stays above zero."
+      : verdict === "below"
+        ? "Its range against random same-size companies stays below zero."
+        : verdict === "spans"
+          ? "Its range against random same-size companies includes zero, so luck explains it as well as skill."
+          : "There is no range against random companies.";
+  return `${strat} a year against ${spy} for the S&P 500 over ${r.window.start} to ${r.window.end}. ${tail}`;
+}
+
+/** The lab's rank order of flags: serious first. */
+export function flagOrder(sev: string): number {
+  return sev === "serious" ? 0 : sev === "warn" ? 1 : 2;
+}
+
+/** A pick's receipt is a filing page only when it is an accession number. */
+export function receiptAccession(receipt: string): string | null {
+  return /^\d{10}-\d{2}-\d{6}$/.test(receipt) ? receipt : null;
+}

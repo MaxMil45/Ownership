@@ -26,6 +26,8 @@ pub mod forward;
 pub mod gate3;
 pub mod holders;
 pub mod house;
+pub mod lab;
+pub mod lab_recommend;
 pub mod leadership;
 pub mod matching;
 pub mod members;

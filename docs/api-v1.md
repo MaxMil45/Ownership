@@ -437,6 +437,27 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `ResearchSummary` (`schema` = `oe.research_ui.v1`): `{schema, study, spec_sha256, k_comparisons, draws, started, finished, hardware, gates: {min_lift, max_ece, max_cox_abs_intercept}, targets[]}`. Each target: `{target, question, short, model_id, export_rows, export_positives, scored_rows, scored_positives, issuers, first_year, last_year, decision, candidate_arm, drivers_arm, drivers: {feature, share}[], rows[]}`. `export_rows` counts every exported case; `scored_rows`/`scored_positives`/`issuers` count the cases actually scored in walk-forward folds. `candidate_arm` is the H1 (`lgbm_free`) arm that cleared the registered gates, if any. Each row: `{arm, arm_label, learner, learner_label, hypothesis ("reference" | "H1" | "H2"), features, vs_base, vs_r1, roc_auc, ece, ece_low, ece_high, cox_intercept, cox_slope, positive_years_vs_base, positive_years_vs_r1, years_required, graduates}` where `vs_base`/`vs_r1` are `null | {skill, low, high}` (log-loss skill and its interval adjusted for `k_comparisons`); `ece_low`/`ece_high` are an unadjusted 95% bootstrap range. `lgbm_free` rows also carry `per_year: {year, cases, positives, skill_vs_base, skill_vs_r1}[]` and `reliability: {bin, cases, predicted, observed}[]`. Aggregates only: no case, prediction or label.
   - `ForwardStatus` (`schema` = `oe.forward_status.v1`): `{schema, model_id, method, spec_sha256, artifact_sha256, trained_through, train_rows, train_positives, horizon_days, lockbox_start, lockbox_end, ready_after, ledger_date, opened, cases, issuers, resolved, pending, by_month: {month, cases, resolved}[]}`. Counts and dates only; never a label, score or skill figure of an unopened lockbox.
 
+
+### `GET /v1/lab`
+
+- **Auth:** Required. Personal Strategy Lab (ADR 0018); never part of alerts, the digest, the extension or the event feed.
+- **Response (`200`):** `{caveat, price_end, trials, holdout_looks, worn_after_looks, strategies: {hash, name, family, tier ("T0".."T3" | "retired"), dev_runs, holdout_looked, frozen, created_at}[]}`. `price_end` is the last day of the imported price file (`null` before the first import).
+- **Errors:** `503` without a database.
+
+### `GET /v1/lab/strategy`
+
+- **Auth:** Required.
+- **Query parameters:** `hash` (required: the strategy hash, a prefix of 8 or more characters, or its name; `400` otherwise).
+- **Response (`200`):** `{caveat, hash, name, tier, frozen, definition, development, holdout, paper_rows, chain_problems}`. `definition` is the strategy as written (JSON). `development` and `holdout` are `null` or `{run_id, run_at, price_end, window_start, window_end, is_holdout, trial_number, result}`; `result` is the stored backtest (aggregates only, no per-trade prices). `chain_problems` lists breaks found in the strategy's paper-book hash chain (empty when intact).
+- **Errors:** `404` when no strategy matches.
+
+### `GET /v1/lab/recommendations`
+
+- **Auth:** Required.
+- **Query parameters:** `as_of` (optional `YYYY-MM-DD`; default the last price day; `400` otherwise).
+- **Response (`200`):** `{as_of, price_end, price_age_days, stale, heading, sentence, frozen_strategies, trials, holdout_looks, rows: {issuer_cik, name, ticker, best_tier, serious, picks: {strategy, hash, tier, family, known_on, receipt, rank_value, last_close, change_since_entry, excess_lo, excess_mean, deflated_sharpe, from_holdout, forward}[], evidence[], against: {severity, text}[]}[], caveats[]}`. Only frozen strategies above tier T0 feed the list; it is a reading of past filings, not advice.
+- **Errors:** `409` with the lab's reason when it refuses (for example no prices).
+
 ---
 
 ## Non-`/v1` Web-App and Sign-In Routes

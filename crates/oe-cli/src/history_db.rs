@@ -39,12 +39,12 @@ pub fn prices_import(argv: &[String]) -> Result<(), String> {
     let mut read = oe_prices::ReadReport::default();
     let mut skipped_rows = 0usize;
     let imported =
-        oe_store::import_prices_with_raw(&mut client, &path.display().to_string(), |sink| {
+        oe_store::prices::import_prices_full(&mut client, &path.display().to_string(), |sink| {
             let mut first_error: Option<String> = None;
             read = oe_prices::read_wanted(&path, &wanted, |sym, series| {
                 skipped_rows += series.skipped;
                 if first_error.is_none() {
-                    if let Err(e) = sink(sym, &series.days, &series.raw_closes) {
+                    if let Err(e) = sink(sym, &series.days, &series.raw_closes, &series.volumes) {
                         first_error = Some(e);
                     }
                 }

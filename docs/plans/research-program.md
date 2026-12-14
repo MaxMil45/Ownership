@@ -4,7 +4,7 @@ The maintainer asked for a research playground on Google Colab (Colab CLI, about
 
 ## Limits that do not move
 
-* **No predictions or recommendations for users.** Models answer narrow, calibrated questions about filings that follow filings; ADR 0016 §6-7 decide where an estimate may appear. "Predict stocks" means measuring how much any model can predict, honestly.
+* **No predictions or recommendations for users** (the personal local Strategy Lab is the one exception, ADR 0018). Models answer narrow, calibrated questions about filings that follow filings; ADR 0016 §6-7 decide where an estimate may appear. "Predict stocks" means measuring how much any model can predict, honestly.
 * **Pre-registration.** Every study spec in `research/specs/` is committed before its code or run. A changed spec is a new version.
 * **Lockboxes.** `oe model-export` never writes a case on or after its model's lockbox start. The playground can only evaluate on walk-forward years. Anything it finds is a *candidate*; adopting one is a new model version with a fresh forward lockbox (ADR 0016 §4).
 * **What leaves the computer.** Only SEC-derived exports (numbers, CIKs, accession-based case ids) go to the Colab runtime. Prices (Stooq, the user's terms) and House reports stay local until the maintainer decides otherwise. Results come back into `data/research/`, never committed. A written summary with aggregate figures only may go into `research/results/`, as with `models/results/`.

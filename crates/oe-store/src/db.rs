@@ -181,6 +181,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0041_step_stamp",
         include_str!("../../../migrations/0041_step_stamp.sql"),
     ),
+    ("0042_lab", include_str!("../../../migrations/0042_lab.sql")),
 ];
 
 #[derive(Debug)]

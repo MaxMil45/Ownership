@@ -16,6 +16,7 @@ members = [
     "crates/oe-prices",
     "crates/oe-ptr",
     "crates/oe-model",
+    "crates/oe-lab",
     "crates/oe-cli",
 ]
 
@@ -44,6 +45,7 @@ oe-prices = { path = "crates/oe-prices" }
 oe-ptr = { path = "crates/oe-ptr" }
 oe-model = { path = "crates/oe-model" }
 oe-edgar = { path = "crates/oe-edgar", default-features = false }
+oe-lab = { path = "crates/oe-lab" }
 
 # Debug builds keep line numbers for backtraces but not full debug info, and
 # dependencies none: with full debug info target/debug grew to 27 GB.
