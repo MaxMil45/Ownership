@@ -1,0 +1,7 @@
+{
+  "grammar": 1,
+  "name": "cluster-buys-all",
+  "signal": { "family": "insider.cluster_buy" },
+  "rank": { "by": "value_usd", "order": "desc" },
+  "portfolio": { "max_positions": 20, "weight": "equal", "hold_trading_days": 126, "one_position_per_issuer": true }
+}

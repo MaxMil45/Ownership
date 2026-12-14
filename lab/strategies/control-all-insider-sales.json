@@ -1,0 +1,7 @@
+{
+  "grammar": 1,
+  "name": "control-all-insider-sales",
+  "signal": { "family": "insider.sale" },
+  "rank": { "by": "known_on", "order": "desc" },
+  "portfolio": { "max_positions": 20, "weight": "equal", "hold_trading_days": 126, "max_new_per_month": 10, "one_position_per_issuer": true }
+}

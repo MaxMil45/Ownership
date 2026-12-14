@@ -9,11 +9,15 @@
 
 pub mod backtest;
 pub mod data;
+pub mod report;
 pub mod sim;
 pub mod stats;
 pub mod strategy;
 
-pub use backtest::{backtest, candidates, Backtest, BacktestParams, Candidate, TrialStats};
+pub use backtest::{
+    backtest, candidates, Backtest, BacktestParams, Candidate, CandidateCounts, TrialStats,
+};
 pub use data::{BandPool, Inputs, PriceSeries, SignalRow, SizeBand, Val};
+pub use report::{evidence_tier, passes_holdout, result_json, Evidence, Forward, Tier};
 pub use sim::{Counts, SimResult, Window};
 pub use strategy::{Strategy, StrategyError};

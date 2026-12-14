@@ -51,6 +51,8 @@ pub mod sc13d_text;
 pub mod shares;
 pub mod sources;
 pub mod stamp;
+pub mod lab;
+pub mod lab_recommend;
 pub mod study;
 pub mod study_read;
 

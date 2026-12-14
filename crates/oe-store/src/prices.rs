@@ -57,6 +57,24 @@ pub fn import_prices_with_raw(
         &mut dyn FnMut(&str, &[(Date, f64)], &[Option<f64>]) -> Result<(), String>,
     ) -> Result<(), String>,
 ) -> Result<Result<ImportReport, String>, StoreError> {
+    import_prices_full(client, source, |full| {
+        let mut adapter = |symbol: &str, days: &[(Date, f64)], raw: &[Option<f64>]| {
+            full(symbol, days, raw, &[])
+        };
+        fill(&mut adapter)
+    })
+}
+
+/// A price sink that takes volumes as well (`price_daily.volume`).
+pub type FullSink<'a> =
+    dyn FnMut(&str, &[(Date, f64)], &[Option<f64>], &[Option<f64>]) -> Result<(), String> + 'a;
+
+/// The full import: closes, optional unadjusted closes and optional volumes.
+pub fn import_prices_full(
+    client: &mut Client,
+    source: &str,
+    fill: impl FnOnce(&mut FullSink<'_>) -> Result<(), String>,
+) -> Result<Result<ImportReport, String>, StoreError> {
     check_schema(client)?;
     let since: Date = SINCE.parse().expect("a valid date");
     let mut tx = client.transaction()?;
@@ -65,9 +83,13 @@ pub fn import_prices_with_raw(
     let mut first: Option<Date> = None;
     let mut last: Option<Date> = None;
     let outcome = {
-        let mut w = tx.copy_in("COPY price_daily (symbol, day, close, raw_close, n) FROM STDIN")?;
+        let mut w = tx.copy_in("COPY price_daily (symbol, day, close, raw_close, volume, n) FROM STDIN")?;
         let mut sink =
-            |symbol: &str, days: &[(Date, f64)], raw: &[Option<f64>]| -> Result<(), String> {
+            |symbol: &str,
+             days: &[(Date, f64)],
+             raw: &[Option<f64>],
+             vols: &[Option<f64>]|
+             -> Result<(), String> {
                 let mut n = 0i32;
                 let mut buf = String::new();
                 for (i, (d, c)) in days.iter().enumerate() {
@@ -76,10 +98,12 @@ pub fn import_prices_with_raw(
                     }
                     n += 1;
                     let rc = raw.get(i).copied().flatten();
+                    let vol = vols.get(i).copied().flatten();
                     buf.push_str(&format!(
-                        "{}\t{d}\t{c}\t{}\t{n}\n",
+                        "{}\t{d}\t{c}\t{}\t{}\t{n}\n",
                         copy_field(symbol),
-                        crate::rows::copy_opt_num(rc)
+                        crate::rows::copy_opt_num(rc),
+                        crate::rows::copy_opt_num(vol)
                     ));
                     first = Some(first.map_or(*d, |f| f.min(*d)));
                     last = Some(last.map_or(*d, |l| l.max(*d)));

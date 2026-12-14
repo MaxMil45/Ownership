@@ -1,0 +1,7 @@
+{
+  "grammar": 1,
+  "name": "activist-13d-new",
+  "signal": { "family": "activist.new_13d" },
+  "rank": { "by": "percent", "order": "desc" },
+  "portfolio": { "max_positions": 20, "weight": "equal", "hold_trading_days": 252, "one_position_per_issuer": true }
+}

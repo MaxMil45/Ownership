@@ -63,6 +63,9 @@ fn parse_day(s: &str) -> Option<Date> {
 pub struct Series {
     pub days: Vec<(Date, f64)>,
     pub raw_closes: Vec<Option<f64>>,
+    /// Shares traded each day (the `<VOL>` or `volume` column), aligned with
+    /// `days`; `None` where the file has none.
+    pub volumes: Vec<Option<f64>>,
     pub skipped: usize,
 }
 
@@ -98,7 +101,8 @@ pub fn parse_series(text: &str) -> Result<Series, String> {
         (None, Some(c), raw) => (c, raw),
         (None, None, _) => return Err(format!("no close column in {header:?}")),
     };
-    let mut rows: Vec<(Date, f64, Option<f64>)> = Vec::new();
+    let volume_col = find(&["vol", "volume"]);
+    let mut rows: Vec<(Date, f64, Option<f64>, Option<f64>)> = Vec::new();
     let mut skipped = 0usize;
     for line in lines {
         let f: Vec<&str> = line.split(',').collect();
@@ -112,7 +116,11 @@ pub fn parse_series(text: &str) -> Result<Series, String> {
                 .and_then(|idx| f.get(idx))
                 .and_then(|v| v.trim().parse::<f64>().ok())
                 .filter(|v| v.is_finite() && *v > 0.0);
-            Some((d, c, r))
+            let v = volume_col
+                .and_then(|idx| f.get(idx))
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0);
+            Some((d, c, r, v))
         })();
         match parsed {
             Some(p) => rows.push(p),
@@ -126,11 +134,13 @@ pub fn parse_series(text: &str) -> Result<Series, String> {
     let mut s = Series {
         days: Vec::with_capacity(rows.len()),
         raw_closes: Vec::with_capacity(rows.len()),
+        volumes: Vec::with_capacity(rows.len()),
         skipped,
     };
-    for (d, c, r) in rows {
+    for (d, c, r, v) in rows {
         s.days.push((d, c));
         s.raw_closes.push(r);
+        s.volumes.push(v);
     }
     Ok(s)
 }
