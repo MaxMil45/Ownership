@@ -5524,3 +5524,188 @@ fn step_stamps_detect_table_changes_and_noop_replaces_stay_silent() {
     assert!(stamp::list_stamps(&mut s.client).unwrap().is_empty());
     s.finish();
 }
+
+// ---------------------------------------------------------------- Strategy Lab
+
+mod lab_tests {
+    use super::Scratch;
+    use oe_lab::Strategy;
+    use oe_store::lab::{self, LabError, PaperPick};
+
+    const STRATEGY: &str = r#"{
+      "grammar": 1, "name": "t-cluster",
+      "signal": { "family": "insider.cluster_buy" },
+      "rank": { "by": "value_usd", "order": "desc" },
+      "portfolio": { "max_positions": 5, "weight": "equal", "hold_trading_days": 21, "one_position_per_issuer": true }
+    }"#;
+
+    /// Weekday prices 2016-01-04 .. 2025-03-31 for SPY and five companies, and a
+    /// signal for each company in 2018, 2020 and 2022 (development window) plus
+    /// one in 2025-01 (holdout window).
+    fn seed(s: &mut Scratch) {
+        s.client
+            .batch_execute(
+                "INSERT INTO price_daily (symbol, day, close, n, volume)
+                 SELECT sym, d::date, 100 + (row_number() OVER (PARTITION BY sym ORDER BY d)) * 0.01,
+                        row_number() OVER (PARTITION BY sym ORDER BY d)::int, 5e6
+                 FROM unnest(ARRAY['spy.us','a1.us','a2.us','a3.us','a4.us','a5.us']) sym,
+                      generate_series('2016-01-04'::date, '2025-03-31'::date, '1 day') d
+                 WHERE extract(isodow FROM d) < 6;
+                 INSERT INTO issuer_price_series (issuer_cik, symbol, compared, median_gap, status)
+                 SELECT i, 'a' || i || '.us', 5, 0.01, 'ok' FROM generate_series(1, 5) i;
+                 INSERT INTO lab_signal (family, ref, issuer_cik, known_on, receipt, attrs)
+                 SELECT 'insider.cluster_buy', 'k' || i || '-' || y, i, (y || '-03-15')::date, 'acc-' || i || '-' || y,
+                        jsonb_build_object('value_usd', 1000000 * i, 'buyers', 3, 'size_band', 'small')
+                 FROM generate_series(1, 5) i, unnest(ARRAY[2018, 2020, 2022, 2025]) y
+                 WHERE NOT (y = 2025 AND i > 1);",
+            )
+            .expect("seed lab tables");
+        s.client
+            .batch_execute(
+                "INSERT INTO lab_signal_build (congress, rows, by_family)
+                 VALUES (false, 19, '{}'::jsonb)",
+            )
+            .expect("build log");
+    }
+
+    fn strategy() -> Strategy {
+        Strategy::from_json(STRATEGY).expect("strategy")
+    }
+
+    #[test]
+    #[ignore = "needs OE_TEST_DATABASE_URL"]
+    fn lab_backtest_unchanged_by_later_filings() {
+        let mut s = Scratch::new("lab_later");
+        oe_store::migrate(&mut s.client).unwrap();
+        seed(&mut s);
+        let st = strategy();
+        let (a, _) = lab::run_backtest(&mut s.client, &st, STRATEGY, false).unwrap();
+        let first = a.result.clone();
+        // A filing that became public after the development window must not
+        // change a development result.
+        s.client
+            .batch_execute(
+                "INSERT INTO lab_signal (family, ref, issuer_cik, known_on, receipt, attrs)
+                 VALUES ('insider.cluster_buy', 'late', 2, '2025-02-10', 'acc-late',
+                         '{\"value_usd\": 99000000, \"buyers\": 9, \"size_band\": \"small\"}')",
+            )
+            .unwrap();
+        let (b, _) = lab::run_backtest(&mut s.client, &st, STRATEGY, false).unwrap();
+        let second = b.result.clone();
+        assert_eq!(first, second);
+        s.finish();
+    }
+
+    #[test]
+    #[ignore = "needs OE_TEST_DATABASE_URL"]
+    fn lab_holdout_look_is_counted_once_per_strategy_and_refused_twice() {
+        let mut s = Scratch::new("lab_hold");
+        oe_store::migrate(&mut s.client).unwrap();
+        seed(&mut s);
+        let st = strategy();
+        // The holdout comes after a development run, never before.
+        let early = lab::run_backtest(&mut s.client, &st, STRATEGY, true);
+        assert!(matches!(early, Err(LabError::Refused(_))), "{early:?}");
+        lab::run_backtest(&mut s.client, &st, STRATEGY, false).unwrap();
+        assert_eq!(
+            lab::holdout_looks(&mut s.client, &st.hash()).unwrap(),
+            (0, false)
+        );
+        lab::run_backtest(&mut s.client, &st, STRATEGY, true).unwrap();
+        assert_eq!(
+            lab::holdout_looks(&mut s.client, &st.hash()).unwrap(),
+            (1, true)
+        );
+        let again = lab::run_backtest(&mut s.client, &st, STRATEGY, true);
+        assert!(matches!(again, Err(LabError::Refused(_))), "{again:?}");
+        assert_eq!(
+            lab::holdout_looks(&mut s.client, &st.hash()).unwrap(),
+            (1, true)
+        );
+        // The history rows cannot be changed afterwards.
+        assert!(s.client.batch_execute("DELETE FROM lab_run").is_err());
+        s.finish();
+    }
+
+    #[test]
+    #[ignore = "needs OE_TEST_DATABASE_URL"]
+    fn lab_paper_chain_detects_tampering() {
+        let mut s = Scratch::new("lab_chain");
+        oe_store::migrate(&mut s.client).unwrap();
+        seed(&mut s);
+        let st = strategy();
+        lab::run_backtest(&mut s.client, &st, STRATEGY, false).unwrap();
+        lab::freeze_strategy(&mut s.client, &st, "abc").unwrap();
+        assert!(lab::freeze_strategy(&mut s.client, &st, "abc").is_err());
+        let pick = |n: i64| PaperPick {
+            reference: format!("r{n}"),
+            issuer_cik: n,
+            known_on: "2026-01-05".into(),
+            receipt: Some(format!("acc-{n}")),
+            rank_value: n as f64,
+        };
+        let hash = st.hash();
+        assert_eq!(
+            lab::append_paper(&mut s.client, &hash, &[pick(1), pick(2)]).unwrap(),
+            2
+        );
+        // The same pick again adds nothing; a new one continues the chain.
+        assert_eq!(
+            lab::append_paper(&mut s.client, &hash, &[pick(2), pick(3)]).unwrap(),
+            1
+        );
+        assert!(lab::verify_paper_chain(&mut s.client, &hash)
+            .unwrap()
+            .is_empty());
+        // Edits are refused by the trigger ...
+        assert!(s
+            .client
+            .batch_execute("UPDATE lab_paper SET issuer_cik = 9 WHERE seq = 2")
+            .is_err());
+        // ... and a break made behind the trigger's back is found.
+        s.client
+            .batch_execute(
+                "ALTER TABLE lab_paper DISABLE TRIGGER lab_paper_append_only;
+                 UPDATE lab_paper SET issuer_cik = 9 WHERE seq = 2;
+                 ALTER TABLE lab_paper ENABLE TRIGGER lab_paper_append_only;",
+            )
+            .unwrap();
+        let problems = lab::verify_paper_chain(&mut s.client, &hash).unwrap();
+        assert!(!problems.is_empty(), "tampering went unnoticed");
+        s.finish();
+    }
+
+    #[test]
+    #[ignore = "needs OE_TEST_DATABASE_URL"]
+    fn lab_recommendations_unchanged_by_later_filings() {
+        let mut s = Scratch::new("lab_rec");
+        oe_store::migrate(&mut s.client).unwrap();
+        seed(&mut s);
+        let st = strategy();
+        lab::run_backtest(&mut s.client, &st, STRATEGY, false).unwrap();
+        lab::freeze_strategy(&mut s.client, &st, "abc").unwrap();
+        s.client
+            .batch_execute(
+                "INSERT INTO lab_signal (family, ref, issuer_cik, known_on, receipt, attrs)
+                 VALUES ('insider.cluster_buy', 'recent', 3, '2025-03-25', 'acc-recent',
+                         '{\"value_usd\": 5000000, \"buyers\": 4, \"size_band\": \"small\"}')",
+            )
+            .unwrap();
+        let as_of = oe_core::date::Date::from_ymd(2025, 3, 27).unwrap();
+        let today = oe_core::date::Date::from_ymd(2025, 3, 28).unwrap();
+        let a =
+            oe_store::lab_recommend::recommendations(&mut s.client, Some(as_of), today).unwrap();
+        s.client
+            .batch_execute(
+                "INSERT INTO lab_signal (family, ref, issuer_cik, known_on, receipt, attrs)
+                 VALUES ('insider.cluster_buy', 'after', 4, '2025-03-31', 'acc-after',
+                         '{\"value_usd\": 9000000, \"buyers\": 5, \"size_band\": \"small\"}')",
+            )
+            .unwrap();
+        let b =
+            oe_store::lab_recommend::recommendations(&mut s.client, Some(as_of), today).unwrap();
+        assert!(!a.rows.is_empty(), "the test needs a pick to compare");
+        assert_eq!(format!("{:?}", a.rows), format!("{:?}", b.rows));
+        s.finish();
+    }
+}

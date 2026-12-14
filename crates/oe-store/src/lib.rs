@@ -26,6 +26,8 @@ pub mod forward;
 pub mod gate3;
 pub mod holders;
 pub mod house;
+pub mod lab;
+pub mod lab_recommend;
 pub mod leadership;
 pub mod matching;
 pub mod members;
@@ -51,8 +53,6 @@ pub mod sc13d_text;
 pub mod shares;
 pub mod sources;
 pub mod stamp;
-pub mod lab;
-pub mod lab_recommend;
 pub mod study;
 pub mod study_read;
 

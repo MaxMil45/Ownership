@@ -299,26 +299,77 @@ mod tests {
     fn tiers_follow_the_method() {
         let dev = ev(0.01, 0.5, 0.1);
         assert_eq!(evidence_tier(None, None, false, None, false), Tier::T0);
-        assert_eq!(evidence_tier(Some(&dev), None, false, None, false), Tier::T1);
+        assert_eq!(
+            evidence_tier(Some(&dev), None, false, None, false),
+            Tier::T1
+        );
         // Holdout passed.
         let good = ev(0.01, 0.97, 0.2);
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), false, None, false), Tier::T2);
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), false, None, false),
+            Tier::T2
+        );
         // Each way to fail the one look retires the strategy.
-        for bad in [ev(-0.01, 0.97, 0.2), ev(0.01, 0.9, 0.2), ev(0.01, 0.97, 0.5)] {
-            assert_eq!(evidence_tier(Some(&dev), Some(&bad), false, None, false), Tier::Retired);
+        for bad in [
+            ev(-0.01, 0.97, 0.2),
+            ev(0.01, 0.9, 0.2),
+            ev(0.01, 0.97, 0.5),
+        ] {
+            assert_eq!(
+                evidence_tier(Some(&dev), Some(&bad), false, None, false),
+                Tier::Retired
+            );
         }
         // Forward record: needs 12 months and 30 positions.
-        let short = Forward { months: 8.0, closed_positions: 40, excess_placebo_lo: 0.05, excess_placebo_mean: 0.07 };
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), true, Some(&short), false), Tier::T2);
-        let few = Forward { months: 14.0, closed_positions: 12, excess_placebo_lo: 0.05, excess_placebo_mean: 0.07 };
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), true, Some(&few), false), Tier::T2);
-        let ok = Forward { months: 14.0, closed_positions: 40, excess_placebo_lo: 0.01, excess_placebo_mean: 0.03 };
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), true, Some(&ok), false), Tier::T3);
-        let lost = Forward { months: 14.0, closed_positions: 40, excess_placebo_lo: -0.02, excess_placebo_mean: 0.01 };
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), true, Some(&lost), false), Tier::Retired);
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), true, Some(&ok), true), Tier::Retired);
+        let short = Forward {
+            months: 8.0,
+            closed_positions: 40,
+            excess_placebo_lo: 0.05,
+            excess_placebo_mean: 0.07,
+        };
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), true, Some(&short), false),
+            Tier::T2
+        );
+        let few = Forward {
+            months: 14.0,
+            closed_positions: 12,
+            excess_placebo_lo: 0.05,
+            excess_placebo_mean: 0.07,
+        };
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), true, Some(&few), false),
+            Tier::T2
+        );
+        let ok = Forward {
+            months: 14.0,
+            closed_positions: 40,
+            excess_placebo_lo: 0.01,
+            excess_placebo_mean: 0.03,
+        };
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), true, Some(&ok), false),
+            Tier::T3
+        );
+        let lost = Forward {
+            months: 14.0,
+            closed_positions: 40,
+            excess_placebo_lo: -0.02,
+            excess_placebo_mean: 0.01,
+        };
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), true, Some(&lost), false),
+            Tier::Retired
+        );
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), true, Some(&ok), true),
+            Tier::Retired
+        );
         // Not frozen: forward is ignored.
-        assert_eq!(evidence_tier(Some(&dev), Some(&good), false, Some(&ok), false), Tier::T2);
+        assert_eq!(
+            evidence_tier(Some(&dev), Some(&good), false, Some(&ok), false),
+            Tier::T2
+        );
     }
 
     #[test]

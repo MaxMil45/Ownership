@@ -148,7 +148,9 @@ pub fn mark(argv: &[String]) -> Result<(), String> {
             f.name,
             marks.len()
         );
-        if let Some((fw, bt)) = store::forward_summary(&mut client, &f.strategy_hash).map_err(err)? {
+        if let Some((fw, bt)) =
+            store::forward_summary(&mut client, &f.strategy_hash).map_err(err)?
+        {
             println!(
                 "  forward record: {:.1} months, {} closed positions, excess vs placebo {:.1}% (lower end {:.1}%), deflated Sharpe {:.2}",
                 fw.months,
@@ -179,12 +181,19 @@ pub fn recommend(argv: &[String]) -> Result<(), String> {
     let file = dir.join("recommendations.md");
     std::fs::write(&file, &md).map_err(err)?;
     println!("{}", r.heading);
-    println!("{} row(s) from {} frozen strategy(ies); wrote {}", r.rows.len(), r.frozen_strategies, file.display());
+    println!(
+        "{} row(s) from {} frozen strategy(ies); wrote {}",
+        r.rows.len(),
+        r.frozen_strategies,
+        file.display()
+    );
     for (i, row) in r.rows.iter().enumerate().take(10) {
         println!(
             "  {:>2}. {} {}  tier {}  {} strategy(ies){}",
             i + 1,
-            row.name.clone().unwrap_or_else(|| format!("CIK {}", row.issuer_cik)),
+            row.name
+                .clone()
+                .unwrap_or_else(|| format!("CIK {}", row.issuer_cik)),
             row.ticker.clone().unwrap_or_default(),
             row.best_tier.code(),
             row.picks.len(),

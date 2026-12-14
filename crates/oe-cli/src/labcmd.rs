@@ -227,7 +227,10 @@ fn trials() -> Result<(), String> {
     let (looks, _) = store::holdout_looks(&mut client, "").map_err(err)?;
     println!("{n} strateg(ies) tried on the development window; the holdout has been looked at {looks} time(s).");
     if looks >= store::WORN_AFTER_LOOKS {
-        println!("warning: after {} looks a passed holdout means little.", store::WORN_AFTER_LOOKS);
+        println!(
+            "warning: after {} looks a passed holdout means little.",
+            store::WORN_AFTER_LOOKS
+        );
     }
     for s in store::list_strategies(&mut client).map_err(err)? {
         let tier = store::tier_of(&mut client, &s.hash).map_err(err)?;
@@ -237,7 +240,11 @@ fn trials() -> Result<(), String> {
             s.name,
             &s.hash[..12],
             s.dev_runs,
-            if s.holdout_runs > 0 { ", holdout looked at" } else { "" },
+            if s.holdout_runs > 0 {
+                ", holdout looked at"
+            } else {
+                ""
+            },
             if s.frozen { ", frozen" } else { "" },
         );
     }
@@ -245,8 +252,11 @@ fn trials() -> Result<(), String> {
 }
 
 pub fn parse_as_of(it: &mut std::slice::Iter<String>) -> Result<Date, String> {
-    let t = it.next().ok_or("--as-of needs a date, for example 2026-12-11")?;
-    t.parse::<Date>().map_err(|_| format!("--as-of needs a date, not {t:?}"))
+    let t = it
+        .next()
+        .ok_or("--as-of needs a date, for example 2026-12-11")?;
+    t.parse::<Date>()
+        .map_err(|_| format!("--as-of needs a date, not {t:?}"))
 }
 
 fn candidates(argv: &[String]) -> Result<(), String> {
@@ -355,7 +365,10 @@ fn report(argv: &[String]) -> Result<(), String> {
                 );
             }
         }
-        let _ = writeln!(md, "\n| Year | Strategy | SPY | Placebo | Positions held |\n|---|---:|---:|---:|---:|");
+        let _ = writeln!(
+            md,
+            "\n| Year | Strategy | SPY | Placebo | Positions held |\n|---|---:|---:|---:|---:|"
+        );
         if let Some(py) = j.get("per_year").and_then(Json::as_array) {
             for y in py {
                 let _ = writeln!(
@@ -386,7 +399,8 @@ fn report(argv: &[String]) -> Result<(), String> {
             }
         }
         if holdout {
-            let mut csv = String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
+            let mut csv =
+                String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
             if let Some(tr) = j.get("trades").and_then(Json::as_array) {
                 for t in tr {
                     let s = |k: &str| t.get(k).and_then(Json::as_str).unwrap_or("").to_string();
@@ -407,7 +421,8 @@ fn report(argv: &[String]) -> Result<(), String> {
             }
             std::fs::write(dir.join("positions-holdout.csv"), csv).map_err(err)?;
         } else {
-            let mut csv = String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
+            let mut csv =
+                String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
             if let Some(tr) = j.get("trades").and_then(Json::as_array) {
                 for t in tr {
                     let s = |k: &str| t.get(k).and_then(Json::as_str).unwrap_or("").to_string();

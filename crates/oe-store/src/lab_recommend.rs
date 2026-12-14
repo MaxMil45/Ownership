@@ -126,7 +126,8 @@ fn family_evidence(
     summary: &[crate::prices::OutcomeSummary],
 ) -> Vec<String> {
     let mut out = Vec::new();
-    let h252 = |s: &crate::prices::OutcomeSummary| s.horizons.iter().find(|h| h.days == 252).cloned();
+    let h252 =
+        |s: &crate::prices::OutcomeSummary| s.horizons.iter().find(|h| h.days == 252).cloned();
     let fam_key = match family {
         "insider.buy" => "insider.buy",
         "insider.sale" => "insider.sale",
@@ -148,7 +149,9 @@ fn family_evidence(
                 line.push_str(&format!(
                     "; an ordinary company in an ordinary month: median {}, {} beat it",
                     b.median_excess.map(pct).unwrap_or_else(|| "–".into()),
-                    b.share_beat.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "–".into()),
+                    b.share_beat
+                        .map(|x| format!("{:.0}%", x * 100.0))
+                        .unwrap_or_else(|| "–".into()),
                 ));
             }
             line.push_str(" (survivors only: delisted companies are missing from the price file)");
@@ -192,15 +195,25 @@ fn against(client: &mut Client, cik: i64, as_of: Date) -> Result<Vec<Flag>, LabE
         let value: f64 = r.get(2);
         let first: i64 = r.get(3);
         let text = match family.as_str() {
-            "insider.sale" => format!("{n} insider sale(s) in the last 180 days, {} in all", money(value)),
+            "insider.sale" => format!(
+                "{n} insider sale(s) in the last 180 days, {} in all",
+                money(value)
+            ),
             "insider.planned_sale" => format!(
                 "{n} Form 144 planned sale notice(s) in the last 180 days, {} in all{}",
                 money(value),
-                if first > 0 { format!(", {first} the seller's first in a year") } else { String::new() }
+                if first > 0 {
+                    format!(", {first} the seller's first in a year")
+                } else {
+                    String::new()
+                }
             ),
             _ => format!("{n} insider 10b5-1 plan termination(s) in the last 180 days"),
         };
-        flags.push(Flag { severity: "warn", text });
+        flags.push(Flag {
+            severity: "warn",
+            text,
+        });
     }
     // Delisting and bankruptcy filings, ever, up to as_of.
     for r in client.query(
@@ -235,7 +248,9 @@ fn against(client: &mut Client, cik: i64, as_of: Date) -> Result<Vec<Flag>, LabE
     if exits > 0 {
         flags.push(Flag {
             severity: "warn",
-            text: format!("{exits} fund(s) closed their whole position in the last quarter reported"),
+            text: format!(
+                "{exits} fund(s) closed their whole position in the last quarter reported"
+            ),
         });
     }
     // Schedule 13D/G filers reporting under 5% in the last 180 days.
@@ -257,13 +272,18 @@ fn against(client: &mut Client, cik: i64, as_of: Date) -> Result<Vec<Flag>, LabE
     }
     // Price data.
     let status: Option<String> = client
-        .query_opt("SELECT status FROM issuer_price_series WHERE issuer_cik = $1", &[&cik])?
+        .query_opt(
+            "SELECT status FROM issuer_price_series WHERE issuer_cik = $1",
+            &[&cik],
+        )?
         .map(|r| r.get(0));
     match status.as_deref() {
         Some("ok") | Some("ok_adjusted") => {}
         Some(s) => flags.push(Flag {
             severity: "warn",
-            text: format!("its price series did not pass the check against insiders' reported prices ({s})"),
+            text: format!(
+                "its price series did not pass the check against insiders' reported prices ({s})"
+            ),
         }),
         None => flags.push(Flag {
             severity: "warn",
@@ -396,8 +416,19 @@ pub fn recommendations(
             .filter(|p| p.tier == r.best_tier)
             .filter_map(|p| p.excess_lo)
             .fold(f64::NEG_INFINITY, f64::max);
-        let newest = r.picks.iter().map(|p| p.known_on.clone()).max().unwrap_or_default();
-        (tier_rank(r.best_tier), lo, r.picks.len(), -(r.against.len() as i64), newest)
+        let newest = r
+            .picks
+            .iter()
+            .map(|p| p.known_on.clone())
+            .max()
+            .unwrap_or_default();
+        (
+            tier_rank(r.best_tier),
+            lo,
+            r.picks.len(),
+            -(r.against.len() as i64),
+            newest,
+        )
     };
     rows.sort_by(|a, b| {
         a.serious.cmp(&b.serious).then_with(|| {
@@ -417,7 +448,8 @@ pub fn recommendations(
     } else if any_t2 {
         "Some of these come from strategies that passed one held-out test (not untouched: earlier studies saw those years).".to_string()
     } else {
-        "None of these strategies has passed a held-out test yet. These are backtest-only ideas.".to_string()
+        "None of these strategies has passed a held-out test yet. These are backtest-only ideas."
+            .to_string()
     };
     let mut caveats = vec![
         "Prices come from Stooq's file, which holds only companies that still trade; delisted companies are missing, which flatters every backtest.".to_string(),
@@ -456,9 +488,18 @@ pub fn markdown(r: &Recommendations) -> String {
             o,
             "## {}. {} {}{}\n",
             i + 1,
-            row.name.clone().unwrap_or_else(|| format!("CIK {}", row.issuer_cik)),
-            row.ticker.as_ref().map(|t| format!("({t}) ")).unwrap_or_default(),
-            if row.serious { "— SELECTED, BUT WITH A SERIOUS WARNING" } else { "" }
+            row.name
+                .clone()
+                .unwrap_or_else(|| format!("CIK {}", row.issuer_cik)),
+            row.ticker
+                .as_ref()
+                .map(|t| format!("({t}) "))
+                .unwrap_or_default(),
+            if row.serious {
+                "— SELECTED, BUT WITH A SERIOUS WARNING"
+            } else {
+                ""
+            }
         );
         let _ = writeln!(o, "Evidence tier **{}**.\n", row.best_tier.code());
         let _ = writeln!(o, "**Why:**");
@@ -474,7 +515,11 @@ pub fn markdown(r: &Recommendations) -> String {
                     .zip(p.excess_mean)
                     .map(|(lo, m)| format!(
                         "; {} excess vs placebo {} (lower end {})",
-                        if p.from_holdout { "holdout" } else { "development" },
+                        if p.from_holdout {
+                            "holdout"
+                        } else {
+                            "development"
+                        },
                         pct(m),
                         pct(lo)
                     ))
@@ -483,7 +528,10 @@ pub fn markdown(r: &Recommendations) -> String {
                     .filter(|x| x.is_finite())
                     .map(|x| format!(", deflated Sharpe {x:.2}"))
                     .unwrap_or_default(),
-                p.forward.as_ref().map(|f| format!("; forward: {f}")).unwrap_or_default(),
+                p.forward
+                    .as_ref()
+                    .map(|f| format!("; forward: {f}"))
+                    .unwrap_or_default(),
             );
         }
         let _ = writeln!(o, "\n**What the gathered evidence says:**");
@@ -492,7 +540,10 @@ pub fn markdown(r: &Recommendations) -> String {
         }
         let _ = writeln!(o, "\n**Against:**");
         if row.against.is_empty() {
-            let _ = writeln!(o, "- nothing found in the last 180 days (that is not proof of safety)");
+            let _ = writeln!(
+                o,
+                "- nothing found in the last 180 days (that is not proof of safety)"
+            );
         }
         for f in &row.against {
             let _ = writeln!(o, "- [{}] {}", f.severity, f.text);

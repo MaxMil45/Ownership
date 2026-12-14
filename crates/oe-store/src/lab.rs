@@ -333,9 +333,7 @@ WHERE band <> 'unknown'",
 }
 
 /// When the signals were last built, and whether with Congress data.
-pub fn last_signal_build(
-    client: &mut Client,
-) -> Result<Option<(String, bool, i64)>, StoreError> {
+pub fn last_signal_build(client: &mut Client) -> Result<Option<(String, bool, i64)>, StoreError> {
     check_schema(client)?;
     Ok(client
         .query_opt(
@@ -562,11 +560,7 @@ pub fn find_strategy(client: &mut Client, key: &str) -> Result<Option<StrategyRo
 /// of their monthly Sharpe ratios. The variance is the larger of the sample
 /// variance over the earlier trials and `1 / months` (what chance alone gives
 /// a Sharpe estimate), so a handful of trials cannot lower the bar.
-pub fn trial_stats(
-    client: &mut Client,
-    hash: &str,
-    months: usize,
-) -> Result<TrialStats, LabError> {
+pub fn trial_stats(client: &mut Client, hash: &str, months: usize) -> Result<TrialStats, LabError> {
     check_schema(client)?;
     let rows = client.query(
         "SELECT DISTINCT ON (strategy_hash) strategy_hash, sharpe_monthly
@@ -788,8 +782,36 @@ pub fn run_backtest(
             ));
         }
     }
-    save_strategy(client, st, json_text)?;
     let inputs = load_inputs(client, &families_of(st), window.start)?;
+    // A window with no signals of the family is not a try: refuse before anything
+    // is recorded (the 13D data, for one, starts after the development window).
+    let in_window = inputs
+        .signals
+        .iter()
+        .filter(|s| s.family == st.family && s.known_on >= window.start && s.known_on <= window.end)
+        .count();
+    if in_window == 0 {
+        let first: Option<String> = client
+            .query_one(
+                "SELECT min(known_on)::text FROM lab_signal WHERE family = $1",
+                &[&st.family],
+            )?
+            .get(0);
+        return Err(LabError::Refused(format!(
+            "no `{}` signals fall in the {} window ({} to {}); the first one is {}. Nothing was run or recorded.{}",
+            st.family,
+            if holdout { "holdout" } else { "development" },
+            window.start,
+            window.end,
+            first.unwrap_or_else(|| "missing (run `oe lab signals`)".into()),
+            if holdout {
+                ""
+            } else {
+                " A family whose data starts after the development window can only be judged on the holdout or on forward paper trading."
+            }
+        )));
+    }
+    save_strategy(client, st, json_text)?;
     let months = (window.start.days_until(window.end) / 30).max(1) as usize;
     let trials = trial_stats(client, &hash, months)?;
     let params = oe_lab::BacktestParams::standard(window, trials);
@@ -934,7 +956,9 @@ fn paper_hash(
     known_on: &str,
     logged_at: &str,
 ) -> String {
-    sha256_hex(format!("{prev}|{hash}|{seq}|{reference}|{issuer}|{known_on}|{logged_at}").as_bytes())
+    sha256_hex(
+        format!("{prev}|{hash}|{seq}|{reference}|{issuer}|{known_on}|{logged_at}").as_bytes(),
+    )
 }
 
 /// Logs the picks not yet in the strategy's book, continuing its hash chain.
@@ -957,10 +981,15 @@ pub fn append_paper(
         )?
         .get(0);
     if !frozen {
-        return Err(LabError::Refused("only a frozen strategy has a paper book".into()));
+        return Err(LabError::Refused(
+            "only a frozen strategy has a paper book".into(),
+        ));
     }
     let logged: std::collections::HashSet<String> = tx
-        .query("SELECT ref FROM lab_paper WHERE strategy_hash = $1", &[&strategy_hash])?
+        .query(
+            "SELECT ref FROM lab_paper WHERE strategy_hash = $1",
+            &[&strategy_hash],
+        )?
         .iter()
         .map(|r| r.get(0))
         .collect();
@@ -1004,7 +1033,11 @@ pub fn append_paper(
                 &p.issuer_cik,
                 &p.known_on,
                 &p.receipt,
-                &(if p.rank_value.is_finite() { Some(p.rank_value) } else { None }),
+                &(if p.rank_value.is_finite() {
+                    Some(p.rank_value)
+                } else {
+                    None
+                }),
                 &logged_at,
                 &prev,
                 &row_hash,
@@ -1042,7 +1075,10 @@ pub fn paper_book(client: &mut Client, strategy_hash: &str) -> Result<Vec<PaperR
 }
 
 /// Checks a strategy's chain: every row's hash and its link to the one before.
-pub fn verify_paper_chain(client: &mut Client, strategy_hash: &str) -> Result<Vec<String>, LabError> {
+pub fn verify_paper_chain(
+    client: &mut Client,
+    strategy_hash: &str,
+) -> Result<Vec<String>, LabError> {
     let rows = paper_book(client, strategy_hash)?;
     let mut problems = Vec::new();
     let mut prev = GENESIS.to_string();
@@ -1051,7 +1087,10 @@ pub fn verify_paper_chain(client: &mut Client, strategy_hash: &str) -> Result<Ve
             problems.push(format!("row {} has seq {}", i + 1, r.seq));
         }
         if r.prev_hash != prev {
-            problems.push(format!("seq {}: prev_hash does not match the row before", r.seq));
+            problems.push(format!(
+                "seq {}: prev_hash does not match the row before",
+                r.seq
+            ));
         }
         let h = paper_hash(
             &r.prev_hash,
@@ -1090,7 +1129,10 @@ pub struct PaperMark {
 
 /// Is a pick on time: logged on or before the day of its entry close?
 fn on_time(logged_at: &str, entry: Option<Date>) -> bool {
-    match (logged_at.get(..10).and_then(|d| d.parse::<Date>().ok()), entry) {
+    match (
+        logged_at.get(..10).and_then(|d| d.parse::<Date>().ok()),
+        entry,
+    ) {
         (Some(l), Some(e)) => l <= e,
         _ => true, // no entry close yet: it cannot have been seen
     }
@@ -1157,7 +1199,10 @@ pub fn rebuild_marks(client: &mut Client, strategy_hash: &str) -> Result<Vec<Pap
         out.push(m);
     }
     let mut tx = client.transaction()?;
-    tx.execute("DELETE FROM lab_paper_mark WHERE strategy_hash = $1", &[&strategy_hash])?;
+    tx.execute(
+        "DELETE FROM lab_paper_mark WHERE strategy_hash = $1",
+        &[&strategy_hash],
+    )?;
     for m in &out {
         tx.execute(
             "INSERT INTO lab_paper_mark (strategy_hash, ref, entry_date, entry_close, exit_date,
