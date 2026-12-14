@@ -1422,6 +1422,16 @@ export interface LabStrategyLine {
   holdout_looked: boolean;
   frozen: boolean;
   created_at: string;
+  development: LabRunSummary | null;
+}
+
+export interface LabRunSummary {
+  window_start: string | null;
+  window_end: string | null;
+  ann_return: number | null;
+  spy_ann_return: number | null;
+  trades: number | null;
+  excess_placebo: LabInterval;
 }
 
 export interface LabOverview {
@@ -1464,6 +1474,17 @@ export interface LabResult {
   fragile_to_delistings: boolean;
   unpriceable_share: number | null;
   per_year: { year: number; strategy: number | null; spy: number | null; placebo: number | null }[];
+  curves?: LabCurves;
+}
+
+/** Growth of $1, one point per trading day. */
+export interface LabCurves {
+  dates: string[];
+  strategy: (number | null)[];
+  spy: (number | null)[];
+  placebo_p05: (number | null)[];
+  placebo_median: (number | null)[];
+  placebo_p95: (number | null)[];
 }
 
 export interface LabRun {
@@ -1505,6 +1526,7 @@ export interface LabPick {
   deflated_sharpe: number | null;
   from_holdout: boolean;
   forward: string | null;
+  frozen: boolean;
 }
 
 export interface LabRecommendation {
@@ -1535,5 +1557,5 @@ export interface LabRecommendations {
 export const getLab = (signal?: AbortSignal) => request<LabOverview>("/lab", { signal });
 export const getLabStrategy = (hash: string, signal?: AbortSignal) =>
   request<LabStrategyDetail>(`/lab/strategy?hash=${encodeURIComponent(hash)}`, { signal });
-export const getLabRecommendations = (signal?: AbortSignal) =>
-  request<LabRecommendations>("/lab/recommendations", { signal });
+export const getLabRecommendations = (scope: "frozen" | "tested", signal?: AbortSignal) =>
+  request<LabRecommendations>(`/lab/recommendations?scope=${scope}`, { signal });

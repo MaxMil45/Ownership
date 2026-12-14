@@ -1238,12 +1238,20 @@ impl Worker {
                 let family = oe_lab::Strategy::from_json(&r.json)
                     .map(|s| s.family)
                     .unwrap_or_default();
-                tiers.push((tier.code(), family));
+                let dev = oe_store::lab::latest_run(client, &r.hash, false)?.map(|d| d.result);
+                tiers.push((tier.code(), family, dev));
             }
             let lines: Vec<super::labjson::StrategyLine> = rows
                 .iter()
                 .zip(tiers)
-                .map(|(row, (tier, family))| super::labjson::StrategyLine { row, tier, family })
+                .map(
+                    |(row, (tier, family, dev_result))| super::labjson::StrategyLine {
+                        row,
+                        tier,
+                        family,
+                        dev_result,
+                    },
+                )
                 .collect();
             Ok(super::labjson::lab_json(
                 end.as_deref(),
@@ -1309,13 +1317,37 @@ impl Worker {
             Some(v) if is_date(v) => v.parse::<oe_core::Date>().ok(),
             Some(_) => return Response::error(400, "as_of must be a date like 2026-12-11"),
         };
+        let scope = match params.get("scope").map(String::as_str) {
+            None | Some("frozen") => oe_store::lab_recommend::Scope::Frozen,
+            Some("tested") => oe_store::lab_recommend::Scope::Tested,
+            Some(_) => return Response::error(400, "scope must be frozen or tested"),
+        };
         let today = crate::labbook::today();
+        // A few seconds of work (every tested strategy's picks): kept like the
+        // other whole-ledger answers.
+        let key = format!("lab_recs:{}", req.query);
+        {
+            let guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, body)) = guard.get(&key) {
+                if at.elapsed() < CACHE_FOR {
+                    return Response::json(200, body.clone());
+                }
+            }
+        }
         let client = match self.db() {
             Ok(c) => c,
             Err(r) => return r,
         };
-        match oe_store::lab_recommend::recommendations(client, as_of, today) {
-            Ok(r) => Response::json(200, super::labjson::recommendations_json(&r)),
+        match oe_store::lab_recommend::recommendations_in(client, as_of, today, scope) {
+            Ok(r) => {
+                let body = super::labjson::recommendations_json(&r);
+                let mut guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
+                if guard.len() < MAX_CACHE_ENTRIES {
+                    guard.insert(key, (Instant::now(), body.clone()));
+                }
+                Response::json(200, body)
+            }
             Err(e) => self.lab_error(e),
         }
     }

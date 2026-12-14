@@ -2283,3 +2283,122 @@ a.sec-link {
   width: 100%;
   margin: 8px 0 14px;
 }
+
+/* ---- strategy lab ------------------------------------------------------- */
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+  margin: 12px 0 18px;
+}
+.pick-grid.stale {
+  opacity: 0.6;
+}
+.pick {
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pick.serious {
+  border-color: var(--sell);
+}
+.pick-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pick-rank {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--wash);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.pick-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pick-ticker {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.pick-company {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick-change {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pick-change.up {
+  color: var(--s3-text);
+}
+.pick-change.down {
+  color: var(--sell-text);
+}
+.spark {
+  min-height: 64px;
+}
+.spark svg {
+  display: block;
+  cursor: crosshair;
+}
+.spark-caption {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.evidence {
+  align-self: flex-start;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: var(--wash);
+}
+.evidence.good {
+  border-color: var(--s3);
+  color: var(--s3-text);
+}
+.evidence.none {
+  border-color: var(--sell);
+  color: var(--sell-text);
+}
+.pick-why {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 13px;
+}
+.pick-flags {
+  font-size: 12.5px;
+}
+.pick-flags summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.pick.serious .pick-flags summary,
+.pick-flags li.serious {
+  color: var(--sell-text);
+}
+.pick-flags ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+.lab-tiles {
+  margin-top: 12px;
+}

@@ -28,6 +28,51 @@ pub(crate) struct StrategyLine<'a> {
     pub row: &'a StrategyRow,
     pub tier: &'static str,
     pub family: String,
+    /// The latest development run's stored result, if any.
+    pub dev_result: Option<String>,
+}
+
+/// The headline figures of a stored result: `{window_start, window_end,
+/// ann_return, spy_ann_return, trades, excess_placebo: {mean, lo, hi}}`.
+pub(crate) fn run_summary(result: &str) -> String {
+    use oe_edgar::json::{parse, Json};
+    let Ok(j) = parse(result) else {
+        return "null".into();
+    };
+    let num = |path: &[&str]| -> String {
+        let mut cur: &Json = &j;
+        for k in path {
+            match cur.get(k) {
+                Some(n) => cur = n,
+                None => return "null".into(),
+            }
+        }
+        json_number(cur.as_f64())
+    };
+    let text = |path: &[&str]| -> String {
+        let mut cur: &Json = &j;
+        for k in path {
+            match cur.get(k) {
+                Some(n) => cur = n,
+                None => return "null".into(),
+            }
+        }
+        match cur {
+            Json::String(s) => json_string(s),
+            _ => "null".into(),
+        }
+    };
+    format!(
+        "{{\"window_start\":{},\"window_end\":{},\"ann_return\":{},\"spy_ann_return\":{},\"trades\":{},\"excess_placebo\":{{\"mean\":{},\"lo\":{},\"hi\":{}}}}}",
+        text(&["window", "start"]),
+        text(&["window", "end"]),
+        num(&["headline", "ann_return"]),
+        num(&["spy", "ann_return"]),
+        num(&["headline", "trades"]),
+        num(&["excess_placebo", "mean"]),
+        num(&["excess_placebo", "lo"]),
+        num(&["excess_placebo", "hi"]),
+    )
 }
 
 pub(crate) fn lab_json(
@@ -41,7 +86,7 @@ pub(crate) fn lab_json(
         .iter()
         .map(|l| {
             format!(
-                "{{\"hash\":{},\"name\":{},\"family\":{},\"tier\":{},\"dev_runs\":{},\"holdout_looked\":{},\"frozen\":{},\"created_at\":{}}}",
+                "{{\"hash\":{},\"name\":{},\"family\":{},\"tier\":{},\"dev_runs\":{},\"holdout_looked\":{},\"frozen\":{},\"created_at\":{},\"development\":{}}}",
                 json_string(&l.row.hash),
                 json_string(&l.row.name),
                 json_string(&l.family),
@@ -49,7 +94,10 @@ pub(crate) fn lab_json(
                 l.row.dev_runs,
                 l.row.holdout_runs > 0,
                 l.row.frozen,
-                json_string(&l.row.created_at)
+                json_string(&l.row.created_at),
+                l.dev_result
+                    .as_deref()
+                    .map_or_else(|| "null".to_string(), run_summary)
             )
         })
         .collect();
@@ -95,7 +143,7 @@ pub(crate) fn recommendations_json(r: &Recommendations) -> String {
                 .iter()
                 .map(|p| {
                     format!(
-                        "{{\"strategy\":{},\"hash\":{},\"tier\":{},\"family\":{},\"known_on\":{},\"receipt\":{},\"rank_value\":{},\"last_close\":{},\"change_since_entry\":{},\"excess_lo\":{},\"excess_mean\":{},\"deflated_sharpe\":{},\"from_holdout\":{},\"forward\":{}}}",
+                        "{{\"strategy\":{},\"hash\":{},\"tier\":{},\"family\":{},\"known_on\":{},\"receipt\":{},\"rank_value\":{},\"last_close\":{},\"change_since_entry\":{},\"excess_lo\":{},\"excess_mean\":{},\"deflated_sharpe\":{},\"from_holdout\":{},\"forward\":{},\"frozen\":{}}}",
                         json_string(&p.strategy),
                         json_string(&p.hash),
                         json_string(p.tier.code()),
@@ -109,7 +157,8 @@ pub(crate) fn recommendations_json(r: &Recommendations) -> String {
                         json_number(p.excess_mean),
                         json_number(p.deflated_sharpe),
                         p.from_holdout,
-                        opt_str(p.forward.as_deref())
+                        opt_str(p.forward.as_deref()),
+                        p.frozen
                     )
                 })
                 .collect();
@@ -158,6 +207,17 @@ pub(crate) fn recommendations_json(r: &Recommendations) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_summary_reads_the_headline_figures() {
+        let s = run_summary(
+            r#"{"window":{"start":"2016-01-01","end":"2024-12-13"},"headline":{"ann_return":0.05,"trades":340},"spy":{"ann_return":0.15},"excess_placebo":{"mean":0.01,"lo":-0.05,"hi":0.14}}"#,
+        );
+        let v = oe_edgar::json::parse(&s).expect("valid json");
+        assert_eq!(v.get("trades").and_then(|x| x.as_f64()), Some(340.0));
+        assert!(s.contains("\"lo\":-0.05"));
+        assert_eq!(run_summary("not json"), "null");
+    }
 
     #[test]
     fn recommendations_json_is_valid_json_and_keeps_the_caveat() {

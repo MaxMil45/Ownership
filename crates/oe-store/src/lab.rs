@@ -362,6 +362,26 @@ pub fn load_inputs(
     families: &[String],
     since: Date,
 ) -> Result<Inputs, LabError> {
+    load_inputs_in(client, families, since, None)
+}
+
+/// What today's picks need: like [`load_inputs`], but price series only for
+/// companies with a signal of `families` known in `(from, to]` (no placebo pool).
+pub fn load_candidate_inputs(
+    client: &mut Client,
+    families: &[String],
+    from: Date,
+    to: Date,
+) -> Result<Inputs, LabError> {
+    load_inputs_in(client, families, from, Some((from, to)))
+}
+
+fn load_inputs_in(
+    client: &mut Client,
+    families: &[String],
+    since: Date,
+    only_signals_in: Option<(Date, Date)>,
+) -> Result<Inputs, LabError> {
     check_schema(client)?;
     let mut inputs = Inputs::default();
     let since_text = since.to_string();
@@ -395,10 +415,20 @@ pub fn load_inputs(
 
     // Accepted price series. Each is read from `since` minus a margin so the
     // dollar-volume window before the first entry exists.
-    let series_rows = client.query(
-        "SELECT issuer_cik, symbol FROM issuer_price_series WHERE status IN ('ok', 'ok_adjusted')",
-        &[],
-    )?;
+    let series_rows = match only_signals_in {
+        None => client.query(
+            "SELECT issuer_cik, symbol FROM issuer_price_series WHERE status IN ('ok', 'ok_adjusted')",
+            &[],
+        )?,
+        Some((from, to)) => client.query(
+            "SELECT issuer_cik, symbol FROM issuer_price_series
+             WHERE status IN ('ok', 'ok_adjusted')
+               AND issuer_cik IN (SELECT issuer_cik FROM lab_signal
+                                  WHERE family = ANY($1)
+                                    AND known_on > $2::text::date AND known_on <= $3::text::date)",
+            &[&families, &from.to_string(), &to.to_string()],
+        )?,
+    };
     let mut by_symbol: HashMap<String, i64> = HashMap::new();
     for r in &series_rows {
         by_symbol.insert(r.get(1), r.get(0));
@@ -452,7 +482,12 @@ pub fn load_inputs(
     }
 
     let mut pool = BandPool::default();
-    for r in client.query("SELECT year, month, band, issuer_cik FROM lab_pool", &[])? {
+    let pool_rows = if only_signals_in.is_some() {
+        Vec::new()
+    } else {
+        client.query("SELECT year, month, band, issuer_cik FROM lab_pool", &[])?
+    };
+    for r in &pool_rows {
         let (y, m): (i32, i32) = (r.get(0), r.get(1));
         let band = SizeBand::parse(&r.get::<_, String>(2));
         let cik: i64 = r.get(3);

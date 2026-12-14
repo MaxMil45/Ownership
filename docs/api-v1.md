@@ -441,7 +441,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 ### `GET /v1/lab`
 
 - **Auth:** Required. Personal Strategy Lab (ADR 0018); never part of alerts, the digest, the extension or the event feed.
-- **Response (`200`):** `{caveat, price_end, trials, holdout_looks, worn_after_looks, strategies: {hash, name, family, tier ("T0".."T3" | "retired"), dev_runs, holdout_looked, frozen, created_at}[]}`. `price_end` is the last day of the imported price file (`null` before the first import).
+- **Response (`200`):** `{caveat, price_end, trials, holdout_looks, worn_after_looks, strategies: {hash, name, family, tier ("T0".."T3" | "retired"), dev_runs, holdout_looked, frozen, created_at, development: null | {window_start, window_end, ann_return, spy_ann_return, trades, excess_placebo: {mean, lo, hi}}}[]}`. `development` holds the headline figures of the latest development run (the -30% delisting scenario). `price_end` is the last day of the imported price file (`null` before the first import).
 - **Errors:** `503` without a database.
 
 ### `GET /v1/lab/strategy`
@@ -454,8 +454,8 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 ### `GET /v1/lab/recommendations`
 
 - **Auth:** Required.
-- **Query parameters:** `as_of` (optional `YYYY-MM-DD`; default the last price day; `400` otherwise).
-- **Response (`200`):** `{as_of, price_end, price_age_days, stale, heading, sentence, frozen_strategies, trials, holdout_looks, rows: {issuer_cik, name, ticker, best_tier, serious, picks: {strategy, hash, tier, family, known_on, receipt, rank_value, last_close, change_since_entry, excess_lo, excess_mean, deflated_sharpe, from_holdout, forward}[], evidence[], against: {severity, text}[]}[], caveats[]}`. Only frozen strategies above tier T0 feed the list; it is a reading of past filings, not advice.
+- **Query parameters:** `as_of` (optional `YYYY-MM-DD`; default the last price day; `400` otherwise); `scope` (optional: `frozen` (default) = frozen strategies only, `tested` = today's picks of every backtested strategy that is not retired; `400` otherwise).
+- **Response (`200`):** `{as_of, price_end, price_age_days, stale, heading, sentence, frozen_strategies, trials, holdout_looks, rows: {issuer_cik, name, ticker, best_tier, serious, picks: {strategy, hash, tier, family, known_on, receipt, rank_value, last_close, change_since_entry, excess_lo, excess_mean, deflated_sharpe, from_holdout, forward, frozen}[], evidence[], against: {severity, text}[]}[], caveats[]}`. With `scope=frozen` only frozen strategies above tier T0 feed the list; `frozen` on a pick says whether its strategy is paper trading. It is a reading of past filings, not advice.
 - **Errors:** `409` with the lab's reason when it refuses (for example no prices).
 
 ---

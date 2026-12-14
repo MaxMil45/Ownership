@@ -4,8 +4,7 @@
 
 use crate::db::check_schema;
 use crate::lab::{
-    evidence_of, families_of, forward_summary, frozen_strategies, latest_run, load_inputs,
-    price_end, LabError,
+    evidence_of, families_of, forward_summary, frozen_strategies, latest_run, price_end, LabError,
 };
 use crate::prices::outcome_summary;
 use crate::study_read::latest_run as study_run;
@@ -20,6 +19,8 @@ pub const SENTENCE: &str =
 /// Prices older than this many days grey the list out.
 pub const STALE_AFTER_DAYS: i32 = 10;
 pub const MAX_ROWS: usize = 25;
+/// Today's picks are signals known in the last this many days.
+pub const CANDIDATE_LAG_DAYS: i32 = 10;
 
 #[derive(Debug, Clone)]
 pub struct PickBy {
@@ -38,6 +39,8 @@ pub struct PickBy {
     pub deflated_sharpe: Option<f64>,
     pub from_holdout: bool,
     pub forward: Option<String>,
+    /// Frozen (paper trading) rather than only backtested.
+    pub frozen: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -289,11 +292,31 @@ fn against(client: &mut Client, cik: i64, as_of: Date) -> Result<Vec<Flag>, LabE
     Ok(flags)
 }
 
+/// Which strategies feed the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Frozen strategies only (the method's recommendations list).
+    Frozen,
+    /// Every strategy with a development backtest that is not retired: today's
+    /// picks of each, with its evidence, frozen or not.
+    Tested,
+}
+
 /// The recommendations at `as_of` (default: the last price day).
 pub fn recommendations(
     client: &mut Client,
     as_of: Option<Date>,
     today: Date,
+) -> Result<Recommendations, LabError> {
+    recommendations_in(client, as_of, today, Scope::Frozen)
+}
+
+/// The list at `as_of` from the strategies `scope` names.
+pub fn recommendations_in(
+    client: &mut Client,
+    as_of: Option<Date>,
+    today: Date,
+    scope: Scope,
 ) -> Result<Recommendations, LabError> {
     check_schema(client)?;
     let end = price_end(client)?
@@ -301,7 +324,19 @@ pub fn recommendations(
     let as_of = as_of.unwrap_or(end);
     let age = end.days_until(today);
     let stale = age > STALE_AFTER_DAYS;
-    let frozen = frozen_strategies(client)?;
+    let frozen_hashes: Vec<String> = frozen_strategies(client)?
+        .into_iter()
+        .map(|f| f.strategy_hash)
+        .collect();
+    let hashes: Vec<String> = match scope {
+        Scope::Frozen => frozen_hashes.clone(),
+        Scope::Tested => crate::lab::list_strategies(client)?
+            .into_iter()
+            .filter(|s| s.dev_runs > 0)
+            .map(|s| s.hash)
+            .collect(),
+    };
+    let mut any_edge = false;
     let trials = crate::lab::trial_count(client)?;
     let (looks, _) = crate::lab::holdout_looks(client, "")?;
     let summary = outcome_summary(client).map_err(LabError::Store)?;
@@ -309,26 +344,34 @@ pub fn recommendations(
     let mut by_issuer: BTreeMap<i64, Vec<PickBy>> = BTreeMap::new();
     let mut families: Vec<String> = Vec::new();
     let mut considered = 0usize;
-    for f in &frozen {
-        let Some(row) = crate::lab::find_strategy(client, &f.strategy_hash)? else {
+    for hash in &hashes {
+        let Some(row) = crate::lab::find_strategy(client, hash)? else {
             continue;
         };
         let st = Strategy::from_json(&row.json).map_err(|e| LabError::Refused(e.to_string()))?;
-        let tier = crate::lab::tier_of(client, &f.strategy_hash)?;
+        let tier = crate::lab::tier_of(client, hash)?;
         if tier_rank(tier) == 0 {
             continue; // retired or untested: never feeds the list
         }
         considered += 1;
-        let inputs = load_inputs(client, &families_of(&st), as_of.add_days(-60))?;
-        let (picks, _) = oe_lab::candidates(&inputs, &st, as_of, 10);
-        let hold = latest_run(client, &f.strategy_hash, true)?;
-        let dev = latest_run(client, &f.strategy_hash, false)?;
+        let inputs = crate::lab::load_candidate_inputs(
+            client,
+            &families_of(&st),
+            as_of.add_days(-CANDIDATE_LAG_DAYS),
+            as_of,
+        )?;
+        let (picks, _) = oe_lab::candidates(&inputs, &st, as_of, CANDIDATE_LAG_DAYS);
+        let hold = latest_run(client, hash, true)?;
+        let dev = latest_run(client, hash, false)?;
         let (ev, from_holdout) = match (&hold, &dev) {
             (Some(h), _) => (evidence_of(&h.result), true),
             (None, Some(d)) => (evidence_of(&d.result), false),
             _ => (None, false),
         };
-        let forward = forward_summary(client, &f.strategy_hash)?.map(|(fw, _)| {
+        if ev.is_some_and(|e| e.excess_placebo_lo > 0.0) {
+            any_edge = true;
+        }
+        let forward = forward_summary(client, hash)?.map(|(fw, _)| {
             format!(
                 "{:.0} months of forward paper trading, {} closed positions, excess vs placebo {} [{}, …]",
                 fw.months,
@@ -349,7 +392,7 @@ pub fn recommendations(
                 .unwrap_or_else(|| c.reference.clone());
             by_issuer.entry(c.issuer_cik).or_default().push(PickBy {
                 strategy: st.name.clone(),
-                hash: f.strategy_hash.clone(),
+                hash: hash.clone(),
                 tier,
                 family: st.family.clone(),
                 known_on: c.known_on.to_string(),
@@ -362,6 +405,7 @@ pub fn recommendations(
                 deflated_sharpe: ev.map(|e| e.deflated_sharpe),
                 from_holdout,
                 forward: forward.clone(),
+                frozen: frozen_hashes.contains(hash),
             });
         }
     }
@@ -389,7 +433,11 @@ pub fn recommendations(
         }
         let flags = against(client, cik, as_of)?;
         let name_row = client.query_opt(
-            "SELECT issuer_name, ticker FROM ownership_issuer WHERE issuer_cik = $1
+            // OFFSET 0 keeps the planner on the issuer index: walking the
+            // accession key backwards took ~0.6 s for a company with few filings.
+            "SELECT issuer_name, ticker
+             FROM (SELECT issuer_name, ticker, accession FROM ownership_issuer
+                   WHERE issuer_cik = $1 OFFSET 0) o
              ORDER BY accession DESC LIMIT 1",
             &[&cik],
         )?;
@@ -445,7 +493,13 @@ pub fn recommendations(
     rows.truncate(MAX_ROWS);
 
     let any_t2 = rows.iter().any(|r| tier_rank(r.best_tier) >= 2);
-    let heading = if considered == 0 {
+    let heading = if scope == Scope::Tested && considered == 0 {
+        "No strategy has been backtested yet: run `oe lab backtest <name>` first.".to_string()
+    } else if scope == Scope::Tested && !any_edge {
+        "Today's picks of every tested strategy. None of these strategies beat random companies of the same size in testing, so treat each pick as an idea to research, not a signal.".to_string()
+    } else if scope == Scope::Tested {
+        "Today's picks of every tested strategy, best evidence first. Only the ones marked with an edge did better than random same-size companies in testing.".to_string()
+    } else if considered == 0 {
         "No strategy is frozen yet, so there is nothing to list. Backtest a strategy, then freeze it (`oe lab freeze`).".to_string()
     } else if any_t2 {
         "Some of these come from strategies that passed one held-out test (not untouched: earlier studies saw those years).".to_string()
