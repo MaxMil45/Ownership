@@ -9,6 +9,7 @@ import { Filing } from "./pages/Filing";
 import { Events } from "./pages/Events";
 import { Guide } from "./pages/Guide";
 import { History } from "./pages/History";
+import { Lab } from "./pages/Lab";
 import { Lookup } from "./pages/Lookup";
 import { Models } from "./pages/Models";
 import { Overview } from "./pages/Overview";
@@ -27,6 +28,7 @@ const NAV: { path: string; label: string; also?: string[] }[] = [
   { path: "/events", label: "Screener" },
   { path: "/company", label: "Companies", also: ["/fund", "/filing"] },
   { path: "/congress", label: "Congress" },
+  { path: "/lab", label: "Lab" },
   { path: "/research", label: "Research", also: ["/history", "/studies", "/models"] },
 ];
 
@@ -94,6 +96,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "Pre-registered calibrated probability models (ADR 0016): walk-forward skill over a simple baseline, single-look lockbox verification, and calibration reliability curves. What followed similar filings in the past; not a recommendation.",
     terms: ["known_on", "receipt"],
+  },
+  "/lab": {
+    title: "Strategy lab",
+    intro:
+      "Your own playground: rules built on filings, tested on past years against random companies of the same size, then written down before the prices exist. A list here is a reading of evidence, not advice, and most rules show no edge.",
+    terms: ["known_on", "yardstick"],
   },
   "/review": {
     title: "Review",
@@ -234,6 +242,7 @@ export function App() {
         {path === "/research" && <Research />}
         {path === "/studies" && <Studies route={route} />}
         {path === "/models" && <Models />}
+        {path === "/lab" && <Lab route={route} />}
         {path === "/review" && <Review route={route} />}
         {path === "/data" && <DataHealth />}
         {path === "/filing" && <Filing route={route} />}

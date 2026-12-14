@@ -1410,3 +1410,130 @@ export interface ResearchResponse {
 }
 
 export const getResearch = (signal?: AbortSignal) => request<ResearchResponse>("/research", { signal });
+
+// ---- personal Strategy Lab (ADR 0018), local use only -----------------------
+
+export interface LabStrategyLine {
+  hash: string;
+  name: string;
+  family: string;
+  tier: "T0" | "T1" | "T2" | "T3" | "retired";
+  dev_runs: number;
+  holdout_looked: boolean;
+  frozen: boolean;
+  created_at: string;
+}
+
+export interface LabOverview {
+  caveat: string;
+  price_end: string | null;
+  trials: number;
+  holdout_looks: number;
+  worn_after_looks: number;
+  strategies: LabStrategyLine[];
+}
+
+export interface LabInterval {
+  mean: number | null;
+  lo: number | null;
+  hi: number | null;
+}
+
+export interface LabScenario {
+  scenario: number | null;
+  ann_return: number | null;
+  total_return: number | null;
+  sharpe: number | null;
+  max_drawdown: number | null;
+  hit_rate: number | null;
+  trades: number;
+  avg_positions: number | null;
+  excess_vs_spy_ann: number | null;
+}
+
+export interface LabResult {
+  window: { start: string; end: string };
+  headline_scenario: number | null;
+  scenarios: LabScenario[];
+  headline: LabScenario;
+  spy: { ann_return: number | null; total_return: number | null };
+  placebo: { draws: number; median_ann: number | null; p05_ann: number | null; p95_ann: number | null };
+  excess_spy: LabInterval;
+  excess_placebo: LabInterval;
+  deflated_sharpe: number | null;
+  fragile_to_delistings: boolean;
+  unpriceable_share: number | null;
+  per_year: { year: number; strategy: number | null; spy: number | null; placebo: number | null }[];
+}
+
+export interface LabRun {
+  run_id: number;
+  run_at: string;
+  price_end: string;
+  window_start: string;
+  window_end: string;
+  is_holdout: boolean;
+  trial_number: number | null;
+  result: LabResult;
+}
+
+export interface LabStrategyDetail {
+  caveat: string;
+  hash: string;
+  name: string;
+  tier: LabStrategyLine["tier"];
+  frozen: boolean;
+  definition: unknown;
+  development: LabRun | null;
+  holdout: LabRun | null;
+  paper_rows: number;
+  chain_problems: string[];
+}
+
+export interface LabPick {
+  strategy: string;
+  hash: string;
+  tier: string;
+  family: string;
+  known_on: string;
+  receipt: string;
+  rank_value: number | null;
+  last_close: number | null;
+  change_since_entry: number | null;
+  excess_lo: number | null;
+  excess_mean: number | null;
+  deflated_sharpe: number | null;
+  from_holdout: boolean;
+  forward: string | null;
+}
+
+export interface LabRecommendation {
+  issuer_cik: number;
+  name: string | null;
+  ticker: string | null;
+  best_tier: string;
+  serious: boolean;
+  picks: LabPick[];
+  evidence: string[];
+  against: { severity: "serious" | "warn" | "info"; text: string }[];
+}
+
+export interface LabRecommendations {
+  as_of: string;
+  price_end: string;
+  price_age_days: number;
+  stale: boolean;
+  heading: string;
+  sentence: string;
+  frozen_strategies: number;
+  trials: number;
+  holdout_looks: number;
+  rows: LabRecommendation[];
+  caveats: string[];
+}
+
+export const getLab = (signal?: AbortSignal) => request<LabOverview>("/lab", { signal });
+export const getLabStrategy = (hash: string, signal?: AbortSignal) =>
+  request<LabStrategyDetail>(`/lab/strategy?hash=${encodeURIComponent(hash)}`, { signal });
+export const getLabRecommendations = (signal?: AbortSignal) =>
+  request<LabRecommendations>("/lab/recommendations", { signal });
