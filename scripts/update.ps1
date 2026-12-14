@@ -264,11 +264,12 @@ try {
     Say "logging forward-check predictions"
     & $oe model-scorecard --all --if-changed
     Check-DbStep "model-scorecard"
-    # Personal Strategy Lab (ADR 0018): log today's picks of frozen strategies
-    # before their entry prices exist, then mark the paper book. Both do nothing
-    # when nothing is frozen.
-    Say "strategy lab paper book"
-    & $oe lab signals --if-frozen | Select-Object -Last 3
+    # Personal Strategy Lab (ADR 0018): refresh the signals today's picks come
+    # from (only once a strategy has been backtested; about ten minutes), log the
+    # picks of frozen strategies before their entry prices exist, then mark the
+    # paper book. Paper and mark do nothing when nothing is frozen.
+    Say "strategy lab signals and paper book"
+    & $oe lab signals --if-tested | Select-Object -Last 3
     Check-DbStep "lab signals"
     & $oe lab paper --all | Select-Object -Last 3
     Check-DbStep "lab paper"

@@ -168,15 +168,17 @@ pub fn mark(argv: &[String]) -> Result<(), String> {
 
 pub fn recommend(argv: &[String]) -> Result<(), String> {
     let mut as_of: Option<Date> = None;
+    let mut scope = lab_recommend::Scope::Frozen;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--as-of" => as_of = Some(parse_as_of(&mut it)?),
+            "--tested" => scope = lab_recommend::Scope::Tested,
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
     let mut client = connect()?;
-    let r = lab_recommend::recommendations(&mut client, as_of, today()).map_err(err)?;
+    let r = lab_recommend::recommendations_in(&mut client, as_of, today(), scope).map_err(err)?;
     let md = lab_recommend::markdown(&r);
     let dir = PathBuf::from("data/lab");
     std::fs::create_dir_all(&dir).map_err(err)?;
@@ -184,7 +186,7 @@ pub fn recommend(argv: &[String]) -> Result<(), String> {
     std::fs::write(&file, &md).map_err(err)?;
     println!("{}", r.heading);
     println!(
-        "{} row(s) from {} frozen strategy(ies); wrote {}",
+        "{} row(s) from {} strategy(ies); wrote {}",
         r.rows.len(),
         r.frozen_strategies,
         file.display()

@@ -9,10 +9,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage:
-  oe lab signals [--congress|--if-frozen]
+  oe lab signals [--congress|--if-frozen|--if-tested]
                                        rebuild the signal table from the ledger (minutes);
-                                       --if-frozen rebuilds only when a strategy is frozen,
-                                       keeping the last build's Congress setting
+                                       --if-frozen / --if-tested rebuild only when a strategy is
+                                       frozen / backtested, keeping the last build's Congress setting
   oe lab check <file.json>             validate a strategy and print its hash
   oe lab new <file.json>               validate and save a strategy
   oe lab backtest <name|hash|file> [--holdout --yes-spend-look]
@@ -24,7 +24,9 @@ const USAGE: &str = "usage:
   oe lab freeze <name|hash>            promote a backtested strategy to paper trading
   oe lab paper [--all]                 log today's picks of every frozen strategy
   oe lab mark                          mark the paper book against prices
-  oe lab recommend [--as-of DAY]       the recommendations list (data/lab/recommendations.md)";
+  oe lab recommend [--as-of DAY] [--tested]
+                                       the recommendations list (data/lab/recommendations.md);
+                                       --tested: today's picks of every backtested strategy";
 
 fn connect() -> Result<oe_store::Client, String> {
     let url = std::env::var("DATABASE_URL")
@@ -57,23 +59,33 @@ pub fn lab(argv: &[String]) -> Result<(), String> {
 fn signals(argv: &[String]) -> Result<(), String> {
     let mut congress = false;
     let mut if_frozen = false;
+    let mut if_tested = false;
     for a in argv {
         match a.as_str() {
             "--congress" => congress = true,
             "--if-frozen" => if_frozen = true,
+            "--if-tested" => if_tested = true,
             other => return Err(format!("unexpected argument {other:?}")),
         }
     }
     let mut client = connect()?;
-    if if_frozen {
+    if if_frozen || if_tested {
         if congress {
-            return Err("--if-frozen keeps the last build's Congress setting; do not combine it with --congress".into());
+            return Err("--if-frozen / --if-tested keep the last build's Congress setting; do not combine them with --congress".into());
         }
-        if store::frozen_strategies(&mut client)
-            .map_err(err)?
-            .is_empty()
-        {
-            println!("no frozen strategies: signals not rebuilt");
+        let none = if if_tested {
+            !store::list_strategies(&mut client)
+                .map_err(err)?
+                .iter()
+                .any(|s| s.dev_runs > 0)
+        } else {
+            store::frozen_strategies(&mut client)
+                .map_err(err)?
+                .is_empty()
+        };
+        if none {
+            let what = if if_tested { "backtested" } else { "frozen" };
+            println!("no {what} strategies: signals not rebuilt");
             return Ok(());
         }
         congress = store::last_signal_build(&mut client)

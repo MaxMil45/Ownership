@@ -23,7 +23,9 @@ oe lab mark                                          # mark the paper book again
 oe lab recommend                                     # data/lab/recommendations.md
 ```
 
-The web app shows the same on `#/lab` (the list, then each strategy's result).
+The web app's `#/lab` page shows **today's picks of every backtested strategy** (frozen or not) as cards: ticker, the last six months of closes with the days since the filing shaded, the change since the first close after it, what testing says about the rule that picked it, the filing, and what is against it. Below that, a chart of each strategy's range against random same-size portfolios; a strategy's own page draws the growth of $1 against the S&P 500 and the band of random portfolios. `oe lab recommend --tested` writes the same list to `data/lab/recommendations.md`; without `--tested` it lists frozen strategies only.
+
+Today's picks come from the lab's signal table, so rebuild it after new filings: `scripts/update.ps1` runs `oe lab signals --if-tested` (about ten minutes) once any strategy has been backtested.
 
 ## Rules that keep it honest
 

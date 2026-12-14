@@ -68,3 +68,30 @@ export function flagOrder(sev: string): number {
 export function receiptAccession(receipt: string): string | null {
   return /^\d{10}-\d{2}-\d{6}$/.test(receipt) ? receipt : null;
 }
+
+/** Indexes to draw from `n` points: about `max` of them, always the first and last. */
+export function thin(n: number, max: number): number[] {
+  if (n <= 0) return [];
+  if (n <= max) return Array.from({ length: n }, (_, i) => i);
+  const step = (n - 1) / (max - 1);
+  const out: number[] = [];
+  for (let k = 0; k < max; k++) out.push(Math.round(k * step));
+  return [...new Set(out)];
+}
+
+/** The value at `i`, or the nearest earlier finite one. */
+export function growthAt(arr: (number | null)[], i: number): number | null {
+  for (let k = Math.min(i, arr.length - 1); k >= 0; k--) {
+    const v = arr[k];
+    if (v !== null && v !== undefined && Number.isFinite(v)) return v;
+  }
+  return null;
+}
+
+/** What testing says about a pick's strategy, in a few words, and its tone. */
+export function evidenceBadge(lo: number | null, hi: number | null): { text: string; tone: "good" | "weak" | "none" } {
+  if (lo === null || hi === null || !Number.isFinite(lo) || !Number.isFinite(hi)) return { text: "Not tested", tone: "none" };
+  if (lo > 0) return { text: "Beat random companies in testing", tone: "good" };
+  if (hi < 0) return { text: "Did worse than random companies", tone: "none" };
+  return { text: "No edge shown in testing", tone: "weak" };
+}

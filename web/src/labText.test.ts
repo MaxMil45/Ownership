@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LabResult } from "./api";
-import { receiptAccession, flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, tierWords } from "./labText";
+import { evidenceBadge, growthAt, thin, receiptAccession, flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, tierWords } from "./labText";
 
 describe("signedPercent", () => {
   it("signs, rounds and hides what is missing", () => {
@@ -48,5 +48,25 @@ describe("receiptAccession", () => {
   it("links only accession numbers", () => {
     expect(receiptAccession("0001567619-23-001723")).toBe("0001567619-23-001723");
     expect(receiptAccession("insider.cluster_buy@2|1|2024-01-02")).toBeNull();
+  });
+});
+
+describe("chart helpers", () => {
+  it("thins long series but keeps both ends", () => {
+    expect(thin(5, 10)).toEqual([0, 1, 2, 3, 4]);
+    const t = thin(2253, 420);
+    expect(t[0]).toBe(0);
+    expect(t[t.length - 1]).toBe(2252);
+    expect(t.length).toBeLessThanOrEqual(420);
+  });
+  it("reads the last finite value", () => {
+    expect(growthAt([1, 1.1, null], 2)).toBe(1.1);
+    expect(growthAt([null], 0)).toBeNull();
+  });
+  it("says plainly when testing showed no edge", () => {
+    expect(evidenceBadge(0.01, 0.1).tone).toBe("good");
+    expect(evidenceBadge(-0.05, 0.14)).toEqual({ text: "No edge shown in testing", tone: "weak" });
+    expect(evidenceBadge(-0.1, -0.01).text).toBe("Did worse than random companies");
+    expect(evidenceBadge(null, null).tone).toBe("none");
   });
 });
