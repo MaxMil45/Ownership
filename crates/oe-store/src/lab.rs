@@ -898,9 +898,20 @@ pub fn evidence_of(result_json: &str) -> Option<oe_lab::Evidence> {
     })
 }
 
+/// Did a stored run make at least one trade? Unreadable results count as no.
+pub fn run_made_trades(result_json: &str) -> bool {
+    json::parse(result_json)
+        .ok()
+        .and_then(|j| j.get("headline")?.get("trades")?.as_f64())
+        .is_some_and(|n| n > 0.0)
+}
+
 /// A strategy's tier from its stored runs.
 pub fn tier_of(client: &mut Client, hash: &str) -> Result<oe_lab::Tier, LabError> {
-    let dev = latest_run(client, hash, false)?.and_then(|r| evidence_of(&r.result));
+    // A run that made no trades proves nothing: it stays at T0.
+    let dev = latest_run(client, hash, false)?
+        .filter(|r| run_made_trades(&r.result))
+        .and_then(|r| evidence_of(&r.result));
     let hold = latest_run(client, hash, true)?.and_then(|r| evidence_of(&r.result));
     let frozen = frozen_strategies(client)?
         .iter()
@@ -1339,6 +1350,14 @@ pub fn forward_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_with_no_trades_does_not_count_as_tested() {
+        assert!(run_made_trades(r#"{"headline":{"trades":12}}"#));
+        assert!(!run_made_trades(r#"{"headline":{"trades":0}}"#));
+        assert!(!run_made_trades(r#"{"headline":{}}"#));
+        assert!(!run_made_trades("not json"));
+    }
 
     #[test]
     fn the_paper_hash_changes_with_every_field() {
