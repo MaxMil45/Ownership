@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LabResult } from "./api";
-import { evidenceBadge, growthAt, thin, receiptAccession, flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, tierWords } from "./labText";
+import { evidenceBadge, growthAt, thin, receiptAccession, flagOrder, intervalText, intervalVerdict, resultSentence, signedPercent, tierWords, whyPicked } from "./labText";
 
 describe("signedPercent", () => {
   it("signs, rounds and hides what is missing", () => {
@@ -68,5 +68,12 @@ describe("chart helpers", () => {
     expect(evidenceBadge(-0.05, 0.14)).toEqual({ text: "No edge shown in testing", tone: "weak" });
     expect(evidenceBadge(-0.1, -0.01).text).toBe("Did worse than random companies");
     expect(evidenceBadge(null, null).tone).toBe("none");
+  });
+});
+
+describe("whyPicked", () => {
+  it("names the filing kind and falls back for an unknown family", () => {
+    expect(whyPicked("insider.cluster_buy", "2026-12-01")).toContain("several insiders bought");
+    expect(whyPicked("something.new", "2026-12-01")).toContain("2026-12-01");
   });
 });

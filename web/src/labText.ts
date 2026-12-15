@@ -95,3 +95,25 @@ export function evidenceBadge(lo: number | null, hi: number | null): { text: str
   if (hi < 0) return { text: "Did worse than random companies", tone: "none" };
   return { text: "No edge shown in testing", tone: "weak" };
 }
+
+const FAMILY_WORDS: Record<string, string> = {
+  "insider.cluster_buy": "several insiders bought the company's shares on the open market within a short time",
+  "insider.buy": "an insider bought the company's shares on the open market",
+  "insider.sale": "an insider sold the company's shares",
+  "insider.planned_sale": "an insider filed notice of a planned sale",
+  "insider.plan_terminated": "an insider ended a pre-arranged trading plan",
+  "activist.new_13d": "an investor reported owning over 5% and said it may push for change",
+  "activist.passive_to_active": "an investor that held a stake passively said it may now push for change",
+  "activist.proxy_contest": "a shareholder fight over the company's board was filed",
+  "fund.new_position": "a large fund opened a new holding",
+  "official.buy": "a member of Congress reported buying the shares",
+  "official.sale": "a member of Congress reported selling the shares",
+};
+
+/** One plain sentence for why a strategy's rule picked a company. Unknown families fall back to a generic line. */
+export function whyPicked(family: string, knownOn: string): string {
+  const what = FAMILY_WORDS[family];
+  return what
+    ? `Picked because ${what}; the filing became public on ${knownOn}.`
+    : `Picked by this strategy's rule on a filing made public on ${knownOn}.`;
+}

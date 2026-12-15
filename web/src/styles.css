@@ -1198,7 +1198,7 @@ ul.srcs li.old {
 .candidate .actions { display: flex; gap: 0.5rem; }
 .candidate button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
 .decision { margin-top: 0.75rem; display: grid; gap: 0.5rem; }
-.decision label { display: grid; gap: 0.25rem; font-size: 0.9em; }
+.decision label { display: grid; gap: 0.25rem; font-size: 12.5px; }
 .decision input { font: inherit; padding: 0.35rem 0.5rem; }
 pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pre; border: 1px solid var(--border, #d0d7de); border-radius: 6px; }
 .candidate-detail { font-size: 0.88em; margin-top: 2px; }
@@ -1215,13 +1215,13 @@ pre.line { margin: 0; padding: 0.5rem 0.75rem; overflow-x: auto; white-space: pr
 
 /* Investor registry panel (relationships + why these are linked) */
 .investor-panel { margin-top: 1.25rem; padding-top: 0.75rem; border-top: 1px solid var(--grid); }
-.investor-meta { font-size: 0.9em; margin-bottom: 0.35rem; }
+.investor-meta { font-size: 12.5px; margin-bottom: 0.35rem; }
 .investor-section { margin-top: 0.75rem; }
 .rel-group { margin-bottom: 0.75rem; }
 .rel-group h3 { margin: 0.6rem 0 0.15rem; }
-.rel-blurb { margin: 0 0 0.35rem; font-size: 0.9em; }
+.rel-blurb { margin: 0 0 0.35rem; font-size: 12.5px; }
 .rel-list { margin: 0.25rem 0 0.35rem; padding-left: 18px; }
-.link-btn { background: none; border: 0; padding: 2px 0; color: var(--s1-text); cursor: pointer; font: inherit; font-size: 0.9em; text-decoration: underline; }
+.link-btn { background: none; border: 0; padding: 2px 0; color: var(--s1-text); cursor: pointer; font: inherit; font-size: 12.5px; text-decoration: underline; }
 .why-linked { margin-top: 0.75rem; }
 .why-linked summary { cursor: pointer; font-weight: 600; font-size: 0.95em; }
 .link-evidence { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.5rem; }
@@ -2383,6 +2383,17 @@ a.sec-link {
   margin: 0;
   padding-left: 16px;
   font-size: 13px;
+}
+.pick-explain {
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.pick-explain summary {
+  cursor: pointer;
+}
+.pick-explain p,
+.pick-explain ul {
+  margin: 6px 0;
 }
 .pick-flags {
   font-size: 12.5px;

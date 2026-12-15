@@ -17,6 +17,7 @@ import {
   signedPercent,
   TIER_NOTES,
   tierWords,
+  whyPicked,
 } from "../labText";
 import { IntervalChart, type IntervalRow } from "../ResearchCharts";
 import { hashFor, type Route } from "../router";
@@ -80,6 +81,20 @@ function PickCard({ r, rank }: { r: LabRecommendation; rank: number }) {
           </li>
         ))}
       </ul>
+      <details className="pick-explain">
+        <summary>Why this company</summary>
+        {r.picks.map((p) => (
+          <p key={p.hash + p.receipt}>{whyPicked(p.family, p.known_on)}</p>
+        ))}
+        {r.evidence.length > 0 && (
+          <ul>
+            {r.evidence.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+        )}
+        <p className="muted">Past results describe other cases; they do not predict this one.</p>
+      </details>
       {flags.length > 0 && (
         <details className="pick-flags" open={r.serious}>
           <summary>
