@@ -65,38 +65,55 @@ pub fn replace_event_feed(client: &mut Client, rows: &[EventRow]) -> Result<u64,
     check_schema(client)?;
     let mut seen = std::collections::HashSet::new();
     let mut tx = client.transaction()?;
-    tx.batch_execute("TRUNCATE event_feed")?;
+    tx.batch_execute(
+        "DROP INDEX IF EXISTS event_feed_headline_trgm;
+         DROP INDEX IF EXISTS event_feed_issuer_trgm;
+         DROP INDEX IF EXISTS event_feed_investors;
+         TRUNCATE event_feed",
+    )?;
     let mut stored = 0u64;
     {
         let mut w = tx.copy_in(
             "COPY event_feed (alert_key, rule_id, known_on, issuer_cik, issuer_name, ticker, headline, amount_usd, percent, body, investor_ids) FROM STDIN",
         )?;
+        let mut buf = String::with_capacity(64 * 1024);
         for r in rows {
             if !seen.insert(r.key.as_str()) {
                 continue;
             }
-            w.write_all(
-                format!(
-                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                    copy_field(&r.key),
-                    copy_field(&r.rule_id),
-                    opt(r.known_on.clone()),
-                    r.issuer_cik
-                        .map_or_else(|| "\\N".to_string(), |c| c.to_string()),
-                    opt(r.issuer_name.clone()),
-                    opt(r.ticker.clone()),
-                    copy_field(&r.headline),
-                    num(r.amount_usd),
-                    num(r.percent),
-                    copy_field(&r.body),
-                    pg_text_array(&r.investor_ids),
-                )
-                .as_bytes(),
-            )?;
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                buf,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                copy_field(&r.key),
+                copy_field(&r.rule_id),
+                opt(r.known_on.clone()),
+                r.issuer_cik
+                    .map_or_else(|| "\\N".to_string(), |c| c.to_string()),
+                opt(r.issuer_name.clone()),
+                opt(r.ticker.clone()),
+                copy_field(&r.headline),
+                num(r.amount_usd),
+                num(r.percent),
+                copy_field(&r.body),
+                pg_text_array(&r.investor_ids),
+            );
+            if buf.len() >= 64 * 1024 {
+                w.write_all(buf.as_bytes())?;
+                buf.clear();
+            }
             stored += 1;
+        }
+        if !buf.is_empty() {
+            w.write_all(buf.as_bytes())?;
         }
         w.finish()?;
     }
+    tx.batch_execute(
+        "CREATE INDEX event_feed_headline_trgm ON event_feed USING gin (headline public.gin_trgm_ops);
+         CREATE INDEX event_feed_issuer_trgm ON event_feed USING gin (issuer_name public.gin_trgm_ops);
+         CREATE INDEX event_feed_investors ON event_feed USING gin (investor_ids)",
+    )?;
     tx.commit()?;
     client.batch_execute("ANALYZE event_feed")?;
     Ok(stored)
@@ -270,6 +287,7 @@ pub fn latest_tickers(
             "SELECT DISTINCT ON (i.issuer_cik) i.issuer_cik, i.ticker
              FROM ownership_issuer i JOIN filing f USING (accession)
              WHERE i.ticker IS NOT NULL
+               AND upper(btrim(i.ticker)) NOT IN ('', 'NONE', 'N/A', 'NA', 'NULL', '-')
              ORDER BY i.issuer_cik, f.accepted_at DESC",
             &[],
         )?

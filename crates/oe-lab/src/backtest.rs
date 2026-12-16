@@ -4,8 +4,8 @@
 
 use crate::data::{Inputs, SizeBand};
 use crate::sim::{
-    month_key, period_returns, resolve, select_trades, simulate, Closed, Counts, Resolved,
-    SimResult, Trade, TradeKind, Who, Window,
+    combine_ok, month_key, period_returns, resolve, select_trades, simulate, Closed, Counts,
+    Resolved, SimResult, Trade, TradeKind, Who, Window,
 };
 pub use crate::stats::TrialStats;
 use crate::stats::{
@@ -129,7 +129,7 @@ fn metrics(sim: &SimResult) -> Metrics {
     let mut daily = Vec::with_capacity(n);
     let mut prev = 1.0;
     for &e in &sim.equity {
-        daily.push(e / prev - 1.0);
+        daily.push(if prev > 0.0 { e / prev - 1.0 } else { 0.0 });
         prev = e;
     }
     let total = sim.equity[n - 1] - 1.0;
@@ -512,13 +512,14 @@ pub fn candidates(
     max_lag_days: i32,
 ) -> (Vec<Candidate>, CandidateCounts) {
     let mut counts = CandidateCounts::default();
-    let mut index: std::collections::HashMap<i64, Vec<(Date, &str)>> = Default::default();
+    let mut index: std::collections::HashMap<i64, Vec<(Date, &str, &str)>> = Default::default();
     if st.combine.is_some() {
         for s in &inputs.signals {
-            index
-                .entry(s.issuer_cik)
-                .or_default()
-                .push((s.known_on, s.family.as_str()));
+            index.entry(s.issuer_cik).or_default().push((
+                s.known_on,
+                s.family.as_str(),
+                s.reference.as_str(),
+            ));
         }
     }
     let mut picks: Vec<Candidate> = Vec::new();
@@ -533,21 +534,11 @@ pub fn candidates(
         if !st.selects(s) {
             continue;
         }
-        counts.selected += 1;
-        if let Some(c) = &st.combine {
-            let from = s.known_on.add_days(-(c.within_days as i32));
-            let n = index.get(&s.issuer_cik).map_or(0, |rows| {
-                rows.iter()
-                    .filter(|(d, f)| {
-                        *d > from && *d <= s.known_on && c.require_families.iter().any(|x| x == f)
-                    })
-                    .count()
-            });
-            if n < c.min_count as usize {
-                counts.combined_out += 1;
-                continue;
-            }
+        if !combine_ok(st, s, &index) {
+            counts.combined_out += 1;
+            continue;
         }
+        counts.selected += 1;
         let Some(series) = inputs.prices.get(&s.issuer_cik) else {
             counts.unpriceable += 1;
             continue;

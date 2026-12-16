@@ -155,6 +155,7 @@ function Years({ t }: { t: ResearchTarget }) {
   const f = focusRow(t);
   const years = (f?.per_year ?? []).map((y) => String(y.year));
   if (!f || years.length === 0) return null;
+  const r1ByYear = new Map((r1?.per_year ?? []).map((y) => [y.year, y.skill_vs_base]));
   return (
     <div className="card">
       <h2>Year by year</h2>
@@ -167,7 +168,7 @@ function Years({ t }: { t: ResearchTarget }) {
         label={`${t.short}: prediction error saved per test year`}
         series={[
           ...(r1 && r1 !== f
-            ? [{ label: "Round 1", color: "var(--s2)", values: (r1.per_year ?? []).map((y) => y.skill_vs_base) }]
+            ? [{ label: "Round 1", color: "var(--s2)", values: (f.per_year ?? []).map((y) => r1ByYear.get(y.year) ?? null) }]
             : []),
           { label: f.arm_label, color: "var(--s1)", values: (f.per_year ?? []).map((y) => y.skill_vs_base) },
         ]}
@@ -337,14 +338,17 @@ function Limits({ s, forward }: { s: ResearchSummary; forward: ForwardStatus[] }
             {s.gates.max_ece.toFixed(2)} limit.
           </li>
         )}
-        {earlyWindow && (
-          <li>
-            The forward check is not yet a clean test: its window began on {dayName(forward[0]!.lockbox_start)}, before
-            the models were frozen on 12 Dec 2026; predictions are not yet logged as each case arrives; and there is no
-            measured allowance for filings that reach the SEC late. A new registered version must fix these before a
-            forward result can count.
-          </li>
-        )}
+        {earlyWindow && (() => {
+          const early = forward.find((m) => m.method === "model_method@3") ?? forward[0]!;
+          return (
+            <li>
+              The forward check is not yet a clean test: its window began on {dayName(early.lockbox_start)}, before
+              the models were frozen on 12 Dec 2026; predictions are not yet logged as each case arrives; and there is no
+              measured allowance for filings that reach the SEC late. A new registered version must fix these before a
+              forward result can count.
+            </li>
+          );
+        })()}
         {failed.map((t) => (
           <li key={t.target}>
             {t.short}: no feature set passed the registered checks.

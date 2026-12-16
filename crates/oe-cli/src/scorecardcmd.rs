@@ -16,9 +16,9 @@ use oe_model::{
 };
 use oe_store::Client;
 use oe_store::{
-    append_forward_predictions, extract_frozen_model_dataset, filing_days, filing_items_through,
-    find_frozen_model, forward_log, lockbox_opened_by, record_frozen_lockbox_run, FrozenCase,
-    FrozenModelDef, NewPrediction, StoredPrediction, FROZEN_MODELS,
+    append_forward_predictions, filing_days, filing_items_through, find_frozen_model, forward_log,
+    lockbox_opened_by, record_frozen_lockbox_run, FrozenCase, FrozenModelDef, NewPrediction,
+    StoredPrediction, FROZEN_MODELS,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -297,7 +297,14 @@ fn status_and_log(
     let reg = registered(def, &artifact)?;
     let already_opened = lockbox_opened_by(client, def.name, def.lockbox_start, def.lockbox_end)
         .map_err(|e| e.to_string())?;
-    let ds = extract_frozen_model_dataset(client, def, None, true).map_err(|e| e.to_string())?;
+    let ds = oe_store::extract_frozen_model_dataset_since(
+        client,
+        def,
+        None,
+        true,
+        Some(def.lockbox_start),
+    )
+    .map_err(|e| e.to_string())?;
     let ready_date = add_days_ymd(
         def.lockbox_end,
         def.horizon_days + def.completeness_lag_days,
@@ -449,7 +456,14 @@ fn open_lockbox(
             def.lockbox_start, def.lockbox_end
         ));
     }
-    let ds = extract_frozen_model_dataset(client, def, None, true).map_err(|e| e.to_string())?;
+    let ds = oe_store::extract_frozen_model_dataset_since(
+        client,
+        def,
+        None,
+        true,
+        Some(def.lockbox_start),
+    )
+    .map_err(|e| e.to_string())?;
 
     // §3.3 readiness and coverage: refusing here does not spend the look.
     let ready_date = add_days_ymd(

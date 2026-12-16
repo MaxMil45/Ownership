@@ -128,12 +128,15 @@ function acceptable(w: Tok[]): boolean {
   return true;
 }
 
-const EXCHANGES = "NASDAQ|NYSE American|NYSE|AMEX|OTCQX|OTCQB|OTC|CBOE|TSX|TSXV|LSE";
+const EXCHANGES = "NASDAQ|Nasdaq|NYSE American|NYSE|Nyse|AMEX|Amex|OTCQX|OTCQB|OTC|CBOE|TSX|TSXV|LSE";
+/** Single-letter financial table units (`($M)`, `$B`, `$K`, `$T`) are never cashtags. */
+const DOLLAR_UNIT_SKIP = new Set(["M", "B", "K", "T"]);
 
 /**
  * Tickers written as `$TSLA` or `(NASDAQ: TSLA)` / `NYSE: BRK.B`. A bare
  * upper-case word is never taken for a ticker: too many other words look like
- * one.
+ * one. Single-letter financial units (`$M`, `$B`, `$K`, `$T`) are ignored
+ * unless prefixed by an exchange name.
  */
 export function findTickers(text: string): string[] {
   const out: string[] = [];
@@ -141,6 +144,7 @@ export function findTickers(text: string): string[] {
   const re = new RegExp(`\\$([A-Z]{1,5}(?:\\.[A-Z])?)(?![A-Za-z0-9])|(?:${EXCHANGES})\\s*:\\s*([A-Z]{1,5}(?:\\.[A-Z])?)(?![A-Za-z0-9])`, "g");
   for (const m of text.matchAll(re)) {
     const t = (m[1] ?? m[2])!;
+    if (m[1] !== undefined && DOLLAR_UNIT_SKIP.has(t)) continue;
     if (!seen.has(t) && out.length < MAX_TICKERS) {
       seen.add(t);
       out.push(t);
@@ -170,7 +174,7 @@ export function markPattern(names: string[], tickers: string[]): RegExp | null {
     parts.push(escapeRegExp(n).replace(/ /g, "[ \\u00a0]"));
   }
   const nameAlt = parts.length ? `(?<![\\p{L}'’-])(?<name>${parts.join("|")})(?:(?=['’]s(?![\\p{L}]))|(?![\\p{L}'’-]))` : null;
-  const tk = tickers.map(escapeRegExp);
+  const tk = [...tickers].sort((a, b) => b.length - a.length).map(escapeRegExp);
   const tickerAlt = tk.length
     ? `(?:\\$|(?:${EXCHANGES})\\s*:\\s*)(?<ticker>${tk.join("|")})(?![A-Za-z0-9])`
     : null;

@@ -238,7 +238,7 @@ export function MonthPanels({
       .join(", ")}`;
 
   let tooltip: ReactNode = null;
-  if (hover !== null) {
+  if (hover !== null && hover < months.length) {
     const left = Math.min(Math.max(LEFT + step * (hover + 0.5), 90), width - 90);
     tooltip = (
       <div className="chart-tip" style={{ left }} aria-hidden="true">

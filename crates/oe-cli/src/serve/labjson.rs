@@ -4,7 +4,7 @@
 
 use super::json::opt_str;
 use oe_alerts::render::{json_number, json_string};
-use oe_store::lab::{StoredRun, StrategyRow};
+use oe_store::lab::{DevRunSummary, StoredRun, StrategyRow};
 use oe_store::lab_recommend::{Recommendations, SENTENCE};
 
 fn run_json(r: &Option<StoredRun>) -> String {
@@ -28,12 +28,29 @@ pub(crate) struct StrategyLine<'a> {
     pub row: &'a StrategyRow,
     pub tier: &'static str,
     pub family: String,
-    /// The latest development run's stored result, if any.
-    pub dev_result: Option<String>,
+    /// Headline figures of the latest development run, extracted in SQL.
+    pub dev: Option<&'a DevRunSummary>,
+}
+
+/// Serialises a pre-extracted `DevRunSummary` into the `/v1/lab` `development`
+/// object without parsing the full multi-megabyte backtest JSONB blob.
+pub(crate) fn dev_summary_json(d: &DevRunSummary) -> String {
+    format!(
+        "{{\"window_start\":{},\"window_end\":{},\"ann_return\":{},\"spy_ann_return\":{},\"trades\":{},\"excess_placebo\":{{\"mean\":{},\"lo\":{},\"hi\":{}}}}}",
+        opt_str(d.window_start.as_deref()),
+        opt_str(d.window_end.as_deref()),
+        json_number(d.ann_return),
+        json_number(d.spy_ann_return),
+        json_number(d.trades),
+        json_number(d.excess_mean),
+        json_number(d.excess_lo),
+        json_number(d.excess_hi),
+    )
 }
 
 /// The headline figures of a stored result: `{window_start, window_end,
 /// ann_return, spy_ann_return, trades, excess_placebo: {mean, lo, hi}}`.
+#[cfg(test)]
 pub(crate) fn run_summary(result: &str) -> String {
     use oe_edgar::json::{parse, Json};
     let Ok(j) = parse(result) else {
@@ -95,9 +112,8 @@ pub(crate) fn lab_json(
                 l.row.holdout_runs > 0,
                 l.row.frozen,
                 json_string(&l.row.created_at),
-                l.dev_result
-                    .as_deref()
-                    .map_or_else(|| "null".to_string(), run_summary)
+                l.dev
+                    .map_or_else(|| "null".to_string(), dev_summary_json)
             )
         })
         .collect();
@@ -143,7 +159,7 @@ pub(crate) fn recommendations_json(r: &Recommendations) -> String {
                 .iter()
                 .map(|p| {
                     format!(
-                        "{{\"strategy\":{},\"hash\":{},\"tier\":{},\"family\":{},\"known_on\":{},\"receipt\":{},\"rank_value\":{},\"last_close\":{},\"change_since_entry\":{},\"excess_lo\":{},\"excess_mean\":{},\"deflated_sharpe\":{},\"from_holdout\":{},\"forward\":{},\"frozen\":{}}}",
+                        "{{\"strategy\":{},\"hash\":{},\"tier\":{},\"family\":{},\"known_on\":{},\"receipt\":{},\"rank_value\":{},\"last_close\":{},\"change_since_entry\":{},\"excess_lo\":{},\"excess_mean\":{},\"excess_hi\":{},\"deflated_sharpe\":{},\"from_holdout\":{},\"forward\":{},\"frozen\":{}}}",
                         json_string(&p.strategy),
                         json_string(&p.hash),
                         json_string(p.tier.code()),
@@ -155,6 +171,7 @@ pub(crate) fn recommendations_json(r: &Recommendations) -> String {
                         json_number(p.change_since_entry),
                         json_number(p.excess_lo),
                         json_number(p.excess_mean),
+                        json_number(p.excess_hi),
                         json_number(p.deflated_sharpe),
                         p.from_holdout,
                         opt_str(p.forward.as_deref()),

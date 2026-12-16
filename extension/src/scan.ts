@@ -23,17 +23,17 @@ interface State {
 const KEY = "__oeScanState";
 const MAX_TEXT = 1_500_000;
 const MAX_MARKS = 300;
-const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION", "IFRAME", "SVG", "CANVAS"]);
+const SKIP_SELECTOR = "script,style,noscript,textarea,input,select,option,iframe,svg,canvas,a,button,[data-oe-mark]";
 const g = globalThis as unknown as Record<string, State | undefined>;
 
 function textNodes(): Text[] {
+  if (!document.body) return [];
   const out: Text[] = [];
   let size = 0;
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
       const p = n.parentElement;
-      if (!p || SKIP.has(p.tagName.toUpperCase())) return NodeFilter.FILTER_REJECT;
-      if (p.isContentEditable || p.closest("[data-oe-mark]")) return NodeFilter.FILTER_REJECT;
+      if (!p || p.isContentEditable || p.closest(SKIP_SELECTOR)) return NodeFilter.FILTER_REJECT;
       return n.nodeValue && n.nodeValue.trim().length > 1 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     },
   });
@@ -174,6 +174,7 @@ function style(el: HTMLElement): void {
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 function markNode(node: Text, re: RegExp, byText: Map<string, PageHit>, byTicker: Map<string, PageHit>, ui: Ui, state: State): void {
+  if (!node.isConnected) return;
   const text = node.nodeValue ?? "";
   re.lastIndex = 0;
   let last = 0;
@@ -221,10 +222,16 @@ async function scan(state: State): Promise<void> {
   state.host = ui.host;
   ui.card.addEventListener("mouseenter", () => window.clearTimeout(ui.hideTimer));
   ui.card.addEventListener("mouseleave", () => hideCard(ui, true));
-  document.addEventListener("keydown", (e) => {
+  ui.card.addEventListener("focusin", () => window.clearTimeout(ui.hideTimer));
+  ui.card.addEventListener("focusout", () => hideCard(ui, true));
+  const onDocKeydown = (e: KeyboardEvent): void => {
     if (e.key === "Escape") hideCard(ui, false);
-  });
+  };
+  document.addEventListener("keydown", onDocKeydown);
   state.clear = () => {
+    window.clearTimeout(ui.toastTimer);
+    window.clearTimeout(ui.hideTimer);
+    document.removeEventListener("keydown", onDocKeydown);
     for (const m of state.marks) {
       const parent = m.parentNode;
       m.replaceWith(document.createTextNode(m.textContent ?? ""));
@@ -239,11 +246,13 @@ async function scan(state: State): Promise<void> {
   const cand = findCandidates(nodes.map((n) => n.nodeValue ?? "").join("\n"));
   if (cand.names.length === 0 && cand.tickers.length === 0) {
     say(ui, "no names or tickers found on this page.");
+    state.on = false;
     return;
   }
   const reply = await ask({ type: "oe-match", names: cand.names, tickers: cand.tickers });
   if (!reply.ok || !("hits" in reply)) {
     say(ui, ("error" in reply && reply.error) || "could not ask oe serve.");
+    state.on = false;
     return;
   }
   const byText = new Map<string, PageHit>();

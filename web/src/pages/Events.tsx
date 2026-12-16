@@ -52,6 +52,8 @@ export function Events({ route }: { route: Route }) {
           const on =
             applied.rule === (p.params.rule ?? "") &&
             applied.min_amount === (p.params.min_amount ?? "") &&
+            !applied.since &&
+            !applied.until &&
             !applied.ticker &&
             !applied.cik &&
             !applied.investor &&

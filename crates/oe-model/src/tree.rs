@@ -282,8 +282,10 @@ fn unwind_path(path: &[PathElem], idx: usize) -> Vec<PathElem> {
             let t = out[i].weight;
             out[i].weight = n * denom / (((i + 1) as f64) * po);
             n = t - out[i].weight * pz * ((m - i) as f64) / denom;
-        } else {
+        } else if pz != 0.0 {
             out[i].weight = (out[i].weight * denom) / (pz * ((m - i) as f64));
+        } else {
+            out[i].weight = 0.0;
         }
     }
     out
@@ -302,7 +304,7 @@ fn unwound_path_sum(path: &[PathElem], idx: usize) -> f64 {
             let w = n * denom / (((i + 1) as f64) * po);
             total += w;
             n = t - w * pz * ((m - i) as f64) / denom;
-        } else {
+        } else if pz != 0.0 {
             total += (path[i].weight * denom) / (pz * ((m - i) as f64));
         }
     }
@@ -518,6 +520,27 @@ impl TreeArtifact {
                 self.lockbox_start, expected_lockbox_start
             )));
         }
+        if self.horizon_days < 0 || self.embargo_days < 0 {
+            return Err(TreeArtifactError(format!(
+                "artifact has negative horizon/embargo ({}/{})",
+                self.horizon_days, self.embargo_days
+            )));
+        }
+        let ymd_ok = |s: &str| {
+            let b = s.as_bytes();
+            b.len() == 10
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b.iter()
+                    .enumerate()
+                    .all(|(i, &c)| i == 4 || i == 7 || c.is_ascii_digit())
+        };
+        if !ymd_ok(&self.trained_through) || !ymd_ok(expected_lockbox_start) {
+            return Err(TreeArtifactError(format!(
+                "invalid date in artifact trained_through {:?} or lockbox_start {:?}",
+                self.trained_through, expected_lockbox_start
+            )));
+        }
         let max_train_day = add_days_ymd(
             expected_lockbox_start,
             -(self.horizon_days + self.embargo_days + 1),
@@ -580,14 +603,33 @@ fn parse_arm(obj: &BTreeMap<String, JsonVal>) -> Result<TreeEnsembleArm, TreeArt
     }
     let cal_obj = req_obj(obj, "calibrator")?;
     let raised = req_usize(cal_obj, "raised")?;
-    let mut blocks = Vec::new();
+    let mut blocks: Vec<IsotonicBlock> = Vec::new();
     for bv in req_arr(cal_obj, "blocks")? {
         let bo = bv.as_obj()?;
+        let mean_logit = req_f64(bo, "mean_logit")?;
+        let prob = req_f64(bo, "prob")?;
+        if !mean_logit.is_finite() {
+            return Err(TreeArtifactError(
+                "calibrator block mean_logit is not finite".into(),
+            ));
+        }
+        if !(prob.is_finite() && (0.0..=1.0).contains(&prob)) {
+            return Err(TreeArtifactError(format!(
+                "calibrator block prob {prob} outside [0, 1]"
+            )));
+        }
+        if let Some(prev) = blocks.last() {
+            if mean_logit <= prev.mean_logit {
+                return Err(TreeArtifactError(
+                    "calibrator blocks must have strictly increasing mean_logit".into(),
+                ));
+            }
+        }
         blocks.push(IsotonicBlock {
-            mean_logit: req_f64(bo, "mean_logit")?,
+            mean_logit,
             cases: req_usize(bo, "cases")?,
             positives: req_usize(bo, "positives")?,
-            prob: req_f64(bo, "prob")?,
+            prob,
         });
     }
     let calibrator = IsotonicCalibrator { blocks, raised };
@@ -631,10 +673,14 @@ fn parse_tree(
         let no = nv.as_obj()?;
         let kind = req_str(no, "k")?;
         match kind.as_str() {
-            "l" => nodes.push(TreeNode::Leaf {
-                value: req_f64(no, "v")?,
-                count: req_f64(no, "c")?,
-            }),
+            "l" => {
+                let value = req_f64(no, "v")?;
+                let count = req_f64(no, "c")?;
+                if !value.is_finite() || !(count.is_finite() && count >= 0.0) {
+                    return Err(TreeArtifactError("leaf value/count invalid".into()));
+                }
+                nodes.push(TreeNode::Leaf { value, count });
+            }
             "n" => {
                 let feature = req_usize(no, "f")?;
                 if feature >= n_features {
@@ -652,14 +698,21 @@ fn parse_tree(
                         )));
                     }
                 };
+                let threshold = req_f64(no, "t")?;
+                let count = req_f64(no, "c")?;
+                if !threshold.is_finite() || !(count.is_finite() && count > 0.0) {
+                    return Err(TreeArtifactError(
+                        "numeric split threshold/count invalid".into(),
+                    ));
+                }
                 nodes.push(TreeNode::NumericSplit {
                     feature,
-                    threshold: req_f64(no, "t")?,
+                    threshold,
                     missing,
                     default_left: req_bool(no, "d")?,
                     left: req_usize(no, "l")?,
                     right: req_usize(no, "r")?,
-                    count: req_f64(no, "c")?,
+                    count,
                 });
             }
             "c" => {
@@ -675,13 +728,17 @@ fn parse_tree(
                     .collect::<Result<_, _>>()?;
                 cats.sort_unstable();
                 cats.dedup();
+                let count = req_f64(no, "c")?;
+                if !(count.is_finite() && count > 0.0) {
+                    return Err(TreeArtifactError("categorical split count invalid".into()));
+                }
                 nodes.push(TreeNode::CategoricalSplit {
                     feature,
                     categories: cats,
                     default_left: req_bool(no, "d")?,
                     left: req_usize(no, "l")?,
                     right: req_usize(no, "r")?,
-                    count: req_f64(no, "c")?,
+                    count,
                 });
             }
             other => {

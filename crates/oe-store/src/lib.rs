@@ -121,8 +121,9 @@ pub use model_distress::{
     DistressInputs,
 };
 pub use model_features::{
-    extract_frozen_model_dataset, extract_round2_dataset, find_frozen_model, FrozenCase,
-    FrozenDataset, FrozenModelDef, Round2Dataset, Round2Row, Round2Target, FROZEN_MODELS,
+    extract_frozen_model_dataset, extract_frozen_model_dataset_since, extract_round2_dataset,
+    find_frozen_model, FrozenCase, FrozenDataset, FrozenModelDef, Round2Dataset, Round2Row,
+    Round2Target, FROZEN_MODELS,
 };
 pub use model_notice::{
     build_notice_samples, extract_notice_dataset, NoticeDataset, RawNotice, SellerRows,

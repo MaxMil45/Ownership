@@ -72,7 +72,7 @@ pub fn parse_head(head: &str) -> Result<Request, &'static str> {
             return Err("control byte in header");
         }
         let (name, value) = line.split_once(':').ok_or("malformed header")?;
-        if name.is_empty() || name.contains(' ') {
+        if name.is_empty() || name.contains([' ', '\t']) {
             return Err("malformed header");
         }
         let name = name.to_ascii_lowercase();
@@ -181,10 +181,28 @@ pub(crate) fn content_type(path: &Path) -> &'static str {
     }
 }
 
+/// `%41` -> `A` (RFC 3986 path segment: `+` stays literal `+`).
+pub fn percent_decode_path(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 2;
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
 /// The file under `root` that `path` names, or `None` if it would leave the
 /// folder or does not exist. `/` is `index.html`.
 pub fn app_file(root: &Path, path: &str) -> Option<PathBuf> {
-    let decoded = percent_decode(path)?;
+    let decoded = percent_decode_path(path)?;
     let rel = decoded.strip_prefix('/')?;
     let rel = if rel.is_empty() { "index.html" } else { rel };
     let bad = rel.contains(['\\', '\0', ':'])
@@ -413,5 +431,14 @@ mod gzip_tests {
         assert_eq!(small.body, b"{}");
         let err = compress_for(&req(Some("gzip")), Response::error(404, &"x".repeat(2000)));
         assert!(err.headers.is_empty());
+    }
+
+    #[test]
+    fn parse_head_rejects_tab_in_header_name_and_path_decode_keeps_plus() {
+        assert!(parse_head("GET /v1/health HTTP/1.1\r\nHost\t: localhost\r\n\r\n").is_err());
+        assert_eq!(
+            percent_decode_path("/assets/a+b%20c.js").as_deref(),
+            Some("/assets/a+b c.js")
+        );
     }
 }

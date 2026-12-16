@@ -38,11 +38,12 @@ export function GrowthChart({ result, label }: { result: LabResult; label: strin
   let lo = Math.min(1, ...vals);
   let hi = Math.max(1, ...vals);
   const ticks = niceTicks(lo, hi, 5);
-  lo = Math.min(lo, ticks[0]!);
-  hi = Math.max(hi, ticks[ticks.length - 1]!);
+  lo = Math.min(lo, ticks[0] ?? lo);
+  hi = Math.max(hi, ticks[ticks.length - 1] ?? hi);
+  const span = hi > lo ? hi - lo : 1;
   const n = curves.dates.length;
   const x = (i: number) => left + (i / (n - 1)) * plotW;
-  const y = (v: number) => top + (1 - (v - lo) / (hi - lo)) * plotH;
+  const y = (v: number) => top + (1 - (v - lo) / span) * plotH;
   const path = (arr: (number | null)[]) => {
     let d = "";
     let pen = false;
@@ -100,7 +101,7 @@ export function GrowthChart({ result, label }: { result: LabResult; label: strin
     const frac = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width));
     setHover(Math.round(frac * (n - 1)));
   };
-  const h = hover;
+  const h = hover !== null && hover < n ? hover : null;
 
   return (
     <div className="chart rchart" ref={ref}>
@@ -234,7 +235,7 @@ export function PickSpark({ cik, knownOn }: { cik: number; knownOn: string }) {
   const lastI = days.length - 1;
   const first = closes[0]!;
   const lastC = closes[lastI]!;
-  const h = hover;
+  const h = hover !== null && hover < days.length ? hover : null;
   return (
     <div className="spark" ref={ref}>
       <svg

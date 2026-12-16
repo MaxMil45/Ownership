@@ -485,6 +485,7 @@ pub fn evaluate_model(
     // Decide Verdict according to `model_method@1`.
     let verdict = decide_verdict(cfg, positive_folds, total_folds, lockbox_summary.as_ref());
 
+    let actually_opened = lockbox_summary.is_some();
     EvaluationReport {
         folds,
         positive_folds,
@@ -493,7 +494,7 @@ pub fn evaluate_model(
         lockbox: lockbox_summary,
         reliability,
         verdict,
-        lockbox_opened: open_lockbox,
+        lockbox_opened: actually_opened,
         lockbox_withheld,
         survivors_only: cfg.survivors_only,
         final_model,

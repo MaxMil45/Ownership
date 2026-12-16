@@ -104,7 +104,8 @@ fn migrate_is_idempotent() {
             "0039_schedule13_text",
             "0040_schedule13_text_versions",
             "0041_step_stamp",
-            "0042_lab"
+            "0042_lab",
+            "0043_price_raw_close_index"
         ]
     );
     assert!(

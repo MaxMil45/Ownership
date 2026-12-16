@@ -1151,11 +1151,12 @@ export async function downloadStudyCsv(id: string, what: "figures" | "cases"): P
   const res = await fetch(url, { headers, credentials: "same-origin" });
   if (!res.ok) throw new ApiError(res.status, "This study has not been run yet (oe study <name>).");
   const blob = await res.blob();
+  const urlObj = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = urlObj;
   a.download = `${id.replace("@", ".v")}-${what}.csv`;
   a.click();
-  URL.revokeObjectURL(a.href);
+  setTimeout(() => URL.revokeObjectURL(urlObj), 1000);
 }
 
 // ---- pre-registered research models (ADR 0016) ----------------------------
@@ -1523,6 +1524,7 @@ export interface LabPick {
   change_since_entry: number | null;
   excess_lo: number | null;
   excess_mean: number | null;
+  excess_hi?: number | null;
   deflated_sharpe: number | null;
   from_holdout: boolean;
   forward: string | null;

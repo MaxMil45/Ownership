@@ -1292,4 +1292,111 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         sections["/v1/studies/cases.csv"].contains(&case_hdr),
         "cases.csv header not documented verbatim in docs/api-v1.md:\n{case_hdr}"
     );
+
+    // Verify /v1/lab* serializer keys against docs/api-v1.md.
+    let sample_row = oe_store::lab::StrategyRow {
+        hash: "a".repeat(64),
+        name: "demo".into(),
+        created_at: "2026-12-14".into(),
+        json: "{}".into(),
+        dev_runs: 1,
+        holdout_runs: 0,
+        frozen: false,
+    };
+    let sample_dev = oe_store::lab::DevRunSummary {
+        window_start: Some("2016-01-01".into()),
+        window_end: Some("2024-12-13".into()),
+        ann_return: Some(0.05),
+        spy_ann_return: Some(0.10),
+        trades: Some(40.0),
+        excess_mean: Some(-0.02),
+        excess_lo: Some(-0.08),
+        excess_hi: Some(0.04),
+        deflated_sharpe: Some(0.5),
+        unpriceable_share: Some(0.1),
+    };
+    check_payload(
+        "/v1/lab",
+        &super::labjson::lab_json(
+            Some("2026-12-11"),
+            4,
+            0,
+            20,
+            &[super::labjson::StrategyLine {
+                row: &sample_row,
+                tier: "T1",
+                family: "insider.cluster_buy".into(),
+                dev: Some(&sample_dev),
+            }],
+        ),
+    );
+    check_payload(
+        "/v1/lab/strategy",
+        &super::labjson::strategy_json(
+            &sample_row,
+            "T1",
+            &Some(oe_store::lab::StoredRun {
+                run_id: 1,
+                strategy_hash: "a".repeat(64),
+                method: "lab_method@1".into(),
+                run_at: "2026-12-14".into(),
+                price_end: "2026-12-11".into(),
+                window_start: "2016-01-01".into(),
+                window_end: "2024-12-13".into(),
+                is_holdout: false,
+                trial_number: Some(1),
+                result: "{}".into(),
+            }),
+            &None,
+            0,
+            &[],
+        ),
+    );
+    check_payload(
+        "/v1/lab/recommendations",
+        &super::labjson::recommendations_json(&oe_store::lab_recommend::Recommendations {
+            as_of: "2026-12-11".into(),
+            price_end: "2026-12-11".into(),
+            price_age_days: 1,
+            stale: false,
+            heading: "Heading".into(),
+            sentence: oe_store::lab_recommend::SENTENCE,
+            frozen_strategies: 1,
+            trials: 4,
+            holdout_looks: 0,
+            rows: vec![oe_store::lab_recommend::Recommendation {
+                issuer_cik: 320193,
+                name: Some("Apple Inc.".into()),
+                ticker: Some("AAPL".into()),
+                picks: vec![oe_store::lab_recommend::PickBy {
+                    strategy: "demo".into(),
+                    hash: "a".repeat(64),
+                    tier: oe_lab::Tier::T1,
+                    family: "insider.cluster_buy".into(),
+                    known_on: "2026-12-10".into(),
+                    receipt: "0001-26-000001".into(),
+                    rank_value: 100.0,
+                    last_close: 200.0,
+                    change_since_entry: Some(0.01),
+                    excess_lo: Some(-0.05),
+                    excess_mean: Some(-0.01),
+                    excess_hi: Some(0.03),
+                    deflated_sharpe: Some(0.5),
+                    from_holdout: false,
+                    forward: None,
+                    frozen: false,
+                    small_band: false,
+                    unpriceable_share: Some(0.1),
+                }],
+                best_tier: oe_lab::Tier::T1,
+                evidence: vec!["History".into()],
+                against: vec![oe_store::lab_recommend::Flag {
+                    severity: "warn",
+                    text: "flag".into(),
+                }],
+                serious: false,
+            }],
+            caveats: vec!["caveat".into()],
+        }),
+    );
 }

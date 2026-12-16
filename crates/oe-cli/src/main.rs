@@ -424,6 +424,11 @@ USAGE:
     oe db-status
         Counts what the ledger holds. Needs DATABASE_URL.
 
+    oe db-link
+        Runs the amendment linking pass over every waiting 3/A, 4/A, 5/A without loading
+        anything (db-load runs it only when it adds filings). Use it after a change to the
+        linking rules. Safe to repeat. Needs DATABASE_URL.
+
     oe as-of <company CIK> <YYYY-MM-DD>
         Then vs. now: the company's insider trades of the year up to that day as the public
         could see them at the end of the day (US Eastern), and what is known about the same
@@ -544,6 +549,8 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("db-status") => dbcmd::status(&args[1..]),
         #[cfg(feature = "db")]
+        Some("db-link") => dbcmd::link(&args[1..]),
+        #[cfg(feature = "db")]
         Some("data-health") => dbcmd::data_health(&args[1..]),
         #[cfg(feature = "db")]
         Some("as-of") => dbcmd::as_of(&args[1..]),
@@ -624,6 +631,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("db-migrate")
         | Some("db-load")
         | Some("db-status")
+        | Some("db-link")
         | Some("data-health")
         | Some("as-of")
         | Some("filing")

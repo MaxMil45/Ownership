@@ -17,15 +17,23 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-/// Today's date (UTC), enough to tell how old the price file is.
+/// Today's date (US Eastern, matching SEC `known_on` and market close).
 pub fn today() -> Date {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    Date::from_ymd(1970, 1, 1)
+    let utc_day = Date::from_ymd(1970, 1, 1)
         .expect("epoch")
-        .add_days((secs / 86_400) as i32)
+        .add_days((secs / 86_400) as i32);
+    let rem = secs % 86_400;
+    let stamp = format!(
+        "{utc_day}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem / 60) % 60,
+        rem % 60
+    );
+    oe_core::us_eastern_date(&stamp).unwrap_or(utc_day)
 }
 
 pub fn freeze(argv: &[String]) -> Result<(), String> {
@@ -96,9 +104,15 @@ pub fn paper(argv: &[String]) -> Result<(), String> {
             continue;
         };
         let st = oe_lab::Strategy::from_json(&row.json).map_err(err)?;
-        let inputs = store::load_inputs(&mut client, &store::families_of(&st), end.add_days(-60))
-            .map_err(err)?;
-        let (picks, _) = oe_lab::candidates(&inputs, &st, end, 10);
+        let as_of = today().max(end);
+        let inputs = store::load_candidate_inputs(
+            &mut client,
+            &store::families_of(&st),
+            as_of.add_days(-10),
+            as_of,
+        )
+        .map_err(err)?;
+        let (picks, _) = oe_lab::candidates(&inputs, &st, as_of, 10);
         let refs: Vec<String> = picks.iter().map(|c| c.reference.clone()).collect();
         let receipts = store::signal_receipts(&mut client, &st.family, &refs).map_err(err)?;
         let log: Vec<store::PaperPick> = picks

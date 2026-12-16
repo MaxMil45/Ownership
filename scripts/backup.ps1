@@ -41,29 +41,42 @@ if (-not $Out) { $Out = Join-Path $repo 'data\backup' }
 function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 
 if ($Keep -lt 1) { throw "-Keep must be at least 1" }
-if ($Database -notmatch '^[A-Za-z0-9_]+$') { throw "-Database may hold only letters, digits and underscores" }
+if ($Database -notmatch '^[a-z_][a-z0-9_]{0,62}$') { throw "-Database must be a lowercase PostgreSQL identifier (a-z, 0-9, _)" }
+if ($Container -notmatch '^[A-Za-z0-9_.-]+$') { throw "-Container may hold only letters, digits, dots, hyphens and underscores" }
 $running = docker ps --filter "name=^$Container$" --format '{{.Names}}' 2>$null
 if ($running -ne $Container) { throw "The database container '$Container' is not running (docker-compose -f docker/compose.yaml up -d)." }
 
 # The data of these tables is left out of a core backup (their definitions stay).
+# Companion tracking tables (f13_member_set, nport_data_set, shares_outstanding_load,
+# outcome_build, f13_event_period, lab_signal_build) are excluded alongside their data
+# tables so rebuild commands after a restore do not skip empty tables.
 $derived = @(
-    'f13_position', 'f13_holding_member', 'nport_holding', 'price_daily', 'outcome',
-    'event_feed', 'f13_event_cache', 'study_case', 'people_token', 'people_candidate',
-    'people_name', 'issuer_shares', 'shares_outstanding_fact', 'financial_fact',
-    'issuer_filing_item'
+    'f13_position', 'f13_holding_member', 'f13_member_set',
+    'nport_holding', 'nport_data_set', 'nport_filing', 'nport_current',
+    'price_daily', 'outcome', 'outcome_build',
+    'event_feed', 'f13_event_cache', 'f13_event_period',
+    'study_case', 'people_token', 'people_candidate', 'people_name',
+    'issuer_shares', 'shares_outstanding_fact', 'shares_outstanding_load',
+    'financial_fact', 'issuer_filing_item',
+    'lab_signal', 'lab_pool', 'lab_signal_build'
 )
 $exclude = ''
 if ($Mode -eq 'core') { $exclude = ($derived | ForEach-Object { "--exclude-table-data=public.$_" }) -join ' ' }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $name = "$Database-$Mode-$stamp.dump"
 $final = Join-Path $Out $name
 $part = "$final.part"
 if (Test-Path $part) { Remove-Item $part -Force }
 
-$free = (Get-PSDrive -Name ($Out.Substring(0, 1))).Free
-Say "Backing up '$Database' ($Mode) to $final ($([math]::Round($free / 1GB)) GB free on that drive)"
+$freeNote = ''
+if ($Out -match '^([A-Za-z]):') {
+    $drv = Get-PSDrive -Name $Matches[1] -ErrorAction SilentlyContinue
+    if ($drv) { $freeNote = " ($([math]::Round($drv.Free / 1GB)) GB free on that drive)" }
+}
+Say "Backing up '$Database' ($Mode) to $final$freeNote"
 $t0 = Get-Date
 # cmd's redirection writes the bytes as they are; PowerShell's would re-encode them.
 $cmd = "docker exec $Container pg_dump -U oe -Fc -Z 3 $exclude $Database > `"$part`""

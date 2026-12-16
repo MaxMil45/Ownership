@@ -51,6 +51,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// this long.
 const CACHE_FOR: Duration = Duration::from_secs(600);
 const MAX_CACHE_ENTRIES: usize = 256;
+/// Upper bound on total cached JSON bytes so multi-MB responses cannot grow RAM unboundedly.
+const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_LOGIN_CODES: usize = 16;
 const LOOKUP_LIMIT: usize = 10;
 

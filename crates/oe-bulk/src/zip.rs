@@ -130,20 +130,40 @@ impl<'a> Archive<'a> {
             if u32_at(bytes, at)? != 0x0201_4b50 {
                 return err("bad central directory entry");
             }
-            let name_len = u16_at(bytes, at + 28)? as usize;
-            let extra_len = u16_at(bytes, at + 30)? as usize;
-            let comment_len = u16_at(bytes, at + 32)? as usize;
+            let name_len = u16_at(
+                bytes,
+                at.checked_add(28)
+                    .ok_or_else(|| ZipError("offset overflow".into()))?,
+            )? as usize;
+            let extra_len = u16_at(
+                bytes,
+                at.checked_add(30)
+                    .ok_or_else(|| ZipError("offset overflow".into()))?,
+            )? as usize;
+            let comment_len = u16_at(
+                bytes,
+                at.checked_add(32)
+                    .ok_or_else(|| ZipError("offset overflow".into()))?,
+            )? as usize;
+            let name_start = at
+                .checked_add(46)
+                .ok_or_else(|| ZipError("offset overflow".into()))?;
+            let name_end = name_start
+                .checked_add(name_len)
+                .ok_or_else(|| ZipError("offset overflow".into()))?;
             let name = bytes
-                .get(at + 46..at + 46 + name_len)
+                .get(name_start..name_end)
                 .ok_or_else(|| ZipError("truncated name".into()))?;
             let compressed = u32_at(bytes, at + 20)?;
             let size = u32_at(bytes, at + 24)?;
             let local_offset = u32_at(bytes, at + 42)?;
             let wide = [size, compressed, local_offset].map(|v| v == 0xFFFF_FFFF);
+            let extra_end = name_end
+                .checked_add(extra_len)
+                .ok_or_else(|| ZipError("offset overflow".into()))?;
             let [big_size, big_compressed, big_offset] = if wide.iter().any(|&w| w) {
-                let extra_at = at + 46 + name_len;
                 let extra = bytes
-                    .get(extra_at..extra_at + extra_len)
+                    .get(name_end..extra_end)
                     .ok_or_else(|| ZipError("truncated extra field".into()))?;
                 zip64_values(extra, wide)?
             } else {
@@ -158,7 +178,9 @@ impl<'a> Archive<'a> {
                 size: big_size.unwrap_or(u64::from(size)),
                 local_offset: big_offset.unwrap_or(u64::from(local_offset)),
             });
-            at += 46 + name_len + extra_len + comment_len;
+            at = extra_end
+                .checked_add(comment_len)
+                .ok_or_else(|| ZipError("offset overflow".into()))?;
         }
         Ok(Archive { bytes, entries })
     }
@@ -184,8 +206,21 @@ impl<'a> Archive<'a> {
         if u32_at(self.bytes, at)? != 0x0403_4b50 {
             return err(format!("{}: bad local header", e.name));
         }
-        let data_start =
-            at + 30 + u16_at(self.bytes, at + 26)? as usize + u16_at(self.bytes, at + 28)? as usize;
+        let name_len = u16_at(
+            self.bytes,
+            at.checked_add(26)
+                .ok_or_else(|| ZipError(format!("{}: offset overflow", e.name)))?,
+        )? as usize;
+        let extra_len = u16_at(
+            self.bytes,
+            at.checked_add(28)
+                .ok_or_else(|| ZipError(format!("{}: offset overflow", e.name)))?,
+        )? as usize;
+        let data_start = at
+            .checked_add(30)
+            .and_then(|v| v.checked_add(name_len))
+            .and_then(|v| v.checked_add(extra_len))
+            .ok_or_else(|| ZipError(format!("{}: offset overflow", e.name)))?;
         let data = self
             .bytes
             .get(

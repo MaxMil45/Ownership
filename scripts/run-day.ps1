@@ -12,20 +12,28 @@
   not set, the script loads it from .env in the repository root, which must
   contain one line:  $env:OE_USER_AGENT = "Your Name your.email@example.com"
 #>
+[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Date,
     [switch]$All
 )
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
 if (-not $env:OE_USER_AGENT) {
     $envFile = Join-Path $repo '.env'
     if (-not (Test-Path $envFile)) { throw "Set `$env:OE_USER_AGENT or create .env (see the notes at the top of this script)." }
-    $line = (Get-Content $envFile -Raw).Trim()
-    if ($line -notmatch '^\$env:OE_USER_AGENT\s*=\s*"[^"`$;]+"$') { throw ".env must contain exactly one line: `$env:OE_USER_AGENT = `"Your Name your.email@example.com`"" }
-    Invoke-Expression $line
+    foreach ($raw in Get-Content $envFile) {
+        $line = $raw.Trim()
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        if ($line -match '^\$env:(OE_[A-Z0-9_]+)\s*=\s*"([^"`$;]+)"$') {
+            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+        } else {
+            throw ".env lines must be `#` comments or `$env:OE_* = `"value`"` (got: $line)"
+        }
+    }
+    if (-not $env:OE_USER_AGENT) { throw ".env must set `$env:OE_USER_AGENT = `"Your Name your.email@example.com`"" }
 }
 
 cargo build --release -q -p oe-cli
@@ -34,11 +42,18 @@ $oe = Join-Path $repo 'target\release\oe.exe'
 $count = if ($All) { '--all' } else { '--limit', '25' }
 
 Write-Host "== Downloading $Date" -ForegroundColor Cyan
-& $oe daily-form4 $Date @count --include-amendments
-& $oe daily-form144 $Date @count
-& $oe daily-13dg $Date @count --include-amendments
-& $oe daily-proxy $Date --all
-& $oe daily-periodic $Date @count
+$failed = @()
+foreach ($step in @(
+    @{ Name = 'daily-form4';    Args = @('daily-form4', $Date) + $count + @('--include-amendments') },
+    @{ Name = 'daily-form144';  Args = @('daily-form144', $Date) + $count },
+    @{ Name = 'daily-13dg';     Args = @('daily-13dg', $Date) + $count + @('--include-amendments') },
+    @{ Name = 'daily-proxy';    Args = @('daily-proxy', $Date, '--all') },
+    @{ Name = 'daily-periodic'; Args = @('daily-periodic', $Date) + $count }
+)) {
+    & $oe @($step.Args)
+    if ($LASTEXITCODE -ne 0) { $failed += $step.Name; Write-Warning "$($step.Name) exited with $LASTEXITCODE" }
+}
+if ($failed.Count -gt 0) { Write-Warning "Some downloads had failures: $($failed -join ', ')" }
 
 Write-Host "`n== Events in everything downloaded so far" -ForegroundColor Cyan
 Write-Host "-- insider.cluster_buy@1 (Form 4; companies with an event only)"

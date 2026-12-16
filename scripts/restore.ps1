@@ -33,7 +33,8 @@ function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 
 if (-not (Test-Path $From)) { throw "No such file: $From" }
 $From = (Resolve-Path $From).Path
-if ($Database -notmatch '^[A-Za-z0-9_]+$') { throw "-Database may hold only letters, digits and underscores" }
+if ($Database -notmatch '^[a-z_][a-z0-9_]{0,62}$') { throw "-Database must be a lowercase PostgreSQL identifier (a-z, 0-9, _)" }
+if ($Container -notmatch '^[A-Za-z0-9_.-]+$') { throw "-Container may hold only letters, digits, dots, hyphens and underscores" }
 if ($Database -eq 'ownership' -and -not $ReplaceLive) {
     throw "This would replace the live database. Add -ReplaceLive if that is what you want (stop oe serve and any load first)."
 }
@@ -79,19 +80,29 @@ Say ("Restored in {0:N0} s: {1} tables, {2} rows in all" -f ((Get-Date) - $t0).T
 $how = [ordered]@{
     'f13_position'            = 'oe bulk-13f --rebuild'
     'f13_holding_member'      = 'oe f13-members'
+    'f13_member_set'          = 'oe f13-members'
     'nport_holding'           = 'oe bulk-nport'
+    'nport_data_set'          = 'oe bulk-nport'
+    'nport_filing'            = 'oe bulk-nport'
+    'nport_current'           = 'oe bulk-nport'
     'price_daily'             = 'oe prices-import <the Stooq folder or zip>'
     'outcome'                 = 'oe outcomes-build'
+    'outcome_build'           = 'oe outcomes-build'
     'event_feed'              = 'oe events-build'
     'f13_event_cache'         = 'rebuilt by the next oe alerts --db / oe events-build'
+    'f13_event_period'        = 'rebuilt by the next oe alerts --db / oe events-build'
     'study_case'              = 'oe study all'
     'people_token'            = 'oe people-index'
     'people_candidate'        = 'oe people-index'
     'people_name'             = 'oe people-index'
     'issuer_shares'           = 'oe shares-outstanding'
     'shares_outstanding_fact' = 'oe shares-outstanding'
+    'shares_outstanding_load' = 'oe shares-outstanding'
     'financial_fact'          = 'oe companyfacts-financials'
     'issuer_filing_item'      = 'oe sec-filing-items'
+    'lab_signal'              = 'oe lab signals --if-tested'
+    'lab_pool'                = 'oe lab signals --if-tested'
+    'lab_signal_build'        = 'oe lab signals --if-tested'
 }
 $missing = $how.Keys | Where-Object { $empty -contains $_ }
 if ($missing) {
@@ -101,17 +112,21 @@ if ($missing) {
 }
 
 if ($Compare) {
-    Say "Comparing every table's row count with the live database 'ownership'"
-    $live = Counts 'ownership'
-    $diff = 0
-    foreach ($t in ($live.Keys | Sort-Object)) {
-        $a = $live[$t]; $b = if ($restored.ContainsKey($t)) { $restored[$t] } else { -1 }
-        if ($a -ne $b) {
-            $diff++
-            $note = if ($how.Contains($t) -and $b -eq 0) { ' (left out of a core backup)' } elseif ($b -eq -1) { ' (missing)' } else { '' }
-            Write-Host ("  {0,-30} live {1,14:N0}  restored {2,14:N0}{3}" -f $t, $a, $b, $note)
+    if ($Database -eq 'ownership') {
+        Say "Skipping -Compare: restored directly over 'ownership'."
+    } else {
+        Say "Comparing every table's row count with the live database 'ownership'"
+        $live = Counts 'ownership'
+        $diff = 0
+        foreach ($t in ($live.Keys | Sort-Object)) {
+            $a = $live[$t]; $b = if ($restored.ContainsKey($t)) { $restored[$t] } else { -1 }
+            if ($a -ne $b) {
+                $diff++
+                $note = if ($how.Contains($t) -and $b -eq 0) { ' (left out of a core backup)' } elseif ($b -eq -1) { ' (missing)' } else { '' }
+                Write-Host ("  {0,-30} live {1,14:N0}  restored {2,14:N0}{3}" -f $t, $a, $b, $note)
+            }
         }
+        if ($diff -eq 0) { Say "Every table has the same number of rows." } else { Say "$diff table(s) differ (rows added since the backup, or tables a core backup leaves out)." }
     }
-    if ($diff -eq 0) { Say "Every table has the same number of rows." } else { Say "$diff table(s) differ (rows added since the backup, or tables a core backup leaves out)." }
 }
 Say "Done. Database '$Database' is ready."

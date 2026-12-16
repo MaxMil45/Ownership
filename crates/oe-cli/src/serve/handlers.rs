@@ -3,7 +3,7 @@
 use super::auth::{app_link, Config};
 use super::http::{is_date, query_params, Request, Response};
 use super::json::*;
-use super::{CACHE_FOR, LOOKUP_LIMIT, MAX_CACHE_ENTRIES, MAX_NAME};
+use super::{CACHE_FOR, LOOKUP_LIMIT, MAX_CACHE_BYTES, MAX_CACHE_ENTRIES, MAX_NAME};
 use oe_alerts::render::{json_number, json_string};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -206,16 +206,28 @@ impl Worker {
             Ok(body) => {
                 let mut guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
                 guard.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
-                if guard.len() >= MAX_CACHE_ENTRIES && !guard.contains_key(key) {
-                    if let Some(oldest_key) = guard
-                        .iter()
-                        .min_by_key(|(_, (at, _))| *at)
-                        .map(|(k, _)| k.clone())
-                    {
-                        guard.remove(&oldest_key);
+                if body.len() <= MAX_CACHE_BYTES {
+                    let mut total_bytes: usize =
+                        guard.values().map(|(_, v)| v.len()).sum::<usize>();
+                    if let Some((_, old)) = guard.get(key) {
+                        total_bytes = total_bytes.saturating_sub(old.len());
                     }
+                    while (guard.len() >= MAX_CACHE_ENTRIES && !guard.contains_key(key))
+                        || total_bytes.saturating_add(body.len()) > MAX_CACHE_BYTES
+                    {
+                        let Some(oldest_key) = guard
+                            .iter()
+                            .min_by_key(|(_, (at, _))| *at)
+                            .map(|(k, _)| k.clone())
+                        else {
+                            break;
+                        };
+                        if let Some((_, removed)) = guard.remove(&oldest_key) {
+                            total_bytes = total_bytes.saturating_sub(removed.len());
+                        }
+                    }
+                    guard.insert(key.to_string(), (Instant::now(), body.clone()));
                 }
-                guard.insert(key.to_string(), (Instant::now(), body.clone()));
                 Response::json(200, body)
             }
             Err(e) => self.store_error(e),
@@ -502,7 +514,10 @@ impl Worker {
     }
 
     fn history_insiders(&mut self, req: &Request) -> Response {
-        let p = query_params(&req.query).unwrap_or_default();
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
         let best = p.get("best").map(|v| v != "0").unwrap_or(true);
         // Require at least 10 measured buys (and >= 6 distinct months inside
         // `insider_records`) to avoid winner's-curse micro-samples.
@@ -578,7 +593,10 @@ impl Worker {
     }
 
     fn official_trades(&mut self, req: &Request) -> Response {
-        let p = query_params(&req.query).unwrap_or_default();
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
         let bioguide = p
             .get("bioguide")
             .map(|v| v.trim().to_string())
@@ -641,7 +659,10 @@ impl Worker {
     }
 
     fn officials_active(&mut self, req: &Request) -> Response {
-        let p = query_params(&req.query).unwrap_or_default();
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
         let since = p
             .get("since")
             .map(|v| v.trim().to_string())
@@ -668,28 +689,21 @@ impl Worker {
         let Some(cik) = cik else {
             return Response::error(400, "expected ?cik=<company CIK>");
         };
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        match oe_store::prices_for(client, cik) {
-            Ok(Some((symbol, days))) => {
+        let key = format!("prices:{cik}");
+        self.cached(&key, |client| match oe_store::prices_for(client, cik)? {
+            Some((symbol, days)) => {
                 let items: Vec<String> = days
                     .iter()
                     .map(|(d, c)| format!("[{},{}]", json_string(d), json_number(Some(*c))))
                     .collect();
-                Response::json(
-                    200,
-                    format!(
-                        "{{\"symbol\":{},\"source\":\"stooq\",\"adjusted\":true,\"days\":[{}]}}",
-                        json_string(&symbol),
-                        items.join(",")
-                    ),
-                )
+                Ok(format!(
+                    "{{\"symbol\":{},\"source\":\"stooq\",\"adjusted\":true,\"days\":[{}]}}",
+                    json_string(&symbol),
+                    items.join(",")
+                ))
             }
-            Ok(None) => Response::json(200, "{\"symbol\":null,\"days\":[]}".into()),
-            Err(e) => self.store_error(e),
-        }
+            None => Ok("{\"symbol\":null,\"days\":[]}".into()),
+        })
     }
 
     /// `?cik=` (required), `period=YYYY-MM-DD`, `limit=1..500` (default 100).
@@ -736,15 +750,16 @@ impl Worker {
             Ok(a) => a,
             Err(r) => return r,
         };
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        match oe_store::company_holders(client, cik, period.as_deref(), limit) {
-            Ok(Some(h)) => Response::json(200, company_holders_json(&h)),
-            Ok(None) => Response::json(200, "{\"holders\":null}".into()),
-            Err(e) => self.store_error(e),
-        }
+        let key = format!(
+            "holdings_company:{cik}:{}:{limit}",
+            period.as_deref().unwrap_or("")
+        );
+        self.cached(&key, |client| {
+            match oe_store::company_holders(client, cik, period.as_deref(), limit)? {
+                Some(h) => Ok(company_holders_json(&h)),
+                None => Ok("{\"holders\":null}".into()),
+            }
+        })
     }
 
     /// `?cik=` (the company): its ownership changes, quarter by quarter.
@@ -1042,15 +1057,13 @@ impl Worker {
                 _ => return Response::error(400, "limit must be 1 to 100"),
             },
         };
-        let client = match self.db() {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
-        match oe_store::holder_view(client, cik, limit) {
-            Ok(Some(v)) => Response::json(200, holder_view_json(&v)),
-            Ok(None) => Response::json(200, "{\"holders\":null}".into()),
-            Err(e) => self.store_error(e),
-        }
+        let key = format!("holders:{cik}:{limit}");
+        self.cached(&key, |client| {
+            match oe_store::holder_view(client, cik, limit)? {
+                Some(v) => Ok(holder_view_json(&v)),
+                None => Ok("{\"holders\":null}".into()),
+            }
+        })
     }
 
     fn holdings_periods(&mut self) -> Response {
@@ -1231,27 +1244,24 @@ impl Worker {
             let end = oe_store::lab::price_end(client)?.map(|d| d.to_string());
             let trials = oe_store::lab::trial_count(client)?;
             let (looks, _) = oe_store::lab::holdout_looks(client, "")?;
-            let rows = oe_store::lab::list_strategies(client)?;
-            let mut tiers = Vec::new();
-            for r in &rows {
-                let tier = oe_store::lab::tier_of(client, &r.hash)?;
-                let family = oe_lab::Strategy::from_json(&r.json)
+            let overviews = oe_store::lab::list_strategy_overviews(client)?;
+            let mut meta = Vec::with_capacity(overviews.len());
+            for ov in &overviews {
+                let tier = oe_store::lab::tier_from_overview(client, ov)?;
+                let family = oe_lab::Strategy::from_json(&ov.row.json)
                     .map(|s| s.family)
                     .unwrap_or_default();
-                let dev = oe_store::lab::latest_run(client, &r.hash, false)?.map(|d| d.result);
-                tiers.push((tier.code(), family, dev));
+                meta.push((tier.code(), family));
             }
-            let lines: Vec<super::labjson::StrategyLine> = rows
+            let lines: Vec<super::labjson::StrategyLine> = overviews
                 .iter()
-                .zip(tiers)
-                .map(
-                    |(row, (tier, family, dev_result))| super::labjson::StrategyLine {
-                        row,
-                        tier,
-                        family,
-                        dev_result,
-                    },
-                )
+                .zip(meta)
+                .map(|(ov, (tier, family))| super::labjson::StrategyLine {
+                    row: &ov.row,
+                    tier,
+                    family,
+                    dev: ov.dev.as_ref(),
+                })
                 .collect();
             Ok(super::labjson::lab_json(
                 end.as_deref(),
@@ -1312,6 +1322,11 @@ impl Worker {
             Ok(p) => p,
             Err(m) => return Response::error(400, m),
         };
+        for k in params.keys() {
+            if !matches!(k.as_str(), "as_of" | "scope") {
+                return Response::error(400, "unknown parameter (expected as_of or scope)");
+            }
+        }
         let as_of = match params.get("as_of") {
             None => None,
             Some(v) if is_date(v) => v.parse::<oe_core::Date>().ok(),
@@ -1323,9 +1338,15 @@ impl Worker {
             Some(_) => return Response::error(400, "scope must be frozen or tested"),
         };
         let today = crate::labbook::today();
-        // A few seconds of work (every tested strategy's picks): kept like the
-        // other whole-ledger answers.
-        let key = format!("lab_recs:{}", req.query);
+        let scope_name = match scope {
+            oe_store::lab_recommend::Scope::Frozen => "frozen",
+            oe_store::lab_recommend::Scope::Tested => "tested",
+        };
+        let key = format!(
+            "lab_recs:{}:{}:{today}",
+            scope_name,
+            as_of.map_or_else(String::new, |d| d.to_string())
+        );
         {
             let guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((at, body)) = guard.get(&key) {
@@ -1343,7 +1364,26 @@ impl Worker {
                 let body = super::labjson::recommendations_json(&r);
                 let mut guard = self.shared.cache.lock().unwrap_or_else(|e| e.into_inner());
                 guard.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
-                if guard.len() < MAX_CACHE_ENTRIES {
+                if body.len() <= MAX_CACHE_BYTES {
+                    let mut total_bytes: usize =
+                        guard.values().map(|(_, v)| v.len()).sum::<usize>();
+                    if let Some((_, old)) = guard.get(&key) {
+                        total_bytes = total_bytes.saturating_sub(old.len());
+                    }
+                    while (guard.len() >= MAX_CACHE_ENTRIES && !guard.contains_key(&key))
+                        || total_bytes.saturating_add(body.len()) > MAX_CACHE_BYTES
+                    {
+                        let Some(oldest_key) = guard
+                            .iter()
+                            .min_by_key(|(_, (at, _))| *at)
+                            .map(|(k, _)| k.clone())
+                        else {
+                            break;
+                        };
+                        if let Some((_, removed)) = guard.remove(&oldest_key) {
+                            total_bytes = total_bytes.saturating_sub(removed.len());
+                        }
+                    }
                     guard.insert(key, (Instant::now(), body.clone()));
                 }
                 Response::json(200, body)

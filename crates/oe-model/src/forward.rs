@@ -277,6 +277,9 @@ pub fn us_federal_holidays(year: i32) -> Vec<String> {
 
 /// Business days in `[from, to]` (weekdays, not federal holidays) missing from `have`.
 pub fn missing_business_days(from: &str, to: &str, have: &HashSet<String>) -> Vec<String> {
+    if !is_ymd(from) || !is_ymd(to) || from > to {
+        return Vec::new();
+    }
     let mut holidays: HashSet<String> = HashSet::new();
     let y0: i32 = from.get(..4).and_then(|s| s.parse().ok()).unwrap_or(1970);
     let y1: i32 = to.get(..4).and_then(|s| s.parse().ok()).unwrap_or(y0);
@@ -446,5 +449,12 @@ mod tests {
         assert!(!log_coverage_ok(89, 100, 95));
         assert!(!log_coverage_ok(90, 95, 101));
         assert!(!log_coverage_ok(0, 0, 0));
+    }
+
+    #[test]
+    fn missing_business_days_rejects_malformed_dates_without_looping() {
+        let empty = HashSet::new();
+        assert!(missing_business_days("bad-date", "2027-01-10", &empty).is_empty());
+        assert!(missing_business_days("2027-01-10", "2027-01-01", &empty).is_empty());
     }
 }

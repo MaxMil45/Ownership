@@ -103,9 +103,12 @@ export function TradeChart({
     return (day: string): number | null => {
       let lo = 0;
       let hi = marketPrices.length - 1;
-      // A trade dated a day or two before the first close in view (a weekend)
-      // sits on that first close, never on its unadjusted reported price.
-      if (day < marketPrices[0]!.day) return marketPrices[0]!.price;
+      // A trade dated a few days before the first close in view (e.g. a weekend
+      // or holiday) sits on that first close; trades years before the price
+      // series starts fall back to their reported price instead of flattening.
+      if (day < marketPrices[0]!.day) {
+        return t(marketPrices[0]!.day) - t(day) <= 7 ? marketPrices[0]!.price : null;
+      }
       while (lo < hi) {
         const mid = (lo + hi + 1) >> 1;
         if (marketPrices[mid]!.day <= day) lo = mid;

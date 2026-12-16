@@ -219,6 +219,7 @@ export function SearchBox({ initial = "", big = false }: { initial?: string; big
                   href={item.href}
                   onMouseEnter={() => setActive(idx)}
                   onMouseDown={(e) => {
+                    if (e.button !== 0) return;
                     e.preventDefault();
                     setOpen(false);
                     item.onPick();
@@ -237,6 +238,7 @@ export function SearchBox({ initial = "", big = false }: { initial?: string; big
             className="search-opt search-opt-all"
             href={hashFor("/search", { q: q.trim() })}
             onMouseDown={(e) => {
+              if (e.button !== 0) return;
               e.preventDefault();
               setOpen(false);
               navigate("/search", { q: q.trim() });

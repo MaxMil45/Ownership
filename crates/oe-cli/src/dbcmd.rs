@@ -50,6 +50,26 @@ pub fn maintain(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `oe db-link`: the amendment linking pass on its own.
+pub fn link(args: &[String]) -> Result<(), String> {
+    if let Some(a) = args.first() {
+        return Err(format!("unexpected argument {a:?}"));
+    }
+    let mut client = connect()?;
+    let started = std::time::Instant::now();
+    let l = oe_store::link_pass(&mut client).map_err(|e| e.to_string())?;
+    println!(
+        "amendments: {} linked and loaded ({} row(s)), {} linked but held back, {} ambiguous; {} still waiting ({:.0} s)",
+        l.loaded,
+        l.rows_loaded,
+        l.held_back,
+        l.ambiguous,
+        l.waiting,
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 pub fn status(_args: &[String]) -> Result<(), String> {
     let mut client = connect()?;
     let s = oe_store::status(&mut client).map_err(|e| e.to_string())?;

@@ -61,6 +61,7 @@ const NOISE: &[&str] = &[
     "SA",
     "NV",
     "AG",
+    "AKTIENGESELLSCHAFT",
     "SE",
     "LP",
     "LLC",
@@ -134,12 +135,57 @@ const SHORT: &[(&str, &str)] = &[
     ("SOLUTIONS", "SOLUTIONS"),
 ];
 
+/// Collapses common dotted legal suffixes (`N.V.`, `S.A.`, `L.P.`, `L.L.C.`,
+/// `P.L.C.`, `A.G.`) before tokenizing so `ASML HOLDING N.V.` and `ASML HOLDING
+/// NV` produce the same key instead of leaving stray single letters (`N`, `V`).
+fn collapse_dotted_suffixes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Match a boundary-anchored sequence of 2–3 single ASCII letters separated by '.'
+        // (e.g. "N.V.", "S.A.", "L.P.", "P.L.C.", "L.L.C.", "A.G.").
+        let at_start = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if at_start && bytes[i].is_ascii_alphabetic() && i + 2 < bytes.len() && bytes[i + 1] == b'.'
+        {
+            let mut j = i;
+            let mut letters = String::new();
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                if j + 1 < bytes.len() && bytes[j + 1] == b'.' {
+                    letters.push(bytes[j].to_ascii_uppercase() as char);
+                    j += 2;
+                } else if !letters.is_empty()
+                    && (j + 1 == bytes.len() || !bytes[j + 1].is_ascii_alphanumeric())
+                {
+                    letters.push(bytes[j].to_ascii_uppercase() as char);
+                    j += 1;
+                    break;
+                } else {
+                    letters.clear();
+                    break;
+                }
+            }
+            let at_end = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+            if at_end && matches!(letters.as_str(), "NV" | "SA" | "LP" | "LLC" | "PLC" | "AG") {
+                out.push_str(&letters);
+                i = j;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// A company name reduced to what tells it apart: `BANK OF AMERICA CORP /DE/`
 /// and `BANK AMER CORP` both give `AMERICABANK`. Tokens are sorted and
 /// joined without spaces, so `UNITEDHEALTH` and `UNITED HEALTH` meet.
 /// Empty when nothing is left.
 pub fn issuer_key(name: &str) -> String {
-    let mut words: Vec<String> = name_tokens(&strip_state_suffix(name).replace('&', " AND "))
+    let clean = collapse_dotted_suffixes(&strip_state_suffix(name).replace('&', " AND "));
+    let mut words: Vec<String> = name_tokens(&clean)
         .into_iter()
         .map(|t| {
             SHORT
@@ -216,17 +262,60 @@ pub const MAX_HELD_TO_OUTSTANDING: f64 = 3.0;
 /// different funds on one company page, so it is left out.
 pub const MAX_TICKERS_PER_COMPANY: usize = 3;
 
+/// Resolves all Form 3/4/5 `(cik, last_filing_day)` candidates that reduce to
+/// one `issuer_key`. Order-independent:
+/// 1. A single CIK links directly.
+/// 2. If the newest CIK filed more than two years (730 days) after every other
+///    candidate, it wins (renamed/reincorporated company whose old CIK stopped
+///    filing).
+/// 3. Otherwise, if exactly one candidate is currently listed in `sec_company`
+///    (and not a multi-fund trust), it wins (recent holding-company
+///    reorganization such as Exxon Mobil or an unlisted operating partnership
+///    beside a listed REIT).
+/// 4. Otherwise ambiguous (`None`).
+pub(crate) fn resolve_form_key(
+    candidates: &[(i64, i64)],
+    sec_listed: &HashSet<i64>,
+) -> Option<i64> {
+    let mut by_cik: HashMap<i64, i64> = HashMap::new();
+    for &(cik, day) in candidates {
+        by_cik
+            .entry(cik)
+            .and_modify(|d| *d = (*d).max(day))
+            .or_insert(day);
+    }
+    let mut ranked: Vec<(i64, i64)> = by_cik.into_iter().collect();
+    if ranked.is_empty() {
+        return None;
+    }
+    if ranked.len() == 1 {
+        return Some(ranked[0].0);
+    }
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if ranked[0].1 - ranked[1].1 > 730 {
+        return Some(ranked[0].0);
+    }
+    let listed: Vec<i64> = ranked
+        .iter()
+        .map(|&(cik, _)| cik)
+        .filter(|cik| sec_listed.contains(cik))
+        .collect();
+    if listed.len() == 1 {
+        return Some(listed[0]);
+    }
+    None
+}
+
 /// Issuer name keys from the ledger's Forms 3/4/5, then from the SEC's
 /// ticker list (`sec_company`) for names the forms do not have. Forms:
-/// when two companies share a key, the one that filed last wins unless both
-/// filed within two years of each other (then ambiguous); a renamed or
-/// re-incorporated company ("Marvell Technology Group" → "Marvell
-/// Technology") keeps its name, and only the new one's insiders still file.
+/// when two companies share a key, the one that filed last wins if it is more
+/// than two years newer than every other filer, or if it is the only currently
+/// listed company in `sec_company`; otherwise ambiguous.
 /// The list never overrides a name from the forms, so it cannot undo a link.
 pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError> {
     check_schema(client)?;
-    // key -> (cik, last filing day as days since 1970), or None = ambiguous
-    let mut best: HashMap<String, Option<(i64, i64)>> = HashMap::new();
+    // key -> all (cik, last filing day as days since 1970)
+    let mut form_candidates: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
     let mut form_ciks: HashSet<i64> = HashSet::new();
     // Trusts of many funds (iShares Trust files Forms 3/4/5 too): never a
     // company page, whatever names they file under.
@@ -245,6 +334,13 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
                 .map(|r| r.get::<_, i64>(0)),
         )
         .collect();
+    let sec_rows: Vec<(i64, String)> = client
+        .query("SELECT cik, min(name) FROM sec_company GROUP BY cik", &[])?
+        .iter()
+        .map(|r| (r.get::<_, i64>(0), r.get::<_, String>(1)))
+        .filter(|(cik, _)| !trusts.contains(cik))
+        .collect();
+    let sec_listed: HashSet<i64> = sec_rows.iter().map(|(cik, _)| *cik).collect();
     for row in client.query(
         "SELECT i.issuer_cik, i.issuer_name,
                 (extract(epoch FROM max(f.accepted_at)) / 86400)::bigint
@@ -262,27 +358,12 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
         if key.len() < 2 {
             continue;
         }
-        match best.get_mut(&key) {
-            None => {
-                best.insert(key, Some((cik, last)));
-            }
-            Some(slot) => {
-                if let Some((c, l)) = *slot {
-                    if c == cik {
-                        *slot = Some((c, l.max(last)));
-                    } else if (l - last).abs() <= 730 {
-                        *slot = None;
-                    } else if last > l {
-                        *slot = Some((cik, last));
-                    }
-                }
-            }
-        }
+        form_candidates.entry(key).or_default().push((cik, last));
     }
     let mut index = IssuerIndex {
-        names: best
+        names: form_candidates
             .into_iter()
-            .map(|(k, v)| (k, v.map(|(c, _)| c)))
+            .map(|(k, v)| (k, resolve_form_key(&v, &sec_listed)))
             .collect(),
         sec_only: HashSet::new(),
         outstanding: client
@@ -297,12 +378,8 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
     };
     // The SEC's list: one current name per company.
     let mut listed: HashMap<String, Option<i64>> = HashMap::new();
-    for row in client.query("SELECT cik, min(name) FROM sec_company GROUP BY cik", &[])? {
-        let cik: i64 = row.get(0);
-        if trusts.contains(&cik) {
-            continue;
-        }
-        let key = issuer_key(row.get(1));
+    for (cik, name) in sec_rows {
+        let key = issuer_key(&name);
         if key.len() < 2 || index.names.contains_key(&key) {
             continue;
         }
@@ -855,31 +932,57 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
          ANALYZE f13_position;
          -- A value a thousand times too small (or large) against what the
          -- other managers wrote for the same security that quarter was filed
-         -- in the wrong unit: put right and marked.
-         CREATE TEMP TABLE f13_price ON COMMIT DROP AS
+         -- in the wrong unit: put right and marked. Compare within each exact
+         -- `security_key` (share class) first so multi-class equities like
+         -- BRK.A vs BRK.B are never rescaled against the other class; fall
+         -- back to the issuer-wide median only when a class has < 5 holders.
+         CREATE TEMP TABLE f13_price_sec ON COMMIT DROP AS
+         SELECT security_key, period,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY value_usd / shares) AS median
+         FROM f13_position
+         WHERE share_type = 'SH' AND put_call IS NULL AND shares > 0 AND value_usd > 0
+         GROUP BY 1, 2 HAVING count(*) >= 5;
+         ALTER TABLE f13_price_sec ADD PRIMARY KEY (security_key, period);
+         ANALYZE f13_price_sec;
+         CREATE TEMP TABLE f13_price_iss ON COMMIT DROP AS
          SELECT split_part(security_key, '|', 1) AS issuer, period,
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY value_usd / shares) AS median
          FROM f13_position
          WHERE share_type = 'SH' AND put_call IS NULL AND shares > 0 AND value_usd > 0
          GROUP BY 1, 2 HAVING count(*) >= 5;
-         ALTER TABLE f13_price ADD PRIMARY KEY (issuer, period);
-         ANALYZE f13_price;
+         ALTER TABLE f13_price_iss ADD PRIMARY KEY (issuer, period);
+         ANALYZE f13_price_iss;
+         WITH med AS (
+             SELECT p.filer_cik, p.period, p.security_key,
+                    coalesce(ps.median, pi.median) AS median
+             FROM f13_position p
+             LEFT JOIN f13_price_sec ps ON ps.security_key = p.security_key AND ps.period = p.period
+             LEFT JOIN f13_price_iss pi ON pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period
+             WHERE p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+         )
          UPDATE f13_position p
          SET value_usd = p.value_usd * CASE WHEN p.value_usd / p.shares < pr.median THEN 1000 ELSE 0.001 END,
              value_scaled = CASE WHEN p.value_usd / p.shares < pr.median THEN 3 ELSE -3 END
-         FROM f13_price pr
-         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
-           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+         FROM med pr
+         WHERE p.filer_cik = pr.filer_cik AND p.period = pr.period AND p.security_key = pr.security_key
            AND pr.median > 0
            AND ((p.value_usd / p.shares BETWEEN pr.median / 3000 AND pr.median / 300)
              OR (p.value_usd / p.shares BETWEEN pr.median * 300 AND pr.median * 3000));
          -- After that, a value per share still over five times off the median
          -- is a wrong share count as filed (63 million Apple shares worth $68
          -- million): marked, and left out of company totals and rankings.
+         WITH med AS (
+             SELECT p.filer_cik, p.period, p.security_key,
+                    coalesce(ps.median, pi.median) AS median
+             FROM f13_position p
+             LEFT JOIN f13_price_sec ps ON ps.security_key = p.security_key AND ps.period = p.period
+             LEFT JOIN f13_price_iss pi ON pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period
+             WHERE p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0
+         )
          UPDATE f13_position p SET shares_suspect = true
-         FROM f13_price pr
-         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
-           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
+         FROM med pr
+         WHERE p.filer_cik = pr.filer_cik AND p.period = pr.period AND p.security_key = pr.security_key
+           AND pr.median > 0
            AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
          TRUNCATE f13_implied_price;
          INSERT INTO f13_implied_price (issuer_cik, period, median_price, managers)
@@ -1010,30 +1113,54 @@ pub fn rebuild_positions_for(
         &[],
     )?;
     tx.batch_execute(
-        "CREATE TEMP TABLE f13_price ON COMMIT DROP AS
+        "CREATE TEMP TABLE f13_price_sec ON COMMIT DROP AS
+         SELECT p.security_key, p.period,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY p.value_usd / p.shares) AS median
+         FROM f13_position p
+         WHERE p.period IN (SELECT DISTINCT period FROM f13_touched)
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+         GROUP BY 1, 2 HAVING count(*) >= 5;
+         ALTER TABLE f13_price_sec ADD PRIMARY KEY (security_key, period);
+         ANALYZE f13_price_sec;
+         CREATE TEMP TABLE f13_price_iss ON COMMIT DROP AS
          SELECT split_part(p.security_key, '|', 1) AS issuer, p.period,
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY p.value_usd / p.shares) AS median
          FROM f13_position p
          WHERE p.period IN (SELECT DISTINCT period FROM f13_touched)
            AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
          GROUP BY 1, 2 HAVING count(*) >= 5;
-         ALTER TABLE f13_price ADD PRIMARY KEY (issuer, period);
-         ANALYZE f13_price;
+         ALTER TABLE f13_price_iss ADD PRIMARY KEY (issuer, period);
+         ANALYZE f13_price_iss;
+         WITH med AS (
+             SELECT p.filer_cik, p.period, p.security_key,
+                    coalesce(ps.median, pi.median) AS median
+             FROM f13_position p
+             JOIN f13_touched t ON t.filer_cik = p.filer_cik AND t.period = p.period
+             LEFT JOIN f13_price_sec ps ON ps.security_key = p.security_key AND ps.period = p.period
+             LEFT JOIN f13_price_iss pi ON pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period
+             WHERE p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+         )
          UPDATE f13_position p
          SET value_usd = p.value_usd * CASE WHEN p.value_usd / p.shares < pr.median THEN 1000 ELSE 0.001 END,
              value_scaled = CASE WHEN p.value_usd / p.shares < pr.median THEN 3 ELSE -3 END
-         FROM f13_price pr, f13_touched t
-         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
-           AND p.filer_cik = t.filer_cik AND p.period = t.period
-           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+         FROM med pr
+         WHERE p.filer_cik = pr.filer_cik AND p.period = pr.period AND p.security_key = pr.security_key
            AND pr.median > 0
            AND ((p.value_usd / p.shares BETWEEN pr.median / 3000 AND pr.median / 300)
              OR (p.value_usd / p.shares BETWEEN pr.median * 300 AND pr.median * 3000));
+         WITH med AS (
+             SELECT p.filer_cik, p.period, p.security_key,
+                    coalesce(ps.median, pi.median) AS median
+             FROM f13_position p
+             JOIN f13_touched t ON t.filer_cik = p.filer_cik AND t.period = p.period
+             LEFT JOIN f13_price_sec ps ON ps.security_key = p.security_key AND ps.period = p.period
+             LEFT JOIN f13_price_iss pi ON pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period
+             WHERE p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0
+         )
          UPDATE f13_position p SET shares_suspect = true
-         FROM f13_price pr, f13_touched t
-         WHERE split_part(p.security_key, '|', 1) = pr.issuer AND p.period = pr.period
-           AND p.filer_cik = t.filer_cik AND p.period = t.period
-           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND pr.median > 0
+         FROM med pr
+         WHERE p.filer_cik = pr.filer_cik AND p.period = pr.period AND p.security_key = pr.security_key
+           AND pr.median > 0
            AND (p.value_usd / p.shares < pr.median / 5 OR p.value_usd / p.shares > pr.median * 5);
          DELETE FROM f13_implied_price WHERE period IN (SELECT DISTINCT period FROM f13_touched);
          INSERT INTO f13_implied_price (issuer_cik, period, median_price, managers)
@@ -1541,6 +1668,46 @@ mod tests {
             issuer_key("APPLE INC")
         );
         assert_eq!(issuer_key("THE CO INC"), "");
+        assert_eq!(
+            issuer_key("DEUTSCHE BANK AKTIENGESELLSCHAFT"),
+            issuer_key("Deutsche Bank AG")
+        );
+        assert_eq!(
+            issuer_key("ASML HOLDING N.V."),
+            issuer_key("ASML HOLDING NV")
+        );
+        assert_eq!(
+            issuer_key("Anheuser-Busch InBev S.A."),
+            issuer_key("ANHEUSER BUSCH INBEV SA")
+        );
+        assert_eq!(
+            issuer_key("Enterprise Products Partners L.P."),
+            issuer_key("ENTERPRISE PRODUCTS PARTNERS LP")
+        );
+    }
+
+    #[test]
+    fn resolve_form_key_is_order_independent_and_resolves_reorgs() {
+        let sec: HashSet<i64> = [2115436, 1757898, 1655888, 1823945].into_iter().collect();
+        // STERIS: old CIKs filed in 2015 and 2019; new CIK filed in 2019 (old name)
+        // and 2026 (new name). Regardless of row order, the active 2026 CIK wins.
+        let steris_a = vec![
+            (815065, 16742),
+            (1624899, 17984),
+            (1757898, 17984),
+            (1757898, 20797),
+        ];
+        let steris_b = vec![(1757898, 20797), (1624899, 17984), (815065, 16742)];
+        assert_eq!(resolve_form_key(&steris_a, &sec), Some(1757898));
+        assert_eq!(resolve_form_key(&steris_b, &sec), Some(1757898));
+        // Exxon Mobil: holding-company reorganization within 730 days; only the new
+        // CIK is listed in sec_company.
+        let xom = vec![(34088, 20641), (2115436, 20787)];
+        assert_eq!(resolve_form_key(&xom, &sec), Some(2115436));
+        // Blue Owl Capital: two distinct listed companies (OBDC and OWL) both in
+        // sec_company stay ambiguous.
+        let owl = vec![(1655888, 20784), (1823945, 20794)];
+        assert_eq!(resolve_form_key(&owl, &sec), None);
     }
 
     #[test]

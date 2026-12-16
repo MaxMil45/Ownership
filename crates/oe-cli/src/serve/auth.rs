@@ -207,8 +207,8 @@ pub(crate) fn app_link(shared: &Shared) -> Response {
     }
     let code = new_token()[..32].to_string();
     let mut codes = shared.login_codes.lock().unwrap_or_else(|e| e.into_inner());
-    if codes.len() >= MAX_LOGIN_CODES {
-        codes.clear();
+    while codes.len() >= MAX_LOGIN_CODES {
+        codes.remove(0);
     }
     codes.push(code.clone());
     Response::json(

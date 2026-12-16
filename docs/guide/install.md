@@ -10,7 +10,7 @@ Ownership Engine runs on your own computer. The one-command scripts are PowerShe
 | **Docker Desktop** | runs the PostgreSQL database (and nothing else, unless you choose the Docker-only way) | <https://www.docker.com/products/docker-desktop/> |
 | **Rust** 1.88 or later | builds `oe`, the program that downloads, loads and serves | <https://rustup.rs> (on Windows it asks for the Visual Studio C++ build tools: install "Desktop development with C++", then run rustup again) |
 | **Node.js** 22.12 or later | builds the web app and the browser extension | <https://nodejs.org> (the LTS version) |
-| **About 2 GB of disk** for a first run; 15 to 25 GB once you load the full history and the fund data sets | | |
+| **About 2 GB of disk** for a first `-Quick` run; plan for ~100 GB if you load the full 10-year history, fund data sets, and local backups | | |
 
 Check them in a new PowerShell window:
 

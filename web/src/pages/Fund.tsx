@@ -8,7 +8,7 @@ import { useAsync } from "../useAsync";
 /** One mutual fund or ETF: its latest Form N-PORT stock holdings. */
 export function Fund({ route }: { route: Route }) {
   const id = route.params.id ?? "";
-  const f = useAsync((s) => getFundSeries(id, s), [id]);
+  const f = useAsync((s) => (id ? getFundSeries(id, s) : Promise.resolve(null)), [id]);
   if (!id) return <div className="card muted">Open a fund from a company page.</div>;
   if (f.error) return <div className="card"><div className="error">{f.error}</div></div>;
   if (!f.data) return <div className="card muted">Loading…</div>;

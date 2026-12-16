@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -32,6 +35,8 @@ jobs:
         run: cargo test --workspace
       - name: Build without network support
         run: cargo build --workspace --no-default-features
+      - name: Check net-only CLI build (used by download workflows)
+        run: cargo check -p oe-cli --no-default-features --features net
 
   # The oe-store tests that need a server (`#[ignore]`d in the normal run).
   postgres:
@@ -121,6 +126,19 @@ jobs:
       - run: npm ci
       - name: Types, tests and build
         run: npm run build && npm test
+
+  docs:
+    name: docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Markdown tests and link-checked site build
+        run: |
+          node --test scripts/docs-site/markdown.test.mjs
+          node scripts/docs-site/build.mjs
 
   research:
     name: research playground (Python)
