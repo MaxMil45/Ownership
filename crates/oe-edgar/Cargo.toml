@@ -13,4 +13,4 @@ net = ["dep:ureq"]
 
 [dependencies]
 oe-core = { workspace = true }
-ureq = { version = "2.10", optional = true }
+ureq = { version = "3.6", optional = true }
