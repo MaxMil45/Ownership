@@ -130,7 +130,7 @@ The search box matches companies, tickers and people. Run the command again afte
 
 ## 3d. Public officials: House members' trade reports (first step)
 
-Members of the House report their trades in periodic transaction reports (PTRs), published by the House Clerk as PDFs. `oe house-ptr` downloads the Clerk's yearly index and every PTR it lists into `data/officials/house/<year>/`, each PDF with a `.meta.txt` (who, filing date, where from, when first seen, SHA-256). Reading the PDFs comes later (ADR 0010).
+Members of the House report their trades in periodic transaction reports (PTRs), published by the House Clerk as PDFs. `oe house-ptr` downloads the Clerk's yearly index and every PTR it lists into `data/officials/house/<year>/`, each PDF with a `.meta.txt` (who, filing date, where from, when first seen, SHA-256), and `oe ptr-load` reads the typed reports (ADR 0010, ADR 0011).
 
 **The law limits what you may do with these reports** (Ethics in Government Act, section 105(c)): no commercial use other than news media, no credit ratings, no fundraising. They stay on your machine: never commit, publish or share them. `oe` refuses to download until you set `$env:OE_OFFICIALS_ACK = "1"` yourself after reading the limits it prints.
 
@@ -169,7 +169,7 @@ Then read what they traded (ADR 0011; about 15 seconds for all of them):
 
 It reads the transactions in every typed report (owner: the member, spouse, joint or dependent child; asset and ticker; buy, sale, partial sale or exchange; dates; the amount range) and links each ticker to its company. On the 2013 to 2026 reports: 57,806 transactions from 6,003 reports, 38,037 linked to a company, 2 without a readable amount. Scanned paper reports (2,462) are not read. The app's Congress page lists every member's trades (most active traders, filters by ticker and buy or sale, a link to each report), Lookup shows a member's trades with a summary, and company pages list the members who traded the stock and mark their trades on the chart. `scripts\update.ps1` runs `ptr-load` again each time. The reports may not be used commercially (5 U.S.C. 13107).
 
-`officials-load` links each report to the member who filed it by seat (state and district), surname and dates, and holds back with a reason any report it cannot place for certain (on the 2013 to 2026 reports: 8,461 of 8,465 linked to 396 members). Committee membership is the data set's current one, stored with the date of the load, so committee history builds up from the first load. The reports' contents are not read yet (ADR 0010: the text PDFs forbid text extraction).
+`officials-load` links each report to the member who filed it by seat (state and district), surname and dates, and holds back with a reason any report it cannot place for certain (on the 2013 to 2026 reports: 8,461 of 8,465 linked to 396 members). Committee membership is the data set's current one, stored with the date of the load, so committee history builds up from the first load.
 
 ## 4. The database
 
@@ -365,8 +365,7 @@ Read the History table against its first row, "any company, any month": every co
 & $oe study verify         # recompute and compare with the stored runs (Gate 4; docs/gate4-review.md)
 ```
 
-Each run writes `datastudies<name>
-eport.md` (every group with its counts, the cases that had no price or ended, 95% and adjusted ranges, a concentration check), `figures.csv` and `cases.csv` (receipts and statuses, no prices), and is kept in the database (`study_run`, `study_figure`). Read only the adjusted ranges as findings. A run takes 5 to 35 s per study and gives the same figures on the same ledger and price file.
+Each run writes `data/studies/<name>/report.md` (every group with its counts, the cases that had no price or ended, 95% and adjusted ranges, a concentration check), `figures.csv` and `cases.csv` (receipts and statuses, no prices), and is kept in the database (`study_run`, `study_figure`). Read only the adjusted ranges as findings. A run takes 5 to 35 s per study and gives the same figures on the same ledger and price file.
 
 How it is measured: from the first close **after** the day a filing became public (what a reader of the filing could have done, never the insider's own trade date), to the close 21, 63, 126 and 252 trading days later; "vs market" subtracts SPY's change over the same days. History, not advice: past results say nothing certain about the future, and companies that went bankrupt or were taken over often have no prices in the file, which makes the results look better than they were.
 
@@ -410,7 +409,7 @@ It reads a name index built from the ledger by `& $oe people-index` (about a min
 & $oe serve
 ```
 
-serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), for the browser extension and the local app. The complete, frozen `/v1` specification (all 39 endpoints, fields, auth/CORS rules and errors, checked against the server by `cargo test`) is in [`docs/api-v1.md`](api-v1.md). It prints a token (kept in `data\serve\token.txt`, the same every time; `--new-token` replaces it). Every call except `GET /v1/health` needs it as `Authorization: Bearer <token>`:
+serves the ledger as JSON on this computer only (`http://127.0.0.1:8730/v1/`), for the browser extension and the local app. The complete, frozen `/v1` specification (all `/v1` endpoints, fields, auth/CORS rules and errors, checked against the server by `cargo test`) is in [`docs/api-v1.md`](api-v1.md). It prints a token (kept in `data\serve\token.txt`, the same every time; `--new-token` replaces it). Every call except `GET /v1/health` needs it as `Authorization: Bearer <token>`:
 
 | Call | Answer |
 | --- | --- |

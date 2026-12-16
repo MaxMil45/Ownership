@@ -310,8 +310,13 @@ fn candidates(argv: &[String]) -> Result<(), String> {
         .map_err(err)?
         .ok_or("no prices: run `oe prices-import` first")?;
     let as_of = as_of.unwrap_or(end);
-    let inputs = store::load_inputs(&mut client, &store::families_of(&st), as_of.add_days(-60))
-        .map_err(err)?;
+    let inputs = store::load_candidate_inputs(
+        &mut client,
+        &store::families_of(&st),
+        as_of.add_days(-10),
+        as_of,
+    )
+    .map_err(err)?;
     let (picks, counts) = oe_lab::candidates(&inputs, &st, as_of, 10);
     let tier = store::tier_of(&mut client, &st.hash()).map_err(err)?;
     println!(

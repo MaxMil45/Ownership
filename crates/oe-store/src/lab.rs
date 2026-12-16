@@ -187,11 +187,20 @@ pub fn build_signals(client: &mut Client, congress: bool) -> Result<SignalBuild,
         "t.acquired_disposed IS DISTINCT FROM 'A'",
         "first_sale_in_days",
     ))?;
+    // Point-in-time buyer count: only buyers whose filing was public on or
+    // before `e.known_on` (using `buyers_by_day` as in study `cluster_buy@3`),
+    // never later buyers in the 10-day window.
     tx.batch_execute(&event_signals_sql(
         "insider.cluster_buy",
         "insider.cluster_buy",
-        "jsonb_build_object('buyers', jsonb_array_length(e.body::jsonb -> 'people'),
-                            'value_usd', e.amount_usd)",
+        "jsonb_build_object(
+           'buyers', coalesce(
+             (SELECT max((b->>'buyers')::int)
+              FROM jsonb_array_elements(e.body::jsonb -> 'buyers_by_day') b
+              WHERE (b->>'day')::date <= e.known_on),
+             jsonb_array_length(e.body::jsonb -> 'people')
+           ),
+           'value_usd', e.amount_usd)",
     ))?;
     tx.batch_execute(&event_signals_sql(
         "insider.planned_sale",
@@ -221,6 +230,20 @@ WHERE e.issuer_cik IS NOT NULL AND e.known_on IS NOT NULL
   AND e.known_on >= DATE '{FIRST_SIGNAL_DAY}'
 ON CONFLICT DO NOTHING",
         intent = NEW_13D_BY_INTENT.replace("$1", "DATE '2100-01-01'")
+    ))?;
+    // Pre-2025 Schedule 13D text history (research.sc13d_history@2, blind audit
+    // passed: 60/60 Item 4 group, 59/60 percent & date), unlocking 2016..2024
+    // development-window activist signals.
+    tx.batch_execute(&format!(
+        "INSERT INTO lab_signal (family, ref, issuer_cik, known_on, receipt, attrs)
+SELECT 'activist.new_13d', 'sc13d_text|' || t.accession, t.subject_cik, t.known_on, t.accession,
+       jsonb_build_object('intent', coalesce(t.item4_group, 'no_item4'), 'percent', t.largest_percent)
+FROM schedule13_text_filing t
+WHERE t.status = 'ok' AND t.extractor = 'R2@research.sc13d_history.v2'
+  AND t.subject_cik IS NOT NULL AND t.known_on >= DATE '{FIRST_SIGNAL_DAY}'
+  AND t.known_on < DATE '2024-12-23'
+  AND coalesce(t.largest_percent, 0) >= 5.0
+ON CONFLICT DO NOTHING"
     ))?;
     tx.batch_execute(&event_signals_sql(
         "activist.passive_to_active",
@@ -429,12 +452,14 @@ fn load_inputs_in(
             &[&families, &from.to_string(), &to.to_string()],
         )?,
     };
-    let mut by_symbol: HashMap<String, i64> = HashMap::new();
+    let mut by_symbol: HashMap<String, Vec<i64>> = HashMap::new();
     for r in &series_rows {
-        by_symbol.insert(r.get(1), r.get(0));
+        by_symbol.entry(r.get(1)).or_default().push(r.get(0));
     }
-    by_symbol.insert(BENCHMARK.to_string(), 0);
-    let symbols: Vec<String> = by_symbol.keys().cloned().collect();
+    let mut symbols: Vec<String> = by_symbol.keys().cloned().collect();
+    if !by_symbol.contains_key(BENCHMARK) {
+        symbols.push(BENCHMARK.to_string());
+    }
     for chunk in symbols.chunks(250) {
         let rows = client.query(
             "SELECT symbol, day - DATE '1970-01-01', close, volume
@@ -447,9 +472,12 @@ fn load_inputs_in(
         let flush = |cur: Option<(String, PriceSeries)>, inputs: &mut Inputs| {
             if let Some((sym, s)) = cur {
                 if sym == BENCHMARK {
-                    inputs.spy = s;
-                } else if let Some(cik) = by_symbol.get(&sym) {
-                    inputs.prices.insert(*cik, s);
+                    inputs.spy = s.clone();
+                }
+                if let Some(ciks) = by_symbol.get(&sym) {
+                    for &cik in ciks {
+                        inputs.prices.insert(cik, s.clone());
+                    }
                 }
             }
         };
@@ -906,13 +934,188 @@ pub fn run_made_trades(result_json: &str) -> bool {
         .is_some_and(|n| n > 0.0)
 }
 
+/// Lightweight headline figures of a strategy's latest development run,
+/// extracted in SQL without transferring multi-megabyte equity curves.
+#[derive(Debug, Clone)]
+pub struct DevRunSummary {
+    pub window_start: Option<String>,
+    pub window_end: Option<String>,
+    pub ann_return: Option<f64>,
+    pub spy_ann_return: Option<f64>,
+    pub trades: Option<f64>,
+    pub excess_mean: Option<f64>,
+    pub excess_lo: Option<f64>,
+    pub excess_hi: Option<f64>,
+    pub deflated_sharpe: Option<f64>,
+    pub unpriceable_share: Option<f64>,
+}
+
+/// One strategy row with its lightweight dev/holdout summaries for `/v1/lab`.
+#[derive(Debug, Clone)]
+pub struct StrategyOverview {
+    pub row: StrategyRow,
+    pub dev: Option<DevRunSummary>,
+    pub holdout_present: bool,
+    pub holdout: Option<DevRunSummary>,
+}
+
+/// Lists every strategy with its latest development & holdout headline numbers
+/// extracted directly in PostgreSQL JSONB (avoids pulling ~2 MB per strategy).
+pub fn list_strategy_overviews(client: &mut Client) -> Result<Vec<StrategyOverview>, LabError> {
+    check_schema(client)?;
+    let rows = client.query(
+        "SELECT s.hash, s.name, s.created_at::text, s.json,
+                (SELECT count(*) FROM lab_run r WHERE r.strategy_hash = s.hash AND NOT r.is_holdout),
+                (SELECT count(*) FROM lab_run r WHERE r.strategy_hash = s.hash AND r.is_holdout),
+                EXISTS (SELECT 1 FROM lab_frozen z WHERE z.strategy_hash = s.hash),
+                d.run_id IS NOT NULL,
+                d.result->'window'->>'start',
+                d.result->'window'->>'end',
+                (d.result->'headline'->>'ann_return')::float8,
+                (d.result->'spy'->>'ann_return')::float8,
+                (d.result->'headline'->>'trades')::float8,
+                (d.result->'excess_placebo'->>'mean')::float8,
+                (d.result->'excess_placebo'->>'lo')::float8,
+                (d.result->'excess_placebo'->>'hi')::float8,
+                (d.result->>'deflated_sharpe')::float8,
+                (d.result->>'unpriceable_share')::float8,
+                h.run_id IS NOT NULL,
+                (h.result->'headline'->>'trades')::float8,
+                (h.result->'excess_placebo'->>'mean')::float8,
+                (h.result->'excess_placebo'->>'lo')::float8,
+                (h.result->'excess_placebo'->>'hi')::float8,
+                (h.result->>'deflated_sharpe')::float8,
+                (h.result->>'unpriceable_share')::float8
+         FROM lab_strategy s
+         LEFT JOIN LATERAL (
+             SELECT run_id, result FROM lab_run r
+             WHERE r.strategy_hash = s.hash AND NOT r.is_holdout
+             ORDER BY r.run_id DESC LIMIT 1
+         ) d ON true
+         LEFT JOIN LATERAL (
+             SELECT run_id, result FROM lab_run r
+             WHERE r.strategy_hash = s.hash AND r.is_holdout
+             ORDER BY r.run_id DESC LIMIT 1
+         ) h ON true
+         ORDER BY s.created_at DESC, s.hash",
+        &[],
+    )?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let row = StrategyRow {
+                hash: r.get(0),
+                name: r.get(1),
+                created_at: r.get(2),
+                json: r.get(3),
+                dev_runs: r.get(4),
+                holdout_runs: r.get(5),
+                frozen: r.get(6),
+            };
+            let has_dev: bool = r.get(7);
+            let dev = has_dev.then(|| DevRunSummary {
+                window_start: r.get(8),
+                window_end: r.get(9),
+                ann_return: r.get(10),
+                spy_ann_return: r.get(11),
+                trades: r.get(12),
+                excess_mean: r.get(13),
+                excess_lo: r.get(14),
+                excess_hi: r.get(15),
+                deflated_sharpe: r.get(16),
+                unpriceable_share: r.get(17),
+            });
+            let holdout_present: bool = r.get(18);
+            let holdout = holdout_present.then(|| DevRunSummary {
+                window_start: None,
+                window_end: None,
+                ann_return: None,
+                spy_ann_return: None,
+                trades: r.get(19),
+                excess_mean: r.get(20),
+                excess_lo: r.get(21),
+                excess_hi: r.get(22),
+                deflated_sharpe: r.get(23),
+                unpriceable_share: r.get(24),
+            });
+            StrategyOverview {
+                row,
+                dev,
+                holdout_present,
+                holdout,
+            }
+        })
+        .collect())
+}
+
+impl DevRunSummary {
+    pub fn to_evidence(&self) -> Option<oe_lab::Evidence> {
+        Some(oe_lab::Evidence {
+            excess_placebo_lo: self.excess_lo?,
+            excess_placebo_mean: self.excess_mean?,
+            deflated_sharpe: self.deflated_sharpe.unwrap_or(f64::NAN),
+            unpriceable_share: self.unpriceable_share?,
+        })
+    }
+}
+
+/// Computes a strategy's tier from pre-fetched summaries (and checks forward
+/// paper trading only when frozen + holdout passed).
+pub fn tier_from_overview(
+    client: &mut Client,
+    ov: &StrategyOverview,
+) -> Result<oe_lab::Tier, LabError> {
+    let dev = ov
+        .dev
+        .as_ref()
+        .filter(|d| d.trades.is_some_and(|t| t > 0.0))
+        .and_then(DevRunSummary::to_evidence);
+    // A spent holdout look that produced no qualifying evidence (0 trades or NaN)
+    // must retire the strategy rather than leaving it at T1.
+    let hold = if ov.holdout_present {
+        Some(
+            ov.holdout
+                .as_ref()
+                .and_then(DevRunSummary::to_evidence)
+                .unwrap_or(oe_lab::Evidence {
+                    excess_placebo_lo: f64::NEG_INFINITY,
+                    excess_placebo_mean: f64::NEG_INFINITY,
+                    deflated_sharpe: 0.0,
+                    unpriceable_share: 1.0,
+                }),
+        )
+    } else {
+        None
+    };
+    let forward = if ov.row.frozen && hold.is_some() {
+        forward_summary(client, &ov.row.hash)?.map(|x| x.0)
+    } else {
+        None
+    };
+    Ok(oe_lab::evidence_tier(
+        dev.as_ref(),
+        hold.as_ref(),
+        ov.row.frozen,
+        forward.as_ref(),
+        false,
+    ))
+}
+
 /// A strategy's tier from its stored runs.
 pub fn tier_of(client: &mut Client, hash: &str) -> Result<oe_lab::Tier, LabError> {
     // A run that made no trades proves nothing: it stays at T0.
     let dev = latest_run(client, hash, false)?
         .filter(|r| run_made_trades(&r.result))
         .and_then(|r| evidence_of(&r.result));
-    let hold = latest_run(client, hash, true)?.and_then(|r| evidence_of(&r.result));
+    let hold_row = latest_run(client, hash, true)?;
+    let hold = hold_row.map(|r| {
+        evidence_of(&r.result).unwrap_or(oe_lab::Evidence {
+            excess_placebo_lo: f64::NEG_INFINITY,
+            excess_placebo_mean: f64::NEG_INFINITY,
+            deflated_sharpe: 0.0,
+            unpriceable_share: 1.0,
+        })
+    });
     let frozen = frozen_strategies(client)?
         .iter()
         .any(|f| f.strategy_hash == hash);
@@ -1195,14 +1398,54 @@ pub struct PaperMark {
     pub late: bool,
 }
 
-/// Is a pick on time: logged on or before the day of its entry close?
+/// Is a pick on time: logged before the entry day's US Eastern market close
+/// (4:00 PM ET)? Falls back to date-only comparison if no time component exists.
 fn on_time(logged_at: &str, entry: Option<Date>) -> bool {
-    match (
-        logged_at.get(..10).and_then(|d| d.parse::<Date>().ok()),
-        entry,
-    ) {
-        (Some(l), Some(e)) => l <= e,
-        _ => true, // no entry close yet: it cannot have been seen
+    let Some(e) = entry else {
+        return true; // no entry close yet: it cannot have been seen
+    };
+    // Parse Postgres `YYYY-MM-DD HH:MM:SS...+00` or RFC3339 `YYYY-MM-DDTHH:MM:SSZ`
+    // into US Eastern date & hour when a time is present.
+    let norm = logged_at.trim().replace(' ', "T");
+    let utc_str = if norm.ends_with("+00") {
+        format!("{}Z", &norm[..norm.len() - 3])
+    } else if norm.ends_with("+00:00") {
+        format!("{}Z", &norm[..norm.len() - 6])
+    } else {
+        norm
+    };
+    if let Some(et_day) = oe_core::us_eastern_date(&utc_str) {
+        if et_day < e {
+            return true;
+        }
+        if et_day > e {
+            return false;
+        }
+        // Same US Eastern day: require strictly before 16:00 ET (market close).
+        // Estimate Eastern offset from UTC date vs ET date and DST rules via
+        // `us_eastern_date`: parse UTC hour; if UTC date > ET date, UTC is
+        // 00:00..04:59 (19:00..23:59 ET, already after close!).
+        if let Some(utc_day) = utc_str.get(..10).and_then(|d| d.parse::<Date>().ok()) {
+            if utc_day > et_day {
+                return false;
+            }
+            if let Some(utc_hour) = utc_str.get(11..13).and_then(|h| h.parse::<u32>().ok()) {
+                // EST is UTC-5 (close 21:00 UTC), EDT is UTC-4 (close 20:00 UTC);
+                // check DST using month/day boundary via us_eastern_date at 04:30Z.
+                let probe = format!("{et_day}T04:30:00Z");
+                let offset = if oe_core::us_eastern_date(&probe) == Some(et_day) {
+                    4
+                } else {
+                    5
+                };
+                return utc_hour < 16 + offset;
+            }
+        }
+        return true;
+    }
+    match logged_at.get(..10).and_then(|d| d.parse::<Date>().ok()) {
+        Some(l) => l <= e,
+        None => true,
     }
 }
 
@@ -1272,16 +1515,18 @@ pub fn rebuild_marks(client: &mut Client, strategy_hash: &str) -> Result<Vec<Pap
         &[&strategy_hash],
     )?;
     for m in &out {
+        let exit_close = m.exit_date.as_ref().and(m.last_close);
         tx.execute(
             "INSERT INTO lab_paper_mark (strategy_hash, ref, entry_date, entry_close, exit_date,
                  exit_close, last_date, last_close, spy_return, late)
-             VALUES ($1, $2, $3::text::date, $4, $5::text::date, NULL, $6::text::date, $7, $8, $9)",
+             VALUES ($1, $2, $3::text::date, $4, $5::text::date, $6, $7::text::date, $8, $9, $10)",
             &[
                 &strategy_hash,
                 &m.reference,
                 &m.entry_date,
                 &m.entry_close,
                 &m.exit_date,
+                &exit_close,
                 &m.last_date,
                 &m.last_close,
                 &m.spy_return,
@@ -1322,16 +1567,20 @@ pub fn forward_summary(
     }
     let mut inputs = load_inputs(client, &families_of(&st), start.add_days(-30))?;
     let logged: HashMap<&str, &PaperRow> = book.iter().map(|b| (b.reference.as_str(), b)).collect();
+    // Keep non-primary families intact so `combine` strategies still see their
+    // confirming signals during forward paper-book evaluation.
     inputs.signals.retain(|s| {
-        s.family == st.family
-            && logged.get(s.reference.as_str()).is_some_and(|b| {
-                let entry = inputs
-                    .prices
-                    .get(&s.issuer_cik)
-                    .and_then(|p| p.first_after(s.known_on))
-                    .map(|i| inputs.prices[&s.issuer_cik].days[i]);
-                on_time(&b.logged_at, entry)
-            })
+        if s.family != st.family {
+            return true;
+        }
+        logged.get(s.reference.as_str()).is_some_and(|b| {
+            let entry = inputs
+                .prices
+                .get(&s.issuer_cik)
+                .and_then(|p| p.first_after(s.known_on))
+                .map(|i| inputs.prices[&s.issuer_cik].days[i]);
+            on_time(&b.logged_at, entry)
+        })
     });
     let window = oe_lab::Window { start, end };
     let months = (start.days_until(end) / 30).max(1) as usize;

@@ -100,14 +100,37 @@ pub const PIPELINE: &[Step] = &[
         writes: &["forward_prediction"],
     },
     Step {
+        cmd: "lab signals",
+        files: &[],
+        writes: &["lab_signal", "lab_pool", "lab_signal_build"],
+    },
+    Step {
+        cmd: "lab paper",
+        files: &[],
+        writes: &[
+            "lab_strategy",
+            "lab_run",
+            "lab_frozen",
+            "lab_paper",
+            "lab_paper_mark",
+        ],
+    },
+    Step {
         cmd: "db-maintain",
         files: &[],
         writes: &[],
     },
 ];
 
-fn position(cmd: &str) -> Option<usize> {
-    PIPELINE.iter().position(|s| s.cmd == cmd)
+fn position(args: &[String]) -> Option<usize> {
+    if args.len() >= 2 {
+        let two = format!("{} {}", args[0], args[1]);
+        if let Some(i) = PIPELINE.iter().position(|s| s.cmd == two) {
+            return Some(i);
+        }
+    }
+    let one = args.first().map(String::as_str).unwrap_or("");
+    PIPELINE.iter().position(|s| s.cmd == one)
 }
 
 /// Tables that do not count as inputs of the step at `index`: what later
@@ -238,14 +261,14 @@ fn connect() -> Result<oe_store::Client, String> {
 /// Runs `run(args)` unless the step's inputs are unchanged since its last
 /// successful `--if-changed` run.
 pub fn if_changed(args: &[String], run: fn(&[String]) -> Result<(), String>) -> Result<(), String> {
-    let cmd = args.first().map(String::as_str).unwrap_or("");
-    let Some(index) = position(cmd) else {
+    let Some(index) = position(args) else {
         let known: Vec<&str> = PIPELINE.iter().map(|s| s.cmd).collect();
         return Err(format!(
             "{FLAG} works with these steps only: {}",
             known.join(", ")
         ));
     };
+    let cmd = PIPELINE[index].cmd;
     let key = args.join(" ");
     let mut client = connect()?;
     oe_store::check_schema(&mut client).map_err(|e| e.to_string())?;
@@ -335,16 +358,32 @@ mod tests {
 
     #[test]
     fn a_step_ignores_what_later_steps_write_but_not_its_own_inputs() {
-        let i = position("people-index").unwrap();
+        let i = position(&["people-index".to_string()]).unwrap();
         let ex = excluded(i);
         assert!(ex.contains("event_feed"), "written later");
         assert!(ex.contains("investor"), "written later");
+        assert!(ex.contains("lab_signal"), "written later");
+        assert!(ex.contains("lab_paper"), "written later");
         assert!(
             !ex.contains("issuer_directory"),
             "written earlier: an input"
         );
         assert!(!ex.contains("people_token"), "its own output stays in");
         assert!(ex.contains("step_stamp"));
+        let lab_sig = position(&["lab".to_string(), "signals".to_string()]).unwrap();
+        let lab_ex = excluded(lab_sig);
+        assert!(
+            lab_ex.contains("lab_paper"),
+            "lab paper is downstream of lab signals"
+        );
+        assert!(
+            lab_ex.contains("lab_run"),
+            "lab backtests do not invalidate lab signals"
+        );
+        assert!(
+            !lab_ex.contains("lab_signal"),
+            "lab signals owns lab_signal"
+        );
         let last = PIPELINE.len() - 1;
         assert_eq!(excluded(last), BTreeSet::from(["step_stamp"]));
     }

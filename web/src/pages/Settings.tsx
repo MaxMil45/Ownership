@@ -14,7 +14,7 @@ export function Settings() {
           <code>.\scripts\start.ps1</code> again: it opens a fresh link.
         </p>
         <p className="sub">
-          The browser extension uses the token in <code>dataserve	oken.txt</code>.
+          The browser extension uses the token in <code>data\serve\token.txt</code>.
         </p>
       </div>
     );
@@ -25,7 +25,7 @@ export function Settings() {
       <p className="sub">
         Start the API in a terminal with{" "}
         <code>& $oe serve --allow-origin http://127.0.0.1:5173</code>. It prints a token, which is also in{" "}
-        <code>dataserve	oken.txt</code>. Paste it here. It is kept in this browser only.
+        <code>data\serve\token.txt</code>. Paste it here. It is kept in this browser only.
       </p>
       <form
         className="filters"

@@ -105,14 +105,20 @@ function listPage(title, intro, items, from) {
 async function glossaryPage() {
   const g = await import(pathToFileURL(join(ROOT, "web/src/glossary.ts")).href);
   let body = "<h1>Glossary</h1>\n<p>The words the app and these pages use, in plain language. The same notes appear in the app when you hover a dotted-underlined word, and on its Guide page.</p>\n";
+  const ids = new Set();
   for (const group of g.GROUPS) {
     const entries = g.GLOSSARY.filter((e) => e.group === group.id);
     if (!entries.length) continue;
-    body += `<h2 id="${slug(group.title)}">${escapeHtml(group.title)}</h2>\n<dl>\n`;
-    for (const e of entries) body += `<dt id="${escapeHtml(e.id)}">${escapeHtml(e.term)}</dt>\n<dd>${escapeHtml(e.long)}</dd>\n`;
+    const gid = slug(group.title);
+    ids.add(gid);
+    body += `<h2 id="${gid}">${escapeHtml(group.title)}</h2>\n<dl>\n`;
+    for (const e of entries) {
+      ids.add(e.id);
+      body += `<dt id="${escapeHtml(e.id)}">${escapeHtml(e.term)}</dt>\n<dd>${escapeHtml(e.long)}</dd>\n`;
+    }
     body += "</dl>\n";
   }
-  return { body, count: g.GLOSSARY.length };
+  return { body, count: g.GLOSSARY.length, ids };
 }
 
 export async function build(outDir) {
@@ -146,7 +152,14 @@ export async function build(outDir) {
         pendingAnchors.push([p.out, p.out, hash, p.src]);
         return target;
       }
-      const repoPath = posix.normalize(posix.join(posix.dirname(p.src), decodeURI(file))).replace(/\/$/, "");
+      let decodedFile;
+      try {
+        decodedFile = decodeURI(file);
+      } catch {
+        errors.push(`${p.src}: malformed percent-encoding in link ${target}`);
+        return null;
+      }
+      const repoPath = posix.normalize(posix.join(posix.dirname(p.src), decodedFile)).replace(/\/$/, "");
       const page = bySrc.get(repoPath);
       if (page) {
         if (hash) pendingAnchors.push([p.out, page.out, hash, p.src]);
@@ -166,7 +179,7 @@ export async function build(outDir) {
   }
 
   const glossary = await glossaryPage();
-  anchors.set("glossary.html", new Set());
+  anchors.set("glossary.html", glossary.ids);
 
   const section = (name) => rendered.filter((p) => p.section === name);
   const studyMethods = section("studies").filter((p) => !p.out.startsWith("studies/specs/"));
@@ -230,7 +243,11 @@ export async function build(outDir) {
   }
   if (errors.length) return { errors, warnings, pages: 0 };
 
-  rmSync(outDir, { recursive: true, force: true });
+  const resolvedOut = resolve(outDir);
+  if (resolvedOut === ROOT || resolvedOut === dirname(ROOT) || resolvedOut === "/" || /^[A-Za-z]:\\?$/.test(resolvedOut)) {
+    throw new Error(`refusing to remove unsafe output directory: ${resolvedOut}`);
+  }
+  rmSync(resolvedOut, { recursive: true, force: true });
   const write = (out, html) => {
     const f = join(outDir, out);
     mkdirSync(dirname(f), { recursive: true });
@@ -245,6 +262,10 @@ export async function build(outDir) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const i = process.argv.indexOf("--out");
+  if (i > 0 && !process.argv[i + 1]) {
+    console.error("error: --out requires a directory path");
+    process.exit(2);
+  }
   const outDir = resolve(i > 0 ? process.argv[i + 1] : join(ROOT, "target", "site"));
   const t = Date.now();
   const r = await build(outDir);

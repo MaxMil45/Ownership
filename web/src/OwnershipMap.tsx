@@ -488,15 +488,23 @@ export function PortfolioMap({ rows, total, hadPrev, prevName }: { rows: Portfol
     const restValue = Math.max(0, total - shown.reduce((a, e) => a + e.value, 0));
     return { shown, restValue, restCount: Math.max(0, list.length - shown.length) };
   }, [rows, total]);
-  const tiles = useMemo(
-    () =>
-      squarifyItems(
-        items.shown,
-        width,
-        H,
-      ),
-    [items, width, H],
-  );
+  const tiles = useMemo(() => {
+    const all =
+      items.restCount > 0 && items.restValue > 0
+        ? [
+            ...items.shown,
+            {
+              key: "rest",
+              name: `${count(items.restCount)} other holdings`,
+              cik: null,
+              value: items.restValue,
+              prev: 0,
+              was: true,
+            },
+          ]
+        : items.shown;
+    return squarifyItems(all, width, H);
+  }, [items, width, H]);
   const [tip, setTip] = useState<{ t: (typeof tiles)[number]; x: number; y: number } | null>(null);
   const move = (e: { value: number; prev: number; was: boolean; key: string }) => {
     if (!hadPrev || e.key === "rest") return { colour: "var(--s1)", text: null as string | null };

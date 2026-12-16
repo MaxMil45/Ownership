@@ -566,8 +566,8 @@ function Detail({ study, data }: { study: StudyView; data: StudiesResponse }) {
         only={(t) => t !== "Question"}
       />
 
-      {run && <Cases study={study} />}
-      {run && <Download id={study.id} />}
+      {run && <Cases key={`cases-${study.id}`} study={study} />}
+      {run && <Download key={`dl-${study.id}`} id={study.id} />}
 
       {method && (
         <details className="card table-view">

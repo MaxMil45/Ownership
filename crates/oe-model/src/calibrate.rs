@@ -107,12 +107,15 @@ pub const ISOTONIC_MIN_CASES: usize = 200;
 impl IsotonicCalibrator {
     pub fn fit(raw_logits: &[f64], ys: &[bool]) -> Self {
         assert_eq!(raw_logits.len(), ys.len());
-        let n = raw_logits.len();
-        let pos = ys.iter().filter(|&&y| y).count();
+        // Drop non-finite logits so sorting and tie-grouping never spin on NaN.
+        let mut order: Vec<usize> = (0..raw_logits.len())
+            .filter(|&idx| raw_logits[idx].is_finite())
+            .collect();
+        let n = order.len();
+        let pos = order.iter().filter(|&&idx| ys[idx]).count();
         if n < ISOTONIC_MIN_CASES || pos == 0 || pos == n {
             return Self::default();
         }
-        let mut order: Vec<usize> = (0..n).collect();
         order.sort_by(|&a, &b| raw_logits[a].total_cmp(&raw_logits[b]));
 
         // (sum of logits, cases, positives); ties of the logit start in one group.
@@ -186,6 +189,15 @@ impl IsotonicCalibrator {
     }
 
     pub fn apply(&self, raw_logit: f64) -> f64 {
+        if !raw_logit.is_finite() {
+            return if raw_logit.is_nan() {
+                0.5
+            } else if raw_logit.is_sign_positive() {
+                self.blocks.last().map_or(1.0, |b| b.prob)
+            } else {
+                self.blocks.first().map_or(0.0, |b| b.prob)
+            };
+        }
         let b = &self.blocks;
         let (Some(first), Some(last)) = (b.first(), b.last()) else {
             return sigmoid(raw_logit);
@@ -198,8 +210,18 @@ impl IsotonicCalibrator {
         }
         // First block whose mean logit is above z; z lies between it and the one before.
         let hi = b.partition_point(|x| x.mean_logit <= raw_logit);
+        if hi == 0 {
+            return first.prob;
+        }
+        if hi >= b.len() {
+            return last.prob;
+        }
         let (lo, up) = (&b[hi - 1], &b[hi]);
-        let t = (raw_logit - lo.mean_logit) / (up.mean_logit - lo.mean_logit);
+        let span = up.mean_logit - lo.mean_logit;
+        if !(span > 0.0 && span.is_finite()) {
+            return lo.prob;
+        }
+        let t = (raw_logit - lo.mean_logit) / span;
         lo.prob + t * (up.prob - lo.prob)
     }
 }
@@ -440,5 +462,22 @@ mod tests {
         assert!(s1 > 0.2 && s1 < s2 && s2 < 1.0);
         let n1 = normal_normal_shrink(0.5, 0.25, 0.0, 0.05);
         assert!(n1 > 0.0 && n1 < 0.15);
+    }
+
+    #[test]
+    fn isotonic_handles_nan_without_spinning_or_panicking() {
+        let mut logits = Vec::with_capacity(220);
+        let mut ys = Vec::with_capacity(220);
+        for i in 0..210 {
+            logits.push((i as f64 - 105.0) / 30.0);
+            ys.push(i >= 105);
+        }
+        logits.extend([f64::NAN, f64::INFINITY, f64::NEG_INFINITY]);
+        ys.extend([true, false, true]);
+        let cal = IsotonicCalibrator::fit(&logits, &ys);
+        assert!(!cal.blocks.is_empty());
+        assert!(cal.apply(f64::NAN).is_finite());
+        assert!((0.0..=1.0).contains(&cal.apply(f64::INFINITY)));
+        assert!((0.0..=1.0).contains(&cal.apply(f64::NEG_INFINITY)));
     }
 }

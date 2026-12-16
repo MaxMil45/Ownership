@@ -154,18 +154,22 @@ pub fn build_people_index(
     let mut all: HashMap<String, Building> = HashMap::new();
 
     for row in client.query(
-        &format!(
-            "SELECT r.owner_cik, r.owner_name, count(DISTINCT r.accession), min({EASTERN_DAY}), max({EASTERN_DAY})
-             FROM filing_owner_role r JOIN filing f USING (accession)
-             GROUP BY r.owner_cik, r.owner_name"
-        ),
+        "SELECT r.owner_cik, r.owner_name, count(DISTINCT r.accession),
+                (min(f.accepted_at) AT TIME ZONE 'America/New_York')::date::text,
+                (max(f.accepted_at) AT TIME ZONE 'America/New_York')::date::text
+         FROM filing_owner_role r JOIN filing f USING (accession)
+         GROUP BY r.owner_cik, r.owner_name",
         &[],
     )? {
         let cik: i64 = row.get(0);
         report.insiders += 1;
-        all.entry(format!("cik:{cik}"))
-            .or_default()
-            .add("insider", row.get(1), row.get(2), row.get(3), row.get(4));
+        all.entry(format!("cik:{cik}")).or_default().add(
+            "insider",
+            row.get(1),
+            row.get(2),
+            row.get(3),
+            row.get(4),
+        );
     }
 
     for row in client.query(

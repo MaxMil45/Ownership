@@ -58,8 +58,11 @@ describe("findTickers", () => {
       "GM",
     ]);
   });
-  it("ignores a lower-case or too long dollar word", () => {
-    expect(findTickers("it cost $5 or $tsla or $ABCDEFG")).toEqual([]);
+  it("ignores a lower-case, too long, or unit-shorthand dollar word", () => {
+    expect(findTickers("it cost $5 or $tsla or $ABCDEFG; Revenue ($M) EBITDA ($B) ($K) ($T)")).toEqual([]);
+  });
+  it("recognises mixed-case Nasdaq and Nyse prefixes and single-letter exchange tickers", () => {
+    expect(findTickers("Nvidia (Nasdaq: NVDA) and AT&T (NYSE: T)")).toEqual(["NVDA", "T"]);
   });
 });
 
@@ -85,6 +88,12 @@ describe("findCandidates and markPattern", () => {
 
   it("is null when nothing matched", () => {
     expect(markPattern([], [])).toBeNull();
+  });
+
+  it("sorts dot-class tickers longest first so $BRK.B is not shadowed by BRK", () => {
+    const re = markPattern([], ["BRK", "BRK.B"])!;
+    const hits = [..."Bought $BRK.B and $BRK".matchAll(re)].map((m) => m.groups?.ticker);
+    expect(hits).toEqual(["BRK.B", "BRK"]);
   });
 
   it("escapes regular-expression characters in names", () => {

@@ -427,13 +427,27 @@ pub fn replace_issuer_directory(client: &mut Client) -> Result<DirectoryCounts, 
          WHERE cik NOT IN (SELECT cik FROM issuer_directory) GROUP BY cik",
         &[],
     )?;
+    // Use a recursive loose index scan on `f13_position_issuer` instead of
+    // sequentially scanning the 50M-row `f13_position` table.
     let f13 = tx.execute(
-        "INSERT INTO issuer_directory (cik, name, source)
-         SELECT DISTINCT ON (p.issuer_cik) p.issuer_cik, p.issuer_name, 'f13'
-         FROM f13_position p
-         WHERE p.issuer_cik IS NOT NULL AND btrim(p.issuer_name) <> ''
-           AND NOT EXISTS (SELECT 1 FROM issuer_directory d WHERE d.cik = p.issuer_cik)
-         ORDER BY p.issuer_cik, p.period DESC, p.accession DESC",
+        "WITH RECURSIVE ciks(cik) AS (
+             SELECT min(issuer_cik) FROM f13_position WHERE issuer_cik IS NOT NULL
+             UNION ALL
+             SELECT (SELECT min(p.issuer_cik) FROM f13_position p WHERE p.issuer_cik > c.cik)
+             FROM ciks c WHERE c.cik IS NOT NULL
+         )
+         INSERT INTO issuer_directory (cik, name, source)
+         SELECT c.cik, latest.issuer_name, 'f13'
+         FROM ciks c
+         JOIN LATERAL (
+             SELECT p.issuer_name
+             FROM f13_position p
+             WHERE p.issuer_cik = c.cik AND btrim(p.issuer_name) <> ''
+             ORDER BY p.period DESC, p.accession DESC
+             LIMIT 1
+         ) latest ON true
+         WHERE c.cik IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM issuer_directory d WHERE d.cik = c.cik)",
         &[],
     )?;
     tx.commit()?;

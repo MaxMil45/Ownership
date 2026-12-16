@@ -28,6 +28,7 @@
   - Does not download House reports (they need your own OE_OFFICIALS_ACK) or the
     SEC's quarterly Form 3/4/5 data sets (`oe bulk-insider` when a new quarter appears).
 #>
+[CmdletBinding()]
 param(
     [string]$From,
     [switch]$ThroughToday,
@@ -44,9 +45,16 @@ function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 if (-not $env:OE_USER_AGENT) {
     $envFile = Join-Path $repo '.env'
     if (-not (Test-Path $envFile)) { throw "Set `$env:OE_USER_AGENT or create .env (see run-day.ps1)." }
-    $line = (Get-Content $envFile -Raw).Trim()
-    if ($line -notmatch '^\$env:OE_USER_AGENT\s*=\s*"[^"`$;]+"$') { throw ".env must contain exactly one line: `$env:OE_USER_AGENT = `"Your Name your.email@example.com`"" }
-    Invoke-Expression $line
+    foreach ($raw in Get-Content $envFile) {
+        $line = $raw.Trim()
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        if ($line -match '^\$env:(OE_[A-Z0-9_]+)\s*=\s*"([^"`$;]+)"$') {
+            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+        } else {
+            throw ".env lines must be `#` comments or `$env:OE_* = `"value`"` (got: $line)"
+        }
+    }
+    if (-not $env:OE_USER_AGENT) { throw ".env must set `$env:OE_USER_AGENT = `"Your Name your.email@example.com`"" }
 }
 
 # One update at a time, and not beside `oe follow` or another download: each
@@ -90,6 +98,18 @@ try {
         do { Start-Sleep 5; docker info *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalMinutes -lt 5)
     }
     docker-compose -f docker/compose.yaml up -d *> $null
+    if ($LASTEXITCODE -ne 0) { throw "docker-compose failed to start the database container" }
+    if ($Database -ne "ownership") {
+        $t = Get-Date
+        do { Start-Sleep 1; docker exec oe-postgres pg_isready -U oe -d ownership *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalSeconds -lt 60)
+        if ($LASTEXITCODE -ne 0) { throw "the database is not reachable" }
+        $exists = docker exec oe-postgres psql -U oe -d ownership -Atc "SELECT 1 FROM pg_database WHERE datname = '$Database'"
+        if ($exists -ne "1") {
+            Say "creating the database $Database"
+            docker exec oe-postgres psql -U oe -d ownership -qc "CREATE DATABASE $Database" *> $null
+            if ($LASTEXITCODE -ne 0) { throw "could not create the database $Database" }
+        }
+    }
     # Ready as soon as it answers (it was a fixed 10 s wait).
     $t = Get-Date
     do {
@@ -269,7 +289,7 @@ try {
     # picks of frozen strategies before their entry prices exist, then mark the
     # paper book. Paper and mark do nothing when nothing is frozen.
     Say "strategy lab signals and paper book"
-    & $oe lab signals --if-tested | Select-Object -Last 3
+    & $oe lab signals --if-tested --if-changed | Select-Object -Last 3
     Check-DbStep "lab signals"
     & $oe lab paper --all | Select-Object -Last 3
     Check-DbStep "lab paper"

@@ -18,7 +18,7 @@ export function niceTicks(lo: number, hi: number, n = 5): number[] {
   const first = Math.ceil(lo / step - 1e-9);
   const last = Math.floor(hi / step + 1e-9);
   for (let i = first; i <= last; i++) out.push(i === 0 ? 0 : Number((i * step).toPrecision(12)));
-  return out;
+  return out.length > 0 ? out : [lo, hi];
 }
 
 /** Decimals a percent tick needs so every tick reads exactly (2.5% needs one). */
@@ -320,7 +320,7 @@ export function YearBars({
           );
         })}
       </svg>
-      {hover !== null && (
+      {hover !== null && hover < years.length && (
         <Tip left={Math.min(Math.max(left + step * (hover + 0.5), 100), width - 100)} top={-6}>
           <div className="chart-tip-title">{years[hover]}</div>
           {series.map((s) => (
@@ -593,7 +593,9 @@ export function ForwardTimeline({
       >
         <rect x={left} y={trackY - 7} width={w} height={14} rx={7} fill="var(--wash)" stroke="var(--border)" />
         <rect x={x(end)} y={trackY - 7} width={Math.max(0, x(ready) - x(end))} height={14} className="r-closing" />
-        <rect x={left} y={trackY - 7} width={Math.max(14, x(today) - left)} height={14} rx={7} fill="var(--s1)" />
+        {x(today) > left && (
+          <rect x={left} y={trackY - 7} width={Math.max(4, x(today) - left)} height={14} rx={7} fill="var(--s1)" />
+        )}
         <line x1={x(today)} x2={x(today)} y1={trackY - 14} y2={trackY + 14} stroke="var(--text-primary)" strokeWidth={2} />
         <text className="r-label small" x={Math.min(Math.max(x(today), 60), width - 140)} y={trackY - 18} textAnchor="middle">
           Data to {dayName(today)}
@@ -700,7 +702,7 @@ export function ForwardMonths({
               {m.resolved > 0 && <path d={vbar(bx, y(0), bw, yr)} fill="var(--s1)" />}
               {waiting > 0 && (
                 <path
-                  d={vbar(bx, m.resolved > 0 ? yr - 2 : y(0), bw, yt)}
+                  d={vbar(bx, m.resolved > 0 ? Math.max(yt, yr - 2) : y(0), bw, yt)}
                   fill="var(--s2)"
                 />
               )}

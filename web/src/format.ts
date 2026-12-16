@@ -93,6 +93,20 @@ export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Today's date in US Eastern time (`YYYY-MM-DD`), matching SEC `known_on`. */
+export function todayEastern(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return today();
+  }
+}
+
 /** `n` days before `day` (`YYYY-MM-DD`), as `YYYY-MM-DD`. */
 export function daysBefore(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);

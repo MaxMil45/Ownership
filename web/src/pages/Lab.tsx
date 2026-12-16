@@ -66,8 +66,10 @@ function PickCard({ r, rank }: { r: LabRecommendation; rank: number }) {
         )}
       </header>
       <PickSpark cik={r.issuer_cik} knownOn={knownOn} />
-      {/* Picks carry only the low end of the range: it alone decides "beat random". */}
-      <Evidence lo={best.excess_lo} hi={best.excess_lo === null ? null : Math.max(best.excess_lo, 0)} />
+      <Evidence
+        lo={best.excess_lo}
+        hi={best.excess_hi ?? (best.excess_lo === null ? null : Math.max(best.excess_lo, 0))}
+      />
       <ul className="pick-why">
         {r.picks.map((p) => (
           <li key={p.hash + p.receipt}>

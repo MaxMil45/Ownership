@@ -364,19 +364,29 @@ ON CONFLICT DO NOTHING";
 /// Amendments without a link yet, oldest first, with the number of reports
 /// that could be the one amended: a reporting owner in common, same issuer,
 /// the base form (4 for a 4/A), accepted on `dateOfOriginalSubmission`
-/// (US Eastern date) and not after the amendment. "An owner in common"
-/// rather than "the same first owner": the bulk data sets do not keep the
-/// XML's owner order (3 of 200 sampled filings, all joint). "Not after"
-/// rather than "before": bulk filings of one day share one time (ADR 0008).
+/// (US Eastern date) and not after the amendment. When no report was accepted
+/// on that exact Eastern date, falls back to ±1 day (covering originals filed
+/// after the SEC's 5:30 pm / 10 pm cutoff whose stated date differs by one day),
+/// still requiring a unique match and passing `amend::compare`.
+/// "An owner in common" rather than "the same first owner": the bulk data sets
+/// do not keep the XML's owner order (3 of 200 sampled filings, all joint).
+/// "Not after" rather than "before": bulk filings of one day share one time (ADR 0008).
 const UNLINKED_AMENDMENTS: &str = "
-SELECT a.accession, a.accepted_at::text, count(o.accession), min(o.accession)
+SELECT a.accession, a.accepted_at::text,
+       CASE WHEN count(o.accession) FILTER (WHERE (o.accepted_at AT TIME ZONE 'America/New_York')::date = ao.date_of_original_submission) > 0
+            THEN count(o.accession) FILTER (WHERE (o.accepted_at AT TIME ZONE 'America/New_York')::date = ao.date_of_original_submission)
+            ELSE count(o.accession) END,
+       CASE WHEN count(o.accession) FILTER (WHERE (o.accepted_at AT TIME ZONE 'America/New_York')::date = ao.date_of_original_submission) > 0
+            THEN min(o.accession) FILTER (WHERE (o.accepted_at AT TIME ZONE 'America/New_York')::date = ao.date_of_original_submission)
+            ELSE min(o.accession) END
 FROM filing a
 JOIN ownership_filing ao ON ao.accession = a.accession
 LEFT JOIN amendment_link l ON l.amendment_accession = a.accession
 LEFT JOIN (filing o JOIN ownership_filing oo ON oo.accession = o.accession)
        ON oo.issuer_cik = ao.issuer_cik
       AND o.form_type = left(a.form_type, length(a.form_type) - 2)
-      AND (o.accepted_at AT TIME ZONE 'America/New_York')::date = ao.date_of_original_submission
+      AND (o.accepted_at AT TIME ZONE 'America/New_York')::date
+          BETWEEN ao.date_of_original_submission - 1 AND ao.date_of_original_submission + 1
       AND o.accepted_at <= a.accepted_at
       AND o.accession <> a.accession
       AND EXISTS (SELECT 1 FROM filing_owner fa

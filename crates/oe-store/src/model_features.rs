@@ -1485,6 +1485,19 @@ pub fn extract_frozen_model_dataset(
     up_to: Option<&str>,
     include_lockbox_and_later: bool,
 ) -> Result<FrozenDataset, StoreError> {
+    extract_frozen_model_dataset_since(client, def, up_to, include_lockbox_and_later, None)
+}
+
+/// Like [`extract_frozen_model_dataset`], but when `cases_since` is set and the
+/// ledger has not yet reached `cases_since`, returns immediately without
+/// scanning historical filings across the database.
+pub fn extract_frozen_model_dataset_since(
+    client: &mut Client,
+    def: &'static FrozenModelDef,
+    up_to: Option<&str>,
+    include_lockbox_and_later: bool,
+    cases_since: Option<&str>,
+) -> Result<FrozenDataset, StoreError> {
     check_schema(client)?;
     let ledger_end: String = match up_to {
         Some(d) => d.to_string(),
@@ -1495,6 +1508,15 @@ pub fn extract_frozen_model_dataset(
             )?
             .get(0),
     };
+    if let Some(since) = cases_since {
+        if ledger_end.as_str() < since {
+            return Ok(FrozenDataset {
+                def,
+                ledger_date: ledger_end,
+                rows: Vec::new(),
+            });
+        }
+    }
     let raw = match def.target {
         Round2Target::NextBuyer => {
             extract_next_buyer_r2(client, &ledger_end, include_lockbox_and_later, false)?

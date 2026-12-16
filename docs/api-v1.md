@@ -19,13 +19,13 @@ This document specifies every `/v1` endpoint, query parameter, request body, res
   2. Cookie `oe_session=<64-hex>` set by `GET /login?code=<32-hex>`, accepted **only** on same-origin requests (never from extensions or cross-origin dev servers; a request whose `Sec-Fetch-Site` is `same-site` or `cross-site` does not count the cookie either). A repeated `Host`, `Origin`, `Authorization`, `Cookie`, `Content-Length`, `Content-Type` or `Sec-Fetch-Site` header is `400`; the whole request must arrive within 15 seconds.
 - **Limits:**
   - Request headers: max `16384` bytes (`400` if exceeded).
-  - Request body: max `4096` bytes (`413` if exceeded). Chunked `Transfer-Encoding` is rejected with `400`; send `Content-Length`.
+  - Request body: max `4096` bytes (`65536` bytes for `POST /v1/match`; `413` if exceeded). Chunked `Transfer-Encoding` is rejected with `400`; send `Content-Length`.
   - Static web-app files: max `25 MiB`.
 - **Standard response headers:**
   - `X-Content-Type-Options: nosniff`
   - `Cache-Control: no-store` (except immutable `/assets/*` static web-app files)
   - `Content-Encoding: gzip` and `Vary: Accept-Encoding` on `200` JSON, CSV, HTML, JS, CSS, or SVG responses of at least `1024` bytes when `Accept-Encoding` permits `gzip` (respecting `q=0`).
-- **In-memory cache:** Whole-ledger and slow endpoints noted below are cached in memory for 10 minutes (up to 64 entries).
+- **In-memory cache:** Whole-ledger and slow endpoints noted below are cached in memory for 10 minutes (up to 256 entries / 64 MiB).
 - **Privacy:** Server logs record only UTC timestamp, HTTP method, path (truncated to 40 chars), status code, and elapsed milliseconds. Query strings, headers, tokens, and `POST /v1/lookup` and `POST /v1/match` bodies are never logged.
 
 ## Errors and Status Codes
@@ -243,7 +243,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 
 ### `GET /v1/prices`
 
-- **Auth:** Required.
+- **Auth:** Required. **Cached:** 10 minutes per `cik`.
 - **Query parameters:** `cik` (required, positive integer; `400` otherwise).
 - **Response (`200`):**
   - When a verified series exists: `{"symbol": string, "source": "stooq", "adjusted": true, "days": [date, close][]}`.
@@ -259,7 +259,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 
 ### `GET /v1/holdings/company`
 
-- **Auth:** Required.
+- **Auth:** Required. **Cached:** 10 minutes per `(cik, period, limit)`.
 - **Query parameters:** `cik` (required, positive integer), optional `period` (`YYYY-MM-DD`), optional `limit` (`1..=500`, default `100`).
 - **Response (`200`):**
   - `{"holders": {cik, period, prev_period, count, shares, value_usd, new_holders, sold_out, left_out, outstanding: {shares, as_of, concept, receipt}|null, history: {period, holders, shares, value_usd, outstanding}[], rows: {cik, name, shares, value_usd, prev_shares, filed_on, has_members, receipt}[]}}`
@@ -296,7 +296,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 
 ### `GET /v1/holders`
 
-- **Auth:** Required.
+- **Auth:** Required. **Cached:** 10 minutes per `(cik, limit)`.
 - **Query parameters:** `cik` (required, positive integer company CIK), optional `limit` (`1..=100`, default `30`).
 - **Response (`200`):**
   - `{"holders": {cik, period, outstanding: {shares, as_of}|null, total_lines, managers_13f, stakes_listed, stakes_exited, insiders_listed, rows: {name, ciks, linked_by, roles, shares, sources: {kind, as_of, filed_on, shares, percent, detail, receipt}[]}[]}}`
@@ -455,7 +455,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 
 - **Auth:** Required.
 - **Query parameters:** `as_of` (optional `YYYY-MM-DD`; default the last price day; `400` otherwise); `scope` (optional: `frozen` (default) = frozen strategies only, `tested` = today's picks of every backtested strategy that is not retired; `400` otherwise).
-- **Response (`200`):** `{as_of, price_end, price_age_days, stale, heading, sentence, frozen_strategies, trials, holdout_looks, rows: {issuer_cik, name, ticker, best_tier, serious, picks: {strategy, hash, tier, family, known_on, receipt, rank_value, last_close, change_since_entry, excess_lo, excess_mean, deflated_sharpe, from_holdout, forward, frozen}[], evidence[], against: {severity, text}[]}[], caveats[]}`. With `scope=frozen` only frozen strategies above tier T0 feed the list; `frozen` on a pick says whether its strategy is paper trading. It is a reading of past filings, not advice.
+- **Response (`200`):** `{as_of, price_end, price_age_days, stale, heading, sentence, frozen_strategies, trials, holdout_looks, rows: {issuer_cik, name, ticker, best_tier, serious, picks: {strategy, hash, tier, family, known_on, receipt, rank_value, last_close, change_since_entry, excess_lo, excess_mean, excess_hi, deflated_sharpe, from_holdout, forward, frozen}[], evidence[], against: {severity, text}[]}[], caveats[]}`. With `scope=frozen` only frozen strategies above tier T0 feed the list; `frozen` on a pick says whether its strategy is paper trading. It is a reading of past filings, not advice.
 - **Errors:** `409` with the lab's reason when it refuses (for example no prices).
 
 ---

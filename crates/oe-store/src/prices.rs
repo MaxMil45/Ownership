@@ -420,7 +420,7 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
                  WHERE p.symbol = ips.symbol AND p.day <= fp.period AND p.day >= fp.period - 7
                  ORDER BY p.day DESC LIMIT 1
              ) p ON p.close > 0
-             WHERE ips.status IN ('ok', 'mismatch')
+             WHERE ips.status IN ('ok', 'mismatch', 'unchecked')
                AND fp.median_price > 0
          )
          SELECT issuer_cik, symbol, status, end_day, day, ratio, source FROM f4
@@ -450,13 +450,23 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
         entry.3.push((day, ratio, src_ref));
     }
 
-    let mut promoted: Vec<i64> = Vec::new();
+    let mut promoted_ok: Vec<i64> = Vec::new();
+    let mut promoted_adj: Vec<i64> = Vec::new();
     {
         let mut w = tx.copy_in(
             "COPY price_adjustment (issuer_cik, symbol, from_day, to_day, factor, source) FROM STDIN",
         )?;
         let mut buf = String::new();
         for (cik, (sym, status, end_day, obs)) in &by_issuer {
+            // Unchecked companies have no priced Form 4 P/S trades; require at
+            // least 2 distinct 13F quarters before trusting a price series.
+            if status == "unchecked" {
+                let distinct_days: std::collections::HashSet<Date> =
+                    obs.iter().map(|(d, _, _)| *d).collect();
+                if distinct_days.len() < 2 {
+                    continue;
+                }
+            }
             if let Some(segs) = segment_price_ratios(obs, *end_day) {
                 for seg in &segs {
                     buf.push_str(&format!(
@@ -469,7 +479,30 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
                     ));
                 }
                 if status == "mismatch" {
-                    promoted.push(*cik);
+                    promoted_adj.push(*cik);
+                } else if status == "unchecked" {
+                    // Single unsplit segment near 1.0 whose age-adjusted scores
+                    // pass the same threshold as Form 4 promotes to `ok`; clean
+                    // split-adjusted 13F series promote to `ok_adjusted`.
+                    let mut scores: Vec<f64> = obs
+                        .iter()
+                        .filter(|(_, r, _)| r.is_finite() && *r > 0.0)
+                        .map(|(d, r, _)| {
+                            let years = d.days_until(*end_day).max(0) as f64 / 365.25;
+                            let allow = MAX_MEDIAN_GAP + GAP_PER_YEAR * years;
+                            (1.0 / r - 1.0).abs() / allow
+                        })
+                        .collect();
+                    let direct_ok = segs.len() == 1
+                        && (segs[0].factor - 1.0).abs() <= 0.35
+                        && ((scores.len() >= 3 && median_f64(&mut scores) <= 1.0)
+                            || (scores.len() == 2
+                                && scores.iter().copied().fold(0.0_f64, f64::max) <= 0.5));
+                    if direct_ok {
+                        promoted_ok.push(*cik);
+                    } else {
+                        promoted_adj.push(*cik);
+                    }
                 }
             }
         }
@@ -479,10 +512,16 @@ pub fn check_series(client: &mut Client) -> Result<CheckReport, StoreError> {
         w.finish()?;
     }
 
-    if !promoted.is_empty() {
+    if !promoted_ok.is_empty() {
+        tx.execute(
+            "UPDATE issuer_price_series SET status = 'ok' WHERE issuer_cik = ANY($1)",
+            &[&promoted_ok],
+        )?;
+    }
+    if !promoted_adj.is_empty() {
         tx.execute(
             "UPDATE issuer_price_series SET status = 'ok_adjusted' WHERE issuer_cik = ANY($1)",
-            &[&promoted],
+            &[&promoted_adj],
         )?;
     }
 

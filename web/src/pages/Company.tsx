@@ -409,7 +409,7 @@ export function Company({ route }: { route: Route }) {
                         {c.insiders.map((i) => (
                           <tr key={i.owner_cik}>
                             <td>
-                              <a href={hashFor("/lookup", { name: i.name })}>{i.name}</a>{" "}
+                              <a href={hashFor("/lookup", { id: `cik:${i.owner_cik}` })}>{i.name}</a>{" "}
                               <a
                                 className="muted"
                                 href={hashFor("/company", { cik: String(cik), owner: String(i.owner_cik) })}

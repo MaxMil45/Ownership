@@ -22,7 +22,7 @@ document.getElementById("form")?.addEventListener("submit", async (e) => {
   const b = checkBaseUrl(base.value);
   if ("error" in b) return say(b.error, true);
   const t = checkToken(token.value);
-  if (!t) return say("The token is 64 letters and digits: the contents of data\serve\token.txt.", true);
+  if (!t) return say("The token is 64 letters and digits: the contents of data\\serve\\token.txt.", true);
   const settings = { baseUrl: b.ok, token: t };
   say("Checking…");
   try {
@@ -91,9 +91,18 @@ siteForm.addEventListener("submit", async (e) => {
   // The browser shows its own permission prompt for exactly this site.
   const granted = await chrome.permissions.request({ origins: [p.pattern] });
   if (!granted) return siteSay("Not added: the browser permission was not given.", true);
-  await chrome.scripting.registerContentScripts([
-    { id: scriptId(p.host), js: ["scan.js"], matches: [p.pattern], runAt: "document_idle", persistAcrossSessions: true },
-  ]);
+  try {
+    try {
+      await chrome.scripting.unregisterContentScripts({ ids: [scriptId(p.host)] });
+    } catch {
+      // Not previously registered.
+    }
+    await chrome.scripting.registerContentScripts([
+      { id: scriptId(p.host), js: ["scan.js"], matches: [p.pattern], runAt: "document_idle", persistAcrossSessions: true },
+    ]);
+  } catch (err) {
+    return siteSay(`Could not register scanner for ${p.host}: ${err instanceof Error ? err.message : String(err)}`, true);
+  }
   await chrome.storage.local.set({ autoSites: [...known, p.host] });
   siteInput.value = "";
   siteSay(`${p.host} added: names are marked when its pages load.`);

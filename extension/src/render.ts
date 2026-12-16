@@ -187,23 +187,36 @@ function stakeButton(cik: number): HTMLElement {
   return b;
 }
 
+let searchSeq = 0;
+
 /** Searches people and companies at once and fills `out`. */
 export async function search(q: string, out: HTMLElement): Promise<void> {
+  const seq = ++searchSeq;
   const errorBox = h("div", { class: "error", hidden: "" });
   const onError = (m: string) => {
     errorBox.textContent = m;
     errorBox.hidden = false;
   };
   out.replaceChildren(h("div", { class: "muted" }, `Searching for “${q}”…`));
-  const [companies, people] = await Promise.allSettled([findCompanies(q), lookup(q)]);
+  // `/v1/companies` caps queries at 100 chars; skip it for longer selections so
+  // `/v1/lookup` (which allows 200 chars) still succeeds cleanly.
+  const companyReq = q.length <= 100 ? findCompanies(q) : Promise.resolve({ companies: [] });
+  const [companies, people] = await Promise.allSettled([companyReq, lookup(q)]);
+  if (seq !== searchSeq) return;
   const parts: Child[] = [errorBox];
 
-  const failed = [companies, people].find((r) => r.status === "rejected");
-  if (failed && failed.status === "rejected") {
+  if (companies.status === "rejected" && people.status === "rejected") {
+    const err = people.reason ?? companies.reason;
     out.replaceChildren(
-      h("div", { class: "error" }, failed.reason instanceof Error ? failed.reason.message : String(failed.reason)),
+      h("div", { class: "error" }, err instanceof Error ? err.message : String(err)),
     );
     return;
+  }
+  if (companies.status === "rejected") {
+    onError(companies.reason instanceof Error ? companies.reason.message : String(companies.reason));
+  }
+  if (people.status === "rejected") {
+    onError(people.reason instanceof Error ? people.reason.message : String(people.reason));
   }
   const ticker = asTicker(q);
   let list = companies.status === "fulfilled" ? companies.value.companies : [];

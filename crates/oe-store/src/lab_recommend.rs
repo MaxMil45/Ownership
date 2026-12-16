@@ -3,9 +3,7 @@
 //! row with the evidence for and against it. Local and personal (ADR 0018).
 
 use crate::db::check_schema;
-use crate::lab::{
-    evidence_of, families_of, forward_summary, frozen_strategies, latest_run, price_end, LabError,
-};
+use crate::lab::{families_of, forward_summary, frozen_strategies, price_end, LabError};
 use crate::prices::outcome_summary;
 use crate::study_read::latest_run as study_run;
 use oe_core::date::Date;
@@ -33,14 +31,19 @@ pub struct PickBy {
     pub rank_value: f64,
     pub last_close: f64,
     pub change_since_entry: Option<f64>,
-    /// Lower and mean end of the excess vs placebo (holdout if looked at, else development).
+    /// Lower, mean, and upper end of the excess vs placebo (holdout if looked at, else development).
     pub excess_lo: Option<f64>,
     pub excess_mean: Option<f64>,
+    pub excess_hi: Option<f64>,
     pub deflated_sharpe: Option<f64>,
     pub from_holdout: bool,
     pub forward: Option<String>,
     /// Frozen (paper trading) rather than only backtested.
     pub frozen: bool,
+    /// Size band at signal time (`method.v1.md` §6 small-cap flag).
+    pub small_band: bool,
+    /// Strategy's unpriceable share (`method.v1.md` §6 >20% flag).
+    pub unpriceable_share: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -252,14 +255,16 @@ fn against(client: &mut Client, cik: i64, as_of: Date) -> Result<Vec<Flag>, LabE
             ),
         });
     }
-    // Schedule 13D/G filers reporting under 5% in the last 180 days.
+    // Schedule 13D/G filers reporting under 5% in the last 180 days (by SEC
+    // acceptance date in US Eastern, never event_date, to stay point-in-time).
     let under5: i64 = client
         .query_one(
             "SELECT count(DISTINCT p.name) FROM schedule13_filing f
+             JOIN filing fl USING (accession)
              JOIN schedule13_person p USING (accession)
              WHERE f.issuer_cik = $1 AND p.percent_of_class < 5
-               AND coalesce(f.event_date, f.signature_date) > $2::text::date
-               AND coalesce(f.event_date, f.signature_date) <= $3::text::date",
+               AND (fl.accepted_at AT TIME ZONE 'America/New_York')::date > $2::text::date
+               AND (fl.accepted_at AT TIME ZONE 'America/New_York')::date <= $3::text::date",
             &[&cik, &from, &to],
         )?
         .get(0);
@@ -324,18 +329,18 @@ pub fn recommendations_in(
     let as_of = as_of.unwrap_or(end);
     let age = end.days_until(today);
     let stale = age > STALE_AFTER_DAYS;
-    let frozen_hashes: Vec<String> = frozen_strategies(client)?
+    let overviews = crate::lab::list_strategy_overviews(client)?;
+    let frozen_set: std::collections::HashSet<String> = frozen_strategies(client)?
         .into_iter()
         .map(|f| f.strategy_hash)
         .collect();
-    let hashes: Vec<String> = match scope {
-        Scope::Frozen => frozen_hashes.clone(),
-        Scope::Tested => crate::lab::list_strategies(client)?
-            .into_iter()
-            .filter(|s| s.dev_runs > 0)
-            .map(|s| s.hash)
-            .collect(),
-    };
+    let selected_overviews: Vec<_> = overviews
+        .into_iter()
+        .filter(|ov| match scope {
+            Scope::Frozen => frozen_set.contains(&ov.row.hash),
+            Scope::Tested => ov.row.dev_runs > 0,
+        })
+        .collect();
     let mut any_edge = false;
     let trials = crate::lab::trial_count(client)?;
     let (looks, _) = crate::lab::holdout_looks(client, "")?;
@@ -344,12 +349,10 @@ pub fn recommendations_in(
     let mut by_issuer: BTreeMap<i64, Vec<PickBy>> = BTreeMap::new();
     let mut families: Vec<String> = Vec::new();
     let mut considered = 0usize;
-    for hash in &hashes {
-        let Some(row) = crate::lab::find_strategy(client, hash)? else {
-            continue;
-        };
-        let st = Strategy::from_json(&row.json).map_err(|e| LabError::Refused(e.to_string()))?;
-        let tier = crate::lab::tier_of(client, hash)?;
+    for ov in &selected_overviews {
+        let hash = &ov.row.hash;
+        let st = Strategy::from_json(&ov.row.json).map_err(|e| LabError::Refused(e.to_string()))?;
+        let tier = crate::lab::tier_from_overview(client, ov)?;
         if tier_rank(tier) == 0 {
             continue; // retired or untested: never feeds the list
         }
@@ -361,25 +364,30 @@ pub fn recommendations_in(
             as_of,
         )?;
         let (picks, _) = oe_lab::candidates(&inputs, &st, as_of, CANDIDATE_LAG_DAYS);
-        let hold = latest_run(client, hash, true)?;
-        let dev = latest_run(client, hash, false)?;
-        let (ev, from_holdout) = match (&hold, &dev) {
-            (Some(h), _) => (evidence_of(&h.result), true),
-            (None, Some(d)) => (evidence_of(&d.result), false),
+        let (run_sum, from_holdout) = match (&ov.holdout, &ov.dev) {
+            (Some(h), _) => (Some(h), true),
+            (None, Some(d)) => (Some(d), false),
             _ => (None, false),
         };
+        let ev = run_sum.and_then(crate::lab::DevRunSummary::to_evidence);
+        let excess_hi = run_sum.and_then(|s| s.excess_hi);
         if ev.is_some_and(|e| e.excess_placebo_lo > 0.0) {
             any_edge = true;
         }
-        let forward = forward_summary(client, hash)?.map(|(fw, _)| {
-            format!(
-                "{:.0} months of forward paper trading, {} closed positions, excess vs placebo {} [{}, …]",
-                fw.months,
-                fw.closed_positions,
-                pct(fw.excess_placebo_mean),
-                pct(fw.excess_placebo_lo)
-            )
-        });
+        let is_frozen = frozen_set.contains(hash);
+        let forward = if is_frozen {
+            forward_summary(client, hash)?.map(|(fw, _)| {
+                format!(
+                    "{:.0} months of forward paper trading, {} closed positions, excess vs placebo {} [{}, …]",
+                    fw.months,
+                    fw.closed_positions,
+                    pct(fw.excess_placebo_mean),
+                    pct(fw.excess_placebo_lo)
+                )
+            })
+        } else {
+            None
+        };
         if !families.contains(&st.family) {
             families.push(st.family.clone());
         }
@@ -402,10 +410,13 @@ pub fn recommendations_in(
                 change_since_entry: c.change_since_entry,
                 excess_lo: ev.map(|e| e.excess_placebo_lo),
                 excess_mean: ev.map(|e| e.excess_placebo_mean),
+                excess_hi,
                 deflated_sharpe: ev.map(|e| e.deflated_sharpe),
                 from_holdout,
                 forward: forward.clone(),
-                frozen: frozen_hashes.contains(hash),
+                frozen: is_frozen,
+                small_band: c.band == oe_lab::data::SizeBand::Small,
+                unpriceable_share: ev.map(|e| e.unpriceable_share),
             });
         }
     }
@@ -431,19 +442,46 @@ pub fn recommendations_in(
                 }
             }
         }
-        let flags = against(client, cik, as_of)?;
+        let mut flags = against(client, cik, as_of)?;
+        // Method §6 required flags: small size band & unpriceable share > 20%.
+        if picks.iter().any(|p| p.small_band) {
+            flags.push(Flag {
+                severity: "info",
+                text: "small size band (higher trading costs and volatility)".into(),
+            });
+        }
+        let worst_unpriceable = picks
+            .iter()
+            .filter_map(|p| p.unpriceable_share)
+            .fold(0.0_f64, f64::max);
+        if worst_unpriceable > 0.20 {
+            flags.push(Flag {
+                severity: "warn",
+                text: format!(
+                    "{:.0}% of this strategy's historical signals had no usable price series (above the 20% caution bar)",
+                    worst_unpriceable * 100.0
+                ),
+            });
+        }
         let name_row = client.query_opt(
-            // OFFSET 0 keeps the planner on the issuer index: walking the
-            // accession key backwards took ~0.6 s for a company with few filings.
-            "SELECT issuer_name, ticker
-             FROM (SELECT issuer_name, ticker, accession FROM ownership_issuer
-                   WHERE issuer_cik = $1 OFFSET 0) o
-             ORDER BY accession DESC LIMIT 1",
+            "SELECT name, ticker FROM issuer_directory WHERE cik = $1",
             &[&cik],
         )?;
         let (name, ticker) = match name_row {
             Some(r) => (Some(r.get::<_, String>(0)), r.get::<_, Option<String>>(1)),
-            None => (None, None),
+            None => {
+                let fallback = client.query_opt(
+                    "SELECT issuer_name, ticker
+                     FROM (SELECT issuer_name, ticker, accession FROM ownership_issuer
+                           WHERE issuer_cik = $1 OFFSET 0) o
+                     ORDER BY accession DESC LIMIT 1",
+                    &[&cik],
+                )?;
+                match fallback {
+                    Some(r) => (Some(r.get::<_, String>(0)), r.get::<_, Option<String>>(1)),
+                    None => (None, None),
+                }
+            }
         };
         let serious = flags.iter().any(|f| f.severity == "serious");
         rows.push(Recommendation {

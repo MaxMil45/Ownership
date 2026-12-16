@@ -287,30 +287,45 @@ fn rank_value(st: &Strategy, s: &SignalRow) -> f64 {
 }
 
 /// Does the signal satisfy the strategy's `combine` rule?
-fn combine_ok(st: &Strategy, s: &SignalRow, index: &HashMap<i64, Vec<(Date, &str)>>) -> bool {
+/// Excludes `s` itself, requires every family in `require_families` to appear
+/// at least once inside `(known_on - within_days, known_on]`, and requires the
+/// total count of matching signals across `require_families` to be >= `min_count`.
+pub(crate) fn combine_ok(
+    st: &Strategy,
+    s: &SignalRow,
+    index: &HashMap<i64, Vec<(Date, &str, &str)>>,
+) -> bool {
     let Some(c) = &st.combine else { return true };
     let from = s.known_on.add_days(-(c.within_days as i32));
-    let n = index.get(&s.issuer_cik).map_or(0, |rows| {
-        rows.iter()
-            .filter(|(d, fam)| {
-                *d > from && *d <= s.known_on && c.require_families.iter().any(|f| f == fam)
-            })
-            .count()
-    });
-    n >= c.min_count as usize
+    let Some(rows) = index.get(&s.issuer_cik) else {
+        return false;
+    };
+    let mut total = 0usize;
+    let mut seen_fams = vec![false; c.require_families.len()];
+    for &(d, fam, reference) in rows {
+        if d <= from || d > s.known_on || (fam == s.family && reference == s.reference) {
+            continue;
+        }
+        if let Some(pos) = c.require_families.iter().position(|f| f == fam) {
+            seen_fams[pos] = true;
+            total += 1;
+        }
+    }
+    seen_fams.iter().all(|&ok| ok) && total >= c.min_count as usize
 }
 
 /// All trades the strategy would make from its signals in the window, with
 /// every exclusion counted.
 pub fn select_trades(inputs: &Inputs, st: &Strategy, w: &Window) -> (Vec<Trade>, Counts) {
     let mut counts = Counts::default();
-    let mut index: HashMap<i64, Vec<(Date, &str)>> = HashMap::new();
+    let mut index: HashMap<i64, Vec<(Date, &str, &str)>> = HashMap::new();
     if st.combine.is_some() {
         for s in &inputs.signals {
-            index
-                .entry(s.issuer_cik)
-                .or_default()
-                .push((s.known_on, s.family.as_str()));
+            index.entry(s.issuer_cik).or_default().push((
+                s.known_on,
+                s.family.as_str(),
+                s.reference.as_str(),
+            ));
         }
     }
     let mut trades = Vec::new();
@@ -323,11 +338,11 @@ pub fn select_trades(inputs: &Inputs, st: &Strategy, w: &Window) -> (Vec<Trade>,
         if !st.selects(s) {
             continue;
         }
-        counts.year(y).selected += 1;
         if !combine_ok(st, s, &index) {
             counts.year(y).combined_out += 1;
             continue;
         }
+        counts.year(y).selected += 1;
         let who = Who {
             issuer: s.issuer_cik,
             known_on: s.known_on,
@@ -560,13 +575,15 @@ pub fn period_returns<K: Ord + Copy>(
     for i in 0..dates.len() {
         let k = key(dates[i]);
         if k != cur {
-            out.push((cur, last / prev - 1.0));
+            let ret = if prev > 0.0 { last / prev - 1.0 } else { 0.0 };
+            out.push((cur, ret));
             prev = last;
             cur = k;
         }
         last = values[i];
     }
-    out.push((cur, last / prev - 1.0));
+    let ret = if prev > 0.0 { last / prev - 1.0 } else { 0.0 };
+    out.push((cur, ret));
     out
 }
 
@@ -820,5 +837,55 @@ pub(crate) mod tests {
         assert!((m[1].1 - (99.0 / 110.0 - 1.0)).abs() < 1e-12);
         let total: f64 = m.iter().map(|x| 1.0 + x.1).product();
         assert!((total - 1.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn period_returns_survives_zero_equity_without_nan() {
+        let dates: Vec<Date> = ["2020-01-02", "2020-01-31", "2020-02-28"]
+            .iter()
+            .map(|s| d(s))
+            .collect();
+        let v = [100.0, 0.0, 0.0];
+        let m = period_returns(&dates, &v, month_key);
+        assert_eq!(m.len(), 2);
+        assert!((m[0].1 - (-1.0)).abs() < 1e-12);
+        assert!(m[1].1.is_finite());
+    }
+
+    #[test]
+    fn combine_requires_all_families_excludes_self_and_does_not_inflate_selected() {
+        let mut inputs = Inputs::default();
+        inputs.spy = flat_spy(60);
+        inputs.prices.insert(1, series("2020-01-01", &[10.0; 60]));
+        inputs.prices.insert(2, series("2020-01-01", &[10.0; 60]));
+        let mut s1 = signal(1, "2020-01-03", "large");
+        s1.reference = "p1".into();
+        let mut s2 = signal(2, "2020-01-03", "large");
+        s2.reference = "p2".into();
+        let mut aux_a = signal(2, "2020-01-02", "large");
+        aux_a.family = "activist.new_13d".into();
+        aux_a.reference = "a2".into();
+        let mut aux_b = signal(2, "2020-01-01", "large");
+        aux_b.family = "f13.new_position".into();
+        aux_b.reference = "b2".into();
+        inputs.signals = vec![s1, s2, aux_a, aux_b];
+
+        let mut st = strategy(5, 5);
+        st.combine = Some(crate::strategy::Combine {
+            require_families: vec!["activist.new_13d".into(), "f13.new_position".into()],
+            within_days: 10,
+            min_count: 2,
+        });
+        let w = Window {
+            start: d("2020-01-01"),
+            end: d("2020-02-20"),
+        };
+        let (trades, counts) = select_trades(&inputs, &st, &w);
+        assert_eq!(trades.len(), 1);
+        assert_eq!(trades[0].issuer, 2);
+        let t = counts.total();
+        assert_eq!(t.signals, 2);
+        assert_eq!(t.combined_out, 1);
+        assert_eq!(t.selected, 1);
     }
 }

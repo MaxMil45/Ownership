@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCompanyAsOf, type AsOfResponse, type AsOfRow, type Receipt } from "./api";
 import { changeLines, codeLabel, lateText, ownerText, summary } from "./asOfText";
-import { count, today } from "./format";
+import { count, todayEastern } from "./format";
 import { Loaded, ReceiptLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
 
@@ -264,7 +264,7 @@ export function AsOfPanel({
   const [draft, setDraft] = useState(date ?? "");
   useEffect(() => setDraft(date ?? ""), [date]);
   const state = useAsync((s) => (date ? getCompanyAsOf(cik, date, s) : Promise.resolve(null)), [cik, date]);
-  const max = today();
+  const max = todayEastern();
   return (
     <div className="card" id="then-vs-now">
       <h2>

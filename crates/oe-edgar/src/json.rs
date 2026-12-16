@@ -222,13 +222,17 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.src[start..self.pos]
-            .parse::<f64>()
-            .map(Json::Number)
-            .map_err(|_| JsonError {
+        let n: f64 = self.src[start..self.pos].parse().map_err(|_| JsonError {
+            offset: start,
+            message: "invalid number".into(),
+        })?;
+        if !n.is_finite() {
+            return Err(JsonError {
                 offset: start,
-                message: "invalid number".into(),
-            })
+                message: "number out of range".into(),
+            });
+        }
+        Ok(Json::Number(n))
     }
 
     fn hex4(&mut self) -> Result<u32, JsonError> {
@@ -339,6 +343,8 @@ mod tests {
             "\"\\ud800\"",
             "1 2",
             "\"a\nb\"",
+            "1e999",
+            "-1e999",
         ] {
             assert!(parse(bad).is_err(), "should reject {bad:?}");
         }
