@@ -182,6 +182,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0041_step_stamp.sql"),
     ),
     ("0042_lab", include_str!("../../../migrations/0042_lab.sql")),
+    (
+        "0043_price_raw_close_index",
+        include_str!("../../../migrations/0043_price_raw_close_index.sql"),
+    ),
 ];
 
 #[derive(Debug)]
