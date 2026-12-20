@@ -1,6 +1,6 @@
 # ADR 0019: Form D, private raises and their related persons
 
-**Status:** proposed (2026-12-20). Roadmap Phase 3, `docs/plans/show-more.md` row 3.
+**Status:** accepted (2026-12-20). Roadmap Phase 3, `docs/plans/show-more.md` row 3.
 
 ## Context
 
@@ -83,3 +83,23 @@ of three filings against their SEC pages.
   on the filing, and we store no address or phone. The related persons come from the filing as
   written and are linked only on exact name evidence.
 - The `fd:` identities need the corrections and review code to accept a third prefix.
+
+## Addendum (2026-12-20): what was measured
+
+- **Time.** Last four quarters (2025q4 to 2026q3): 6.4 s in all (1 s download, about 1 s read and load per
+  quarter, 3.5 to 3.8 MB each). All 75 data sets (2008q1 to 2026q3): 98 s with downloads under the shared
+  rate limiter, 716,003 + 62,963 filings. A repeat run writes nothing (0.3 s a set to read and skip).
+- **Rows.** 778,966 filings (478,216 Form D, 300,750 D/A, 483,090 distinct SEC file numbers), 2,987,521
+  related persons, filings from 2008-01-02 to 2026-09-30; no test filing and no unreadable filing in any set.
+  The two date formats seen (`30-SEP-2026`, `2008-01-02 06:01:00`) are both read. Quirk kept as filed: the
+  single 2008q1 filing carries a 2009 accession number.
+- **Registry (`registry.form_d_related@1`).** Of the 2.99 M related-person rows only the 165,840 at issuers that
+  also file Forms 3/4/5 (4,866 companies; 73,455 distinct issuer-and-name pairs) can match. Result: 22,036
+  `fd:` identities tied to an insider (tier B, all exact name tokens at one issuer, e.g. Elon Musk as officer
+  of Tesla's 2018 offering and of SpaceX's 2022 offerings), 27 ambiguous names for review, 47,027 matched no
+  owner. The drift guard stayed green (tier B 37,636 to 59,672, under the 3x limit); registry build 31 s.
+- **Spot-checks against the filings** (primary document of the SEC filing, 2026-12-20): Tesla 0001288257-18-000026
+  (offering and sold $19,999,931, 1 investor, first sale 2018-11-08, 14 related persons: 9 directors, 6 officers,
+  1 promoter), LH Private Consumer Credit 0000905148-26-001231 (D/A, offering "Indefinite", sold $5,700,000,
+  2 investors, 7 persons) and ICG Charge Me II 0001928045-22-000001 (offering and sold $10,175,025, 17
+  investors, 6 persons): every figure and relationship count equals the database row.

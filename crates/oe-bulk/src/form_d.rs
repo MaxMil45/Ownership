@@ -397,7 +397,7 @@ pub fn read_tables(
             }
         }
         let (Some(date), Some((issuer, others)), Some(oi)) = (
-            parse_any_date(&row[s_date]),
+            parse_any_date(row[s_date]),
             by_acc.get(&acc),
             offerings.get(&acc).copied(),
         ) else {
@@ -414,7 +414,7 @@ pub fn read_tables(
         related.sort_by_key(|p| p.seq);
         out.filings.push(FormD {
             accession: acc,
-            file_number: s_file.and_then(|i| some(&row[i])),
+            file_number: s_file.and_then(|i| some(row[i])),
             filing_date: date,
             submission_type: row[s_type].trim().to_string(),
             issuer_cik: issuer.cik.filter(|c| *c > 0),

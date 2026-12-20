@@ -7,6 +7,7 @@ mod args;
 #[cfg(feature = "db")]
 mod bulk13f;
 mod bulkcmd;
+#[cfg(feature = "db")]
 mod bulkformd;
 #[cfg(feature = "db")]
 mod bulknport;

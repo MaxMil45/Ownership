@@ -229,6 +229,9 @@ try {
     Say "mutual fund and ETF holdings (Form N-PORT data sets)"
     & $oe bulk-nport | Select-Object -Last 1
     Check-DbStep "bulk-nport"
+    Say "private offerings (Form D data sets)"
+    & $oe bulk-form-d | Select-Object -Last 1
+    Check-DbStep "bulk-form-d"
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding --if-changed | Select-Object -Last 1
     Check-DbStep "shares-outstanding"

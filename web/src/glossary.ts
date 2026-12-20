@@ -35,6 +35,29 @@ export const GLOSSARY: GlossaryEntry[] = [
       "notices are never sold in full. The sale itself then shows up on a Form 4.",
   },
   {
+    id: "formd",
+    term: "Form D",
+    group: "filings",
+    short: "The notice a company files when it raises money privately, without registering the offering.",
+    long:
+      "Companies and funds that sell shares or interests to investors without a public offering tell the SEC " +
+      "within 15 days of the first sale: how much they are offering, how much has been sold, to how many " +
+      "investors, which exemption they rely on, and who their executive officers, directors and promoters are. " +
+      "It is filed by private companies and funds as well as by listed ones. The figures are as the filer wrote " +
+      "them; the SEC does not check or guarantee them, and an amendment (Form D/A) replaces an earlier statement.",
+  },
+  {
+    id: "rule506",
+    term: "Rule 506(b) and 506(c)",
+    group: "filings",
+    short: "The two most used exemptions for raising private money: 506(b) without advertising, 506(c) with it.",
+    long:
+      "Rule 506 of Regulation D lets a company sell securities without registering them. Under 506(b) it may not " +
+      "advertise the offering and may sell to a limited number of other investors besides accredited ones; under " +
+      "506(c) it may advertise but every buyer must be verified as accredited. Funds also cite sections of the " +
+      "Investment Company Act (3(c)(1) and 3(c)(7)) to avoid registering as a fund.",
+  },
+  {
     id: "13d",
     term: "Schedule 13D",
     group: "filings",
