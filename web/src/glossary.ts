@@ -205,6 +205,17 @@ export const GLOSSARY: GlossaryEntry[] = [
       "money at the going price, so those are the ones the charts and summaries count.",
   },
   {
+    id: "holding_change",
+    term: "Change of holding",
+    group: "reading",
+    short: "How much the trade moved the insider's own stake: shares traded as a share of what they held before.",
+    long:
+      "A buy of 1,000 shares that leaves the insider with 11,000 raised the stake by 10%; a sale of 1,000 that " +
+      "leaves 9,000 cut it by 10%. It is worked out from the \"shares owned after\" figure on the filing, so it is " +
+      "blank for a first purchase, when the figure is missing, or when the filing mixes direct and indirect " +
+      "holdings. A small trade can be a big step for someone who owns little, and the other way round.",
+  },
+  {
     id: "vs_market",
     term: "vs market",
     group: "reading",

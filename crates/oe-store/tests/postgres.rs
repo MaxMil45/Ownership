@@ -5711,3 +5711,323 @@ mod lab_tests {
         s.finish();
     }
 }
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
+    use oe_store::{InsiderTradeFilter, RoleGroup, TradeSide, TradeSort};
+    let mut s = Scratch::new("insider_trades");
+    migrate(&mut s.client).unwrap();
+    // Invented filings, all accepted in January 2026 (15:00 UTC = 10:00 Eastern).
+    let filings = [
+        ("0000000001-26-000001", "2026-01-10"),
+        ("0000000001-26-000002", "2026-01-12"),
+        ("0000000001-26-000003", "2026-01-13"),
+        ("0000000001-26-000004", "2026-01-14"),
+        ("0000000001-26-000005", "2026-01-20"),
+        ("0000000001-26-000006", "2026-01-15"),
+        ("0000000001-26-000007", "2026-01-16"),
+    ];
+    for (acc, day) in filings {
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '{day}T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', 100, 'Acme Corp', 'ACME');"
+            ))
+            .unwrap();
+    }
+    // (accession, owner, name, director, officer, ten%, title)
+    let roles = [
+        (1, 11, "Doe Jane", true, true, false, "President and CEO"),
+        (2, 12, "Roe Rick", false, true, false, "EVP, CFO"),
+        (3, 13, "Poe Pat", true, false, false, ""),
+        (4, 14, "Big Fund LP", false, false, true, ""),
+        (5, 14, "Big Fund LP", false, false, true, ""),
+        (6, 15, "Typo Tim", true, false, false, ""),
+        (7, 16, "Deriv Dee", true, false, false, ""),
+    ];
+    for (n, owner, name, dir, off, ten, title) in roles {
+        let title_sql = if title.is_empty() {
+            "NULL".to_string()
+        } else {
+            format!("'{title}'")
+        };
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('0000000001-26-00000{n}', 0, {owner});
+                 INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director,
+                        is_officer, is_ten_percent_owner, is_other, officer_title)
+                 VALUES ('0000000001-26-00000{n}', 0, {owner}, '{name}', {dir}, {off}, {ten}, false, {title_sql});"
+            ))
+            .unwrap();
+    }
+    // (id, accession, row, owner, derivative, date, code, shares, price, A/D, after, plan, supersedes)
+    let rows = [
+        (
+            1,
+            1,
+            1,
+            11,
+            false,
+            "2026-01-07",
+            "P",
+            1000,
+            "10",
+            "A",
+            6000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            2,
+            1,
+            2,
+            11,
+            false,
+            "2026-01-08",
+            "P",
+            1000,
+            "20",
+            "A",
+            11000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            3,
+            2,
+            1,
+            12,
+            false,
+            "2026-01-09",
+            "S",
+            500,
+            "100",
+            "D",
+            4500,
+            "true",
+            "NULL",
+        ),
+        (
+            4,
+            3,
+            1,
+            13,
+            false,
+            "2026-01-10",
+            "P",
+            100,
+            "3000000",
+            "A",
+            100,
+            "false",
+            "NULL",
+        ),
+        (
+            5,
+            4,
+            1,
+            14,
+            false,
+            "2026-01-12",
+            "P",
+            10000,
+            "5",
+            "A",
+            90000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            6,
+            5,
+            1,
+            14,
+            false,
+            "2026-01-12",
+            "P",
+            8000,
+            "5",
+            "A",
+            88000,
+            "NULL",
+            "5",
+        ),
+        // A date after the filing: a typo, left out.
+        (
+            7,
+            6,
+            1,
+            15,
+            false,
+            "2026-02-01",
+            "P",
+            1000,
+            "10",
+            "A",
+            1000,
+            "NULL",
+            "NULL",
+        ),
+        // A derivative row and a grant: not open-market trades.
+        (
+            8,
+            7,
+            1,
+            16,
+            true,
+            "2026-01-10",
+            "P",
+            1000,
+            "10",
+            "A",
+            1000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            9,
+            7,
+            2,
+            16,
+            false,
+            "2026-01-10",
+            "A",
+            1000,
+            "10",
+            "A",
+            2000,
+            "NULL",
+            "NULL",
+        ),
+    ];
+    // Row 6 amends row 5 (ids are explicit so the amendment can point at it).
+    for (id, n, row, owner, deriv, date, code, shares, price, ad, after, plan, sup) in rows {
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect, plan_10b5_1, supersedes_id)
+                 SELECT {id}, '0000000001-26-00000{n}', {row}, 100, {owner}, {deriv}, '{date}',
+                        f.accepted_at, '{code}', {shares}, {price}, '{ad}', {after}, 'D', {plan}, {sup}
+                 FROM filing f WHERE f.accession = '0000000001-26-00000{n}';"
+            ))
+            .unwrap();
+    }
+    s.client
+        .batch_execute("INSERT INTO identity (identity_key, investor_id, kinds) VALUES ('cik:11', 'inv:cik:11', 'insider')")
+        .unwrap();
+    let base = InsiderTradeFilter {
+        since: Some("2026-01-01".into()),
+        until: Some("2026-01-31".into()),
+        limit: 50,
+        ..Default::default()
+    };
+    let all = oe_store::insider_trades(&mut s.client, &base).unwrap();
+    // Jane's two buys sum; Rick's sale; Pat's buy (no plausible value); the
+    // fund's amended buy once. Not: the typo date, the derivative, the grant.
+    assert_eq!(all.total, 4, "{:?}", all.rows);
+    let order: Vec<_> = all.rows.iter().map(|t| t.owner_cik).collect();
+    // by value: 50,000 (Rick), 40,000 (Fund), 30,000 (Jane), none (Pat) last
+    assert_eq!(order, vec![12, 14, 11, 13]);
+    let jane = &all.rows[2];
+    assert_eq!(jane.shares, 2000.0);
+    assert_eq!(jane.value, Some(30_000.0));
+    assert_eq!(jane.avg_price, Some(15.0));
+    assert_eq!(jane.first_trade, "2026-01-07");
+    assert_eq!(jane.last_trade, "2026-01-08");
+    assert_eq!(jane.filed, "2026-01-10");
+    assert_eq!(jane.investor_id.as_deref(), Some("inv:cik:11"));
+    assert!((jane.pct_change.unwrap() - 2000.0 / 9000.0 * 100.0).abs() < 1e-9);
+    assert_eq!(
+        jane.roles,
+        vec![RoleGroup::Ceo, RoleGroup::Officer, RoleGroup::Director]
+    );
+    assert_eq!(jane.plan, None);
+    let rick = &all.rows[0];
+    assert_eq!((rick.code.as_str(), rick.plan), ("S", Some(true)));
+    assert!((rick.pct_change.unwrap() - 10.0).abs() < 1e-9);
+    let fund = &all.rows[1];
+    assert_eq!(
+        (fund.shares, fund.value, fund.amended),
+        (8000.0, Some(40_000.0), true)
+    );
+    let pat = &all.rows[3];
+    assert_eq!(pat.value, None, "an implausible price is never a value");
+    assert_eq!(pat.plan, Some(false));
+
+    let mut only = |f: InsiderTradeFilter| {
+        oe_store::insider_trades(&mut s.client, &f)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|t| t.owner_cik)
+            .collect::<Vec<_>>()
+    };
+    let with = |edit: &dyn Fn(&mut InsiderTradeFilter)| {
+        let mut f = base.clone();
+        edit(&mut f);
+        f
+    };
+    assert_eq!(only(with(&|f| f.side = TradeSide::Buy)), vec![14, 11, 13]);
+    assert_eq!(only(with(&|f| f.side = TradeSide::Sell)), vec![12]);
+    assert_eq!(only(with(&|f| f.roles = vec![RoleGroup::Ceo])), vec![11]);
+    assert_eq!(only(with(&|f| f.roles = vec![RoleGroup::Cfo])), vec![12]);
+    assert_eq!(
+        only(with(
+            &|f| f.roles = vec![RoleGroup::Ceo, RoleGroup::TenPercent]
+        )),
+        vec![14, 11]
+    );
+    assert_eq!(
+        only(with(&|f| f.roles = vec![RoleGroup::Director])),
+        vec![11, 13]
+    );
+    assert_eq!(only(with(&|f| f.exclude_plan = true)), vec![14, 11, 13]);
+    assert_eq!(only(with(&|f| f.min_value = Some(35_000.0))), vec![12, 14]);
+    assert_eq!(only(with(&|f| f.max_value = Some(35_000.0))), vec![11]);
+    assert_eq!(only(with(&|f| f.ticker = Some("acme".into()))).len(), 4);
+    assert!(only(with(&|f| f.ticker = Some("NOPE".into()))).is_empty());
+    assert!(only(with(&|f| f.issuer_cik = Some(999))).is_empty());
+    assert_eq!(
+        only(with(&|f| f.sort = TradeSort::Filed)),
+        vec![14, 13, 12, 11]
+    );
+    assert_eq!(
+        only(with(&|f| f.sort = TradeSort::PctChange))[..2],
+        [11, 12],
+        "22% before 10%; the rest follow"
+    );
+    // Paging keeps the total; a window outside the filings is empty.
+    let page = oe_store::insider_trades(
+        &mut s.client,
+        &with(&|f| {
+            f.limit = 2;
+            f.offset = 3
+        }),
+    )
+    .unwrap();
+    assert_eq!((page.total, page.rows.len()), (4, 1));
+    assert_eq!(
+        oe_store::insider_trades(
+            &mut s.client,
+            &with(&|f| f.since = Some("2026-02-01".into()))
+        )
+        .unwrap()
+        .total,
+        0
+    );
+    // The filing day is the US Eastern date: until the day before cuts it off.
+    assert_eq!(
+        oe_store::insider_trades(
+            &mut s.client,
+            &with(&|f| f.until = Some("2026-01-11".into()))
+        )
+        .unwrap()
+        .total,
+        1
+    );
+    s.finish();
+}

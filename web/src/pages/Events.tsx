@@ -10,8 +10,20 @@ import { Loaded } from "../ui";
 import { useAsync } from "../useAsync";
 
 const PAGE = 50;
-const FIELDS = ["rule", "ticker", "cik", "investor", "q", "since", "until", "min_amount"] as const;
+const FIELDS = ["rule", "ticker", "cik", "investor", "q", "since", "until", "min_amount", "sort"] as const;
 type Field = (typeof FIELDS)[number];
+
+const NO_FILTERS: Record<Field, string> = {
+  rule: "",
+  ticker: "",
+  cik: "",
+  investor: "",
+  q: "",
+  since: "",
+  until: "",
+  min_amount: "",
+  sort: "",
+};
 
 function fromParams(params: Record<string, string>): Record<Field, string> {
   const out = {} as Record<Field, string>;
@@ -26,7 +38,12 @@ export function Events({ route }: { route: Route }) {
   const [draft, setDraft] = useState(applied);
   useEffect(() => setDraft(fromParams(route.params)), [route.params]);
 
-  const filter: EventFilter = { ...applied, limit: PAGE, offset: page * PAGE };
+  const filter: EventFilter = {
+    ...applied,
+    sort: applied.sort === "largest" ? "largest" : undefined,
+    limit: PAGE,
+    offset: page * PAGE,
+  };
   const state = useAsync((s) => getEvents(filter, s), [JSON.stringify(filter)]);
 
   const go = (values: Record<Field, string>, p: number) => {
@@ -43,7 +60,7 @@ export function Events({ route }: { route: Route }) {
           type="button"
           className={FIELDS.every((f) => !applied[f]) ? "preset-chip on" : "preset-chip"}
           onClick={() =>
-            go({ rule: "", ticker: "", cik: "", investor: "", q: "", since: "", until: "", min_amount: "" }, 0)
+            go(NO_FILTERS, 0)
           }
         >
           All events
@@ -75,6 +92,7 @@ export function Events({ route }: { route: Route }) {
                     since: "",
                     until: "",
                     min_amount: p.params.min_amount ?? "",
+                    sort: applied.sort,
                   },
                   0,
                 )
@@ -129,13 +147,20 @@ export function Events({ route }: { route: Route }) {
             placeholder="1000000"
           />
         </label>
+        <label>
+          Order
+          <select value={draft.sort} onChange={set("sort")}>
+            <option value="">Newest</option>
+            <option value="largest">Largest amount</option>
+          </select>
+        </label>
         <button className="primary" type="submit">
           Search
         </button>
         <button
           type="button"
           onClick={() =>
-            go({ rule: "", ticker: "", cik: "", investor: "", q: "", since: "", until: "", min_amount: "" }, 0)
+            go(NO_FILTERS, 0)
           }
         >
           Clear

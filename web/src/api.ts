@@ -376,7 +376,7 @@ export interface EventFilter {
 // ---- requests -------------------------------------------------------------
 
 /** The query string of `GET /v1/events`: only the filters that are set. */
-export function eventsQuery(f: EventFilter): string {
+export function eventsQuery(f: object): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) {
     if (v === undefined || v === null) continue;
@@ -387,7 +387,8 @@ export function eventsQuery(f: EventFilter): string {
   return q ? `?${q}` : "";
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** The address and headers of one API call: same origin and cookie when served, the saved token otherwise. */
+function endpoint(path: string, init: RequestInit): { url: string; headers: Record<string, string> } {
   let url: string;
   let headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
   if (SERVED) {
@@ -400,6 +401,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     url = baseUrl.replace(/\/+$/, "") + "/v1" + path;
     headers = { Authorization: `Bearer ${token}`, ...headers };
   }
+  return { url, headers };
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const { url, headers } = endpoint(path, init);
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers, credentials: "same-origin" });
@@ -432,6 +438,99 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, msg);
   }
   return body as T;
+}
+
+// ---- market-wide insider trades (GET /v1/insider-trades) -------------------
+
+export type InsiderSort = "value" | "filed" | "pct_change";
+
+export interface InsiderTradeFilter {
+  since?: string;
+  until?: string;
+  side?: string;
+  /** Comma-separated: ceo, cfo, officer, director, ten_percent. */
+  role?: string;
+  min_value?: string;
+  max_value?: string;
+  ticker?: string;
+  cik?: string;
+  /** `1` leaves out trades the filing marks as Rule 10b5-1 plan trades. */
+  exclude_plan?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface InsiderTrade {
+  accession: string;
+  filed: string;
+  first_trade: string;
+  last_trade: string;
+  issuer_cik: number;
+  issuer_name: string;
+  ticker: string | null;
+  owner_cik: number;
+  owner_name: string;
+  investor_id: string | null;
+  director: boolean;
+  officer: boolean;
+  ten_percent_owner: boolean;
+  other: boolean;
+  title: string | null;
+  roles: string[];
+  /** `P` (buy) or `S` (sale). */
+  code: string;
+  shares: number;
+  avg_price: number | null;
+  value: number | null;
+  shares_after: number | null;
+  pct_change: number | null;
+  /** True: a row ticks the 10b5-1 box; false: the box exists and is not ticked; null: the filing does not say. */
+  plan: boolean | null;
+  amended: boolean;
+  owners: number;
+  receipt: Receipt;
+}
+
+export interface InsiderTradesResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  since: string;
+  trades: InsiderTrade[];
+}
+
+export const getInsiderTrades = (f: InsiderTradeFilter, signal?: AbortSignal) =>
+  request<InsiderTradesResponse>(`/insider-trades${eventsQuery(f)}`, { signal });
+
+/** Downloads the CSV for these filters (at most 10,000 rows) through the same sign-in as every other call. */
+export async function downloadInsiderCsv(f: InsiderTradeFilter): Promise<void> {
+  const { url, headers } = endpoint(`/insider-trades.csv${eventsQuery({ ...f, limit: undefined, offset: undefined })}`, {});
+  let res: Response;
+  try {
+    res = await fetch(url, { headers, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "Cannot reach the API.");
+  }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const body = (await res.json()) as { error?: unknown };
+      if (body.error) msg = String(body.error);
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(res.status, msg);
+  }
+  const blob = await res.blob();
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = "insider-trades.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
 
 export const getEvents = (f: EventFilter, signal?: AbortSignal) =>
@@ -583,7 +682,7 @@ export interface OfficialFilter {
 }
 
 export const getOfficialTrades = (f: OfficialFilter, signal?: AbortSignal) =>
-  request<OfficialTradesResponse>(`/officials/trades${eventsQuery(f as EventFilter)}`, { signal });
+  request<OfficialTradesResponse>(`/officials/trades${eventsQuery(f)}`, { signal });
 export const getActiveMembers = (since: string | null, signal?: AbortSignal) =>
   request<{ members: MemberActivity[] }>(
     `/officials/active?limit=25${since ? `&since=${since}` : ""}`,

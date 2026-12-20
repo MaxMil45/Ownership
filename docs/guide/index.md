@@ -4,7 +4,7 @@ Ownership Engine reads what US insiders, large holders, funds and members of Con
 
 ## What it answers
 
-- **Who is buying or selling their own company's shares?** Insider trades (Forms 3, 4, 5), planned sales (Form 144), and insiders ending trading plans (10-Q/10-K Item 408).
+- **Who is buying or selling their own company's shares?** Insider trades (Forms 3, 4, 5), planned sales (Form 144), and insiders ending trading plans (10-Q/10-K Item 408). The **Insider trades** page lists the biggest open-market buys and sales across every company, with role, size and plan filters and a CSV download.
 - **Who holds a company, and who is pushing it?** Funds' quarterly holdings (13F, N-PORT), 5% holders (Schedule 13D/G), proxy contests.
 - **What do members of Congress trade?** House members' periodic transaction reports.
 - **What did the public know on a given day?** Every page can show a company's filings as they stood on a past day, and what later corrections changed.

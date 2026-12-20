@@ -102,6 +102,113 @@ pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
     Ok(f)
 }
 
+/// The `/v1/insider-trades` filter from the query string, checked. `csv`
+/// raises the row cap from 200 (a page) to 10,000 (a download).
+pub fn insider_trade_filter(
+    query: &str,
+    csv: bool,
+) -> Result<oe_store::InsiderTradeFilter, String> {
+    let params = query_params(query)?;
+    let cap = if csv {
+        oe_store::INSIDER_CSV_MAX_ROWS
+    } else {
+        oe_store::INSIDER_PAGE_MAX
+    };
+    let mut f = oe_store::InsiderTradeFilter {
+        limit: if csv { cap } else { 50 },
+        ..Default::default()
+    };
+    for (k, v) in &params {
+        let v = v.trim();
+        if v.is_empty() {
+            continue;
+        }
+        match k.as_str() {
+            "since" | "until" => {
+                if !is_date(v) {
+                    return Err(format!("{k} must be a date YYYY-MM-DD"));
+                }
+                if k == "since" {
+                    f.since = Some(v.to_string());
+                } else {
+                    f.until = Some(v.to_string());
+                }
+            }
+            "side" => {
+                f.side = oe_store::TradeSide::parse(v).ok_or("side must be buy, sell or both")?
+            }
+            "role" => {
+                let mut roles = Vec::new();
+                for word in v.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+                    let g = oe_store::RoleGroup::parse(word).ok_or(
+                        "role must be a comma-separated list of ceo, cfo, officer, director, ten_percent",
+                    )?;
+                    if !roles.contains(&g) {
+                        roles.push(g);
+                    }
+                }
+                f.roles = roles;
+            }
+            "min_value" | "max_value" => {
+                let m: f64 = v.parse().map_err(|_| format!("{k} must be a number"))?;
+                if !m.is_finite() || m < 0.0 {
+                    return Err(format!("{k} must be a number of 0 or more"));
+                }
+                if k == "min_value" {
+                    f.min_value = Some(m);
+                } else {
+                    f.max_value = Some(m);
+                }
+            }
+            "ticker" => {
+                if v.len() > 12
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                {
+                    return Err("ticker must be letters, digits, '.' or '-'".into());
+                }
+                f.ticker = Some(v.to_string());
+            }
+            "cik" => {
+                f.issuer_cik = Some(
+                    v.parse::<i64>()
+                        .ok()
+                        .filter(|c| *c > 0)
+                        .ok_or("cik must be a positive number")?,
+                )
+            }
+            "exclude_plan" => {
+                f.exclude_plan = match v {
+                    "1" | "true" => true,
+                    "0" | "false" => false,
+                    _ => return Err("exclude_plan must be 1 or 0".into()),
+                }
+            }
+            "sort" => {
+                f.sort = oe_store::TradeSort::parse(v)
+                    .ok_or("sort must be value, filed or pct_change")?
+            }
+            "limit" => {
+                f.limit = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=cap).contains(n))
+                    .ok_or_else(|| format!("limit must be 1 to {cap}"))?
+            }
+            "offset" => {
+                f.offset = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (0..=1_000_000).contains(n))
+                    .ok_or("offset must be 0 to 1000000")?
+            }
+            other => return Err(format!("unknown parameter {other:?}")),
+        }
+    }
+    Ok(f)
+}
+
 /// Every frozen `/v1` route `(method, path)` served by `oe serve`.
 /// Used for `405 Method Not Allowed` checks and verified against
 /// `docs/api-v1.md` by `api_docs_tests`.
@@ -115,6 +222,8 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/flow"),
     ("GET", "/v1/events"),
     ("GET", "/v1/events/counts"),
+    ("GET", "/v1/insider-trades"),
+    ("GET", "/v1/insider-trades.csv"),
     ("GET", "/v1/company"),
     ("GET", "/v1/company/as-of"),
     ("GET", "/v1/companies"),
@@ -263,6 +372,8 @@ impl Worker {
                 oe_store::flow_by_day(c).map(|(days, left)| flow_json(&days, left))
             }),
             ("GET", "/v1/events") => self.events(req),
+            ("GET", "/v1/insider-trades") => self.insider_trades(req),
+            ("GET", "/v1/insider-trades.csv") => self.insider_trades_csv(req),
             ("GET", "/v1/company") => self.company(req),
             ("GET", "/v1/company/as-of") => self.company_as_of(req),
             ("GET", "/v1/companies") => self.companies(req),
@@ -345,6 +456,42 @@ impl Worker {
                 page.events.join(",")
             ))
         })
+    }
+
+    fn insider_trades(&mut self, req: &Request) -> Response {
+        let filter = match insider_trade_filter(&req.query, false) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("insider-trades:{}", req.query);
+        self.cached(&key, |client| {
+            let page = oe_store::insider_trades(client, &filter)?;
+            Ok(insider_trades_json(&page, filter.limit, filter.offset))
+        })
+    }
+
+    fn insider_trades_csv(&mut self, req: &Request) -> Response {
+        let filter = match insider_trade_filter(&req.query, true) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::insider_trades(client, &filter) {
+            Ok(page) => Response {
+                status: 200,
+                content_type: "text/csv; charset=utf-8",
+                body: oe_store::insider_trades_csv(&page.rows).into_bytes(),
+                headers: Vec::new(),
+            }
+            .with(
+                "Content-Disposition",
+                "attachment; filename=\"insider-trades.csv\"".to_string(),
+            ),
+            Err(e) => self.store_error(e),
+        }
     }
 
     fn company(&mut self, req: &Request) -> Response {
