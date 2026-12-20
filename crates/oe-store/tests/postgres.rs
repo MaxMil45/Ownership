@@ -5727,6 +5727,7 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
         ("0000000001-26-000005", "2026-01-20"),
         ("0000000001-26-000006", "2026-01-15"),
         ("0000000001-26-000007", "2026-01-16"),
+        ("0000000001-26-000008", "2026-01-17"),
     ];
     for (acc, day) in filings {
         s.client
@@ -5747,6 +5748,7 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
         (5, 14, "Big Fund LP", false, false, true, ""),
         (6, 15, "Typo Tim", true, false, false, ""),
         (7, 16, "Deriv Dee", true, false, false, ""),
+        (8, 17, "Typo Ted", true, false, false, ""),
     ];
     for (n, owner, name, dir, off, ten, title) in roles {
         let title_sql = if title.is_empty() {
@@ -5902,7 +5904,29 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
             "NULL",
             "NULL",
         ),
+        (
+            10,
+            8,
+            1,
+            17,
+            false,
+            "2026-01-16",
+            "P",
+            5000000,
+            "1",
+            "A",
+            5000000,
+            "NULL",
+            "NULL",
+        ),
     ];
+    // Typo Ted: 5 million shares of a company with 1 million outstanding.
+    s.client
+        .batch_execute(
+            "INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES (100, '2025-12-31', 1000000, '2025-12-31', 'dei:x', 'x')",
+        )
+        .unwrap();
     // Row 6 amends row 5 (ids are explicit so the amendment can point at it).
     for (id, n, row, owner, deriv, date, code, shares, price, ad, after, plan, sup) in rows {
         s.client
@@ -5928,10 +5952,10 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
     let all = oe_store::insider_trades(&mut s.client, &base).unwrap();
     // Jane's two buys sum; Rick's sale; Pat's buy (no plausible value); the
     // fund's amended buy once. Not: the typo date, the derivative, the grant.
-    assert_eq!(all.total, 4, "{:?}", all.rows);
+    assert_eq!(all.total, 5, "{:?}", all.rows);
     let order: Vec<_> = all.rows.iter().map(|t| t.owner_cik).collect();
     // by value: 50,000 (Rick), 40,000 (Fund), 30,000 (Jane), none (Pat) last
-    assert_eq!(order, vec![12, 14, 11, 13]);
+    assert_eq!(order, vec![12, 14, 11, 17, 13]);
     let jane = &all.rows[2];
     assert_eq!(jane.shares, 2000.0);
     assert_eq!(jane.value, Some(30_000.0));
@@ -5954,7 +5978,13 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
         (fund.shares, fund.value, fund.amended),
         (8000.0, Some(40_000.0), true)
     );
-    let pat = &all.rows[3];
+    // The 5 M-share row of a 1 M-share company is marked, kept in the list and
+    // ranked as having no value (the newest of the unranked first).
+    let ted = &all.rows[3];
+    assert!(ted.suspect);
+    assert_eq!(ted.value, Some(5_000_000.0));
+    assert!(all.rows.iter().filter(|t| t.suspect).count() == 1);
+    let pat = &all.rows[4];
     assert_eq!(pat.value, None, "an implausible price is never a value");
     assert_eq!(pat.plan, Some(false));
 
@@ -5971,7 +6001,10 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
         edit(&mut f);
         f
     };
-    assert_eq!(only(with(&|f| f.side = TradeSide::Buy)), vec![14, 11, 13]);
+    assert_eq!(
+        only(with(&|f| f.side = TradeSide::Buy)),
+        vec![14, 11, 17, 13]
+    );
     assert_eq!(only(with(&|f| f.side = TradeSide::Sell)), vec![12]);
     assert_eq!(only(with(&|f| f.roles = vec![RoleGroup::Ceo])), vec![11]);
     assert_eq!(only(with(&|f| f.roles = vec![RoleGroup::Cfo])), vec![12]);
@@ -5983,17 +6016,17 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
     );
     assert_eq!(
         only(with(&|f| f.roles = vec![RoleGroup::Director])),
-        vec![11, 13]
+        vec![11, 17, 13]
     );
-    assert_eq!(only(with(&|f| f.exclude_plan = true)), vec![14, 11, 13]);
+    assert_eq!(only(with(&|f| f.exclude_plan = true)), vec![14, 11, 17, 13]);
     assert_eq!(only(with(&|f| f.min_value = Some(35_000.0))), vec![12, 14]);
     assert_eq!(only(with(&|f| f.max_value = Some(35_000.0))), vec![11]);
-    assert_eq!(only(with(&|f| f.ticker = Some("acme".into()))).len(), 4);
+    assert_eq!(only(with(&|f| f.ticker = Some("acme".into()))).len(), 5);
     assert!(only(with(&|f| f.ticker = Some("NOPE".into()))).is_empty());
     assert!(only(with(&|f| f.issuer_cik = Some(999))).is_empty());
     assert_eq!(
         only(with(&|f| f.sort = TradeSort::Filed)),
-        vec![14, 13, 12, 11]
+        vec![14, 17, 13, 12, 11]
     );
     assert_eq!(
         only(with(&|f| f.sort = TradeSort::PctChange))[..2],
@@ -6005,11 +6038,21 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
         &mut s.client,
         &with(&|f| {
             f.limit = 2;
-            f.offset = 3
+            f.offset = 4
         }),
     )
     .unwrap();
-    assert_eq!((page.total, page.rows.len()), (4, 1));
+    assert_eq!((page.total, page.rows.len()), (5, 1));
+    // A page past the end still reports the total.
+    let past = oe_store::insider_trades(
+        &mut s.client,
+        &with(&|f| {
+            f.limit = 50;
+            f.offset = 500
+        }),
+    )
+    .unwrap();
+    assert_eq!((past.total, past.rows.len()), (5, 0));
     assert_eq!(
         oe_store::insider_trades(
             &mut s.client,

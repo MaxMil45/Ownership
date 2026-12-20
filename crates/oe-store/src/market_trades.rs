@@ -182,8 +182,8 @@ impl Sort {
     }
     fn order(self) -> &'static str {
         match self {
-            Sort::Value => "value DESC NULLS LAST, known_at DESC, accession, owner_cik, code",
-            Sort::Filed => "known_at DESC, value DESC NULLS LAST, accession, owner_cik, code",
+            Sort::Value => "sv DESC NULLS LAST, known_at DESC, accession, owner_cik, code",
+            Sort::Filed => "known_at DESC, sv DESC NULLS LAST, accession, owner_cik, code",
             Sort::PctChange => {
                 "pct DESC NULLS LAST, value DESC NULLS LAST, accession, owner_cik, code"
             }
@@ -242,6 +242,11 @@ pub struct InsiderTrade {
     /// filing does not say (the box exists from April 2023).
     pub plan: Option<bool>,
     pub amended: bool,
+    /// The trade is larger than the company's latest known share count before the
+    /// filing, or leaves the insider with over 1.5 times that count: almost surely a
+    /// typo in the filing. Its value is shown but left out of sorting and value
+    /// filters. Unknown (false) when no share count is known for the company.
+    pub suspect: bool,
     /// Reporting owners on the filing (a joint filing has more than one).
     pub owners: i64,
     /// Bulk-loaded filing: only the filing date is known, not the time.
@@ -305,11 +310,17 @@ pub fn insider_trades(
                    max(known_at) AS known_at
             FROM b
             GROUP BY accession, owner_cik, code, issuer_cik
-        ), g AS (
+        ), g0 AS (
             SELECT r.*, i.issuer_name, i.ticker,
                    ro.owner_name, ro.is_director, ro.is_officer, ro.is_ten_percent_owner,
                    ro.is_other, ro.officer_title,
                    regexp_replace(lower(coalesce(ro.officer_title, '')), '[^a-z0-9]+', ' ', 'g') AS norm,
+                   so.shares AS outstanding,
+                   (so.shares IS NOT NULL
+                    AND (r.shares > so.shares OR r.after > so.shares * 1.5)) AS suspect,
+                   CASE WHEN so.shares IS NOT NULL
+                             AND (r.shares > so.shares OR r.after > so.shares * 1.5)
+                        THEN NULL ELSE r.value END AS sv,
                    CASE WHEN r.holdings <= 1 AND r.after IS NOT NULL AND r.shares > 0 THEN
                         CASE WHEN r.code = 'P' THEN
                              CASE WHEN r.after - r.shares > 0 THEN r.shares / (r.after - r.shares) * 100 END
@@ -322,11 +333,18 @@ pub fn insider_trades(
                 SELECT * FROM filing_owner_role x
                 WHERE x.accession = r.accession AND x.owner_cik = r.owner_cik
                 ORDER BY x.position LIMIT 1) ro ON true
-            WHERE ($8::float8 IS NULL OR r.value >= $8::float8)
-              AND ($9::float8 IS NULL OR r.value <= $9::float8)
-              AND ($10::text IS NULL OR upper(i.ticker) = upper($10::text))
-              AND ($11::bigint IS NULL OR r.issuer_cik = $11::bigint)
-              AND NOT ($12::bool AND coalesce(r.plan, false))
+            LEFT JOIN LATERAL (
+                SELECT s.shares FROM issuer_shares s
+                WHERE s.issuer_cik = r.issuer_cik
+                  AND s.period <= (r.known_at AT TIME ZONE 'America/New_York')::date
+                ORDER BY s.period DESC LIMIT 1) so ON true
+        ), g AS (
+            SELECT * FROM g0
+            WHERE ($8::float8 IS NULL OR sv >= $8::float8)
+              AND ($9::float8 IS NULL OR sv <= $9::float8)
+              AND ($10::text IS NULL OR upper(ticker) = upper($10::text))
+              AND ($11::bigint IS NULL OR issuer_cik = $11::bigint)
+              AND NOT ($12::bool AND coalesce(plan, false))
         )
         SELECT accession, (known_at AT TIME ZONE 'America/New_York')::date::text,
                first_day::text, last_day::text, issuer_cik, coalesce(issuer_name, ''), ticker,
@@ -336,7 +354,7 @@ pub fn insider_trades(
                code, shares::float8, priced_shares::float8, value::float8,
                after::float8, pct::float8,
                CASE WHEN plan THEN true WHEN plan_known > 0 THEN false END,
-               amended,
+               amended, suspect,
                (SELECT count(*) FROM filing_owner fo WHERE fo.accession = g.accession),
                coalesce((SELECT fl.source = 'bulk' FROM filing fl WHERE fl.accession = g.accession), false),
                count(*) OVER ()
@@ -353,32 +371,48 @@ pub fn insider_trades(
     );
     let ceo_re = phrase_regex(CEO_PHRASES);
     let cfo_re = phrase_regex(CFO_PHRASES);
-    let rows = client.query(
-        &sql,
-        &[
-            &MAX_PLAUSIBLE_PRICE,
-            &MAX_PLAUSIBLE_ROW_VALUE,
-            &since,
-            &f.until,
-            &f.side.code(),
-            &f.limit.clamp(1, MAX_CSV_ROWS),
-            &f.offset.max(0),
-            &f.min_value,
-            &f.max_value,
-            &f.ticker,
-            &f.issuer_cik,
-            &f.exclude_plan,
-            &!f.roles.is_empty(),
-            &has(RoleGroup::Ceo),
-            &has(RoleGroup::Cfo),
-            &has(RoleGroup::Officer),
-            &has(RoleGroup::Director),
-            &ceo_re,
-            &cfo_re,
-            &has(RoleGroup::TenPercent),
-        ],
-    )?;
-    let total = rows.first().map_or(0, |r| r.get::<_, i64>(24));
+    let roles_any = !f.roles.is_empty();
+    let (ceo, cfo, officer, director, ten) = (
+        has(RoleGroup::Ceo),
+        has(RoleGroup::Cfo),
+        has(RoleGroup::Officer),
+        has(RoleGroup::Director),
+        has(RoleGroup::TenPercent),
+    );
+    let run = |client: &mut Client, limit: i64, offset: i64| {
+        client.query(
+            &sql,
+            &[
+                &MAX_PLAUSIBLE_PRICE,
+                &MAX_PLAUSIBLE_ROW_VALUE,
+                &since,
+                &f.until,
+                &f.side.code(),
+                &limit,
+                &offset,
+                &f.min_value,
+                &f.max_value,
+                &f.ticker,
+                &f.issuer_cik,
+                &f.exclude_plan,
+                &roles_any,
+                &ceo,
+                &cfo,
+                &officer,
+                &director,
+                &ceo_re,
+                &cfo_re,
+                &ten,
+            ],
+        )
+    };
+    let rows = run(client, f.limit.clamp(1, MAX_CSV_ROWS), f.offset.max(0))?;
+    let mut total = rows.first().map_or(0, |r| r.get::<_, i64>(25));
+    if rows.is_empty() && f.offset > 0 {
+        // A page past the end has no row to carry the count: ask for the first row.
+        let first = run(client, 1, 0)?;
+        total = first.first().map_or(0, |r| r.get::<_, i64>(25));
+    }
     let mut out: Vec<InsiderTrade> = rows
         .iter()
         .map(|r| {
@@ -417,8 +451,9 @@ pub fn insider_trades(
                 shares_after: after,
                 plan: r.get(20),
                 amended: r.get(21),
-                owners: r.get(22),
-                filing_date_only: r.get(23),
+                suspect: r.get(22),
+                owners: r.get(23),
+                filing_date_only: r.get(24),
             }
         })
         .collect();
@@ -468,7 +503,7 @@ fn num(v: Option<f64>, decimals: usize) -> String {
 /// numbers (a leading minus in a number is never a text cell).
 pub fn insider_trades_csv(rows: &[InsiderTrade]) -> String {
     let mut out = String::from(
-        "filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,reporting_owners,accession\n",
+        "filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,suspect,reporting_owners,accession\n",
     );
     for t in rows {
         let roles: Vec<&str> = t.roles.iter().map(|r| r.name()).collect();
@@ -496,6 +531,7 @@ pub fn insider_trades_csv(rows: &[InsiderTrade]) -> String {
             }
             .to_string(),
             if t.amended { "yes" } else { "no" }.to_string(),
+            if t.suspect { "yes" } else { "no" }.to_string(),
             t.owners.to_string(),
             csv_cell(&t.accession),
         ];
@@ -606,6 +642,7 @@ mod tests {
             pct_change: Some(10.0),
             plan: Some(false),
             amended: false,
+            suspect: false,
             owners: 1,
             filing_date_only: false,
         };
@@ -613,10 +650,10 @@ mod tests {
         let mut lines = csv.lines();
         let header = lines.next().unwrap();
         let row = lines.next().unwrap();
-        assert_eq!(header.split(',').count(), 20);
+        assert_eq!(header.split(',').count(), 21);
         assert_eq!(
             row,
-            "2026-12-01,2026-11-30,2026-11-30,EVL,\"'=Evil, Co\",1,\"Doe, Jane\",2,ceo officer,CEO,buy,1000,12.5000,12500,11000,10.00,no,no,1,0000000000-26-000001"
+            "2026-12-01,2026-11-30,2026-11-30,EVL,\"'=Evil, Co\",1,\"Doe, Jane\",2,ceo officer,CEO,buy,1000,12.5000,12500,11000,10.00,no,no,no,1,0000000000-26-000001"
         );
     }
 

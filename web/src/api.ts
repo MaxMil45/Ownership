@@ -488,6 +488,8 @@ export interface InsiderTrade {
   /** True: a row ticks the 10b5-1 box; false: the box exists and is not ticked; null: the filing does not say. */
   plan: boolean | null;
   amended: boolean;
+  /** Larger than the company's known share count: probably a typo in the filing; its value is left out of sorting. */
+  suspect: boolean;
   owners: number;
   receipt: Receipt;
 }

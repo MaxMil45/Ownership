@@ -319,6 +319,14 @@ function Row({ t }: { t: InsiderTrade }) {
             </span>
           </>
         )}
+        {t.suspect && (
+          <>
+            {" "}
+            <span className="tag warn" title="Larger than the company's share count">
+              <Term id="suspect">check filing</Term>
+            </span>
+          </>
+        )}
         {t.amended && (
           <>
             {" "}

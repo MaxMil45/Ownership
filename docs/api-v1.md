@@ -173,14 +173,15 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `since`, `until`: filing date (US Eastern), `YYYY-MM-DD`; `since` defaults to 30 days ago; `400` for a bad date.
   - `side`: `buy`, `sell` or `both` (default).
   - `role`: comma-separated list of `ceo`, `cfo`, `officer`, `director`, `ten_percent`; a row matches when it is in any. `ceo` and `cfo` come from the words of the officer title (`CEO`, `chief executive`, `principal executive`; `CFO`, `chief financial`, `principal financial`).
-  - `min_value`, `max_value`: dollars, 0 or more. Rows without a plausible value never pass a value filter.
+  - `min_value`, `max_value`: dollars, 0 or more. Rows without a plausible value, and suspect rows, never pass a value filter.
   - `ticker` (as filed), `cik` (company CIK).
   - `exclude_plan`: `1` leaves out rows the filing marks as a Rule 10b5-1 plan trade.
-  - `sort`: `value` (default, largest first, rows without a value last), `filed` (newest first) or `pct_change` (largest change of the holding first).
+  - `sort`: `value` (default, largest first, rows without a value and suspect rows last), `filed` (newest first) or `pct_change` (largest change of the holding first).
   - `limit` (1 to 200, default 50), `offset` (0 to 1,000,000). Unknown parameters give `400`.
-- **Response (`200`):** `{total, limit, offset, since, trades: {accession, filed, first_trade, last_trade, issuer_cik, issuer_name, ticker, owner_cik, owner_name, investor_id, director, officer, ten_percent_owner, other, title, roles, code, shares, avg_price, value, shares_after, pct_change, plan, amended, owners, receipt}[]}`.
+- **Response (`200`):** `{total, limit, offset, since, trades: {accession, filed, first_trade, last_trade, issuer_cik, issuer_name, ticker, owner_cik, owner_name, investor_id, director, officer, ten_percent_owner, other, title, roles, code, shares, avg_price, value, shares_after, pct_change, plan, amended, suspect, owners, receipt}[]}`.
   - `filed` is the US Eastern date the SEC accepted the filing. `code` is `P` or `S`. `roles` lists the groups above the insider belongs to. `avg_price` and `value` are null when no row of the group has a plausible amount.
   - `pct_change`: percent of the holding before the trade (buy: shares / (after - shares); sale: shares / (after + shares)); null for a first purchase, a missing figure, or a filing that mixes direct and indirect holdings.
+  - `suspect`: true when the shares traded exceed the company's latest known shares-outstanding count (`issuer_shares`, the newest quarter on or before the filing date), or the shares owned after exceed 1.5 times it: almost certainly a typo in the filing. A suspect row is still listed with its `value`, but that value is left out of `sort=value`, `min_value` and `max_value` (it sorts as having no value). False when no count is known for the company.
   - `plan`: `true` when a row ticks the Rule 10b5-1 box, `false` when the filing has the box and it is not ticked, null when the filing does not say (the box exists from April 2023). `amended` is true when a row replaced an earlier filing's row. `owners` counts the reporting owners on the filing (more than 1 = joint filing). `investor_id` is the registry id of the owner's CIK, or null.
 
 ### `GET /v1/insider-trades.csv`
@@ -188,7 +189,7 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Auth:** Required. Not cached. Added 2026-12-20 (additive).
 - **Query parameters:** as `GET /v1/insider-trades`, except `limit` is 1 to 10,000 (default 10,000).
 - **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="insider-trades.csv"`. Cells that start with `=`, `+`, `-` or `@` get a `'` in front so a spreadsheet does not run them as formulas; cells with a comma, quote or line break are quoted.
-  - Columns: `filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,reporting_owners,accession`.
+  - Columns: `filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,suspect,reporting_owners,accession`.
 
 ### `GET /v1/company`
 

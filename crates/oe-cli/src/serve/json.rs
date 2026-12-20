@@ -1369,7 +1369,7 @@ pub(crate) fn insider_trades_json(
                 None => "null".to_string(),
             };
             format!(
-                "{{\"accession\":{},\"filed\":{},\"first_trade\":{},\"last_trade\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owner_cik\":{},\"owner_name\":{},\"investor_id\":{},\"director\":{},\"officer\":{},\"ten_percent_owner\":{},\"other\":{},\"title\":{},\"roles\":{},\"code\":{},\"shares\":{},\"avg_price\":{},\"value\":{},\"shares_after\":{},\"pct_change\":{},\"plan\":{},\"amended\":{},\"owners\":{},\"receipt\":{}}}",
+                "{{\"accession\":{},\"filed\":{},\"first_trade\":{},\"last_trade\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owner_cik\":{},\"owner_name\":{},\"investor_id\":{},\"director\":{},\"officer\":{},\"ten_percent_owner\":{},\"other\":{},\"title\":{},\"roles\":{},\"code\":{},\"shares\":{},\"avg_price\":{},\"value\":{},\"shares_after\":{},\"pct_change\":{},\"plan\":{},\"amended\":{},\"suspect\":{},\"owners\":{},\"receipt\":{}}}",
                 json_string(&t.accession),
                 json_string(&t.filed),
                 json_string(&t.first_trade),
@@ -1394,6 +1394,7 @@ pub(crate) fn insider_trades_json(
                 json_number(t.pct_change),
                 plan,
                 t.amended,
+                t.suspect,
                 t.owners,
                 receipt_json(&Receipt {
                     accession: t.accession.clone(),

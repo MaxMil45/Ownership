@@ -63,7 +63,7 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     title: "Insider trades",
     intro:
       "Every open-market buy and sale that company insiders reported on Form 4, across all companies, whether or not a rule fired. Largest first by default; filter by who traded, how much, and whether a trading plan was behind it. This page only lists what was filed.",
-    terms: ["open_market", "plan", "holding_change", "insider", "form4", "known_on"],
+    terms: ["open_market", "plan", "holding_change", "suspect", "insider", "form4", "known_on"],
   },
   "/company": {
     title: "Companies",

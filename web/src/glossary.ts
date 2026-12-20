@@ -216,6 +216,18 @@ export const GLOSSARY: GlossaryEntry[] = [
       "holdings. A small trade can be a big step for someone who owns little, and the other way round.",
   },
   {
+    id: "suspect",
+    term: "Check filing",
+    group: "reading",
+    short: "The trade is larger than the company's whole share count, so the filing probably has a typo.",
+    long:
+      "Some filings carry slips such as an extra zero or a count in the wrong unit. When the shares traded exceed " +
+      "the shares the company had outstanding at its latest quarterly count before the filing, or leave the insider " +
+      "holding over one and a half times that count, the row is marked. It stays in the list with the figures as " +
+      "filed, but its dollar value is not used for sorting or the dollar filters. Open the filing to see what it " +
+      "really says.",
+  },
+  {
     id: "vs_market",
     term: "vs market",
     group: "reading",

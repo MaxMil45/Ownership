@@ -573,6 +573,7 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         pct_change: Some(10.0),
         plan: Some(false),
         amended: false,
+        suspect: false,
         owners: 1,
         filing_date_only: false,
     };
