@@ -265,6 +265,15 @@ Every `oe` command in this guide runs the same way (`exec app oe ...`); `scripts
 
 The app listens only on this computer: `oe serve --container` refuses to run outside a container, and compose publishes port 8730 on 127.0.0.1 alone, like the database's 55432. Do not run the app and a local `oe serve` at the same time; both use port 8730. Without `--profile app`, compose starts only the database, as before.
 
+### Private offerings (Form D)
+
+```powershell
+& $oe bulk-form-d        # the newest 4 quarterly data sets (3-4 MB each); --last N, --all (back to 2008)
+& $oe registry-build     # ties related persons to insiders of the same company
+```
+
+Downloads the SEC's Form D data sets into `data\form_d\` (once each) and loads every Form D and D/A: issuer, amounts offered and sold, investors, exemption claimed, first sale date and the related persons (officers, directors, promoters). No street address or phone number is read. A repeat run writes nothing. The whole history (2008 to now, about 780,000 filings and 3 million related persons) loads in about 100 seconds. Company pages show it under "Events & Congress" (`GET /v1/company/private-raises`), person pages under "Named in private offerings" (`GET /v1/investor/form-d`). `scripts\update.ps1` runs it before the registry build. See ADR 0019.
+
 ### Funds' holdings (Form 13F)
 
 ```powershell

@@ -190,6 +190,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0044_open_market_index",
         include_str!("../../../migrations/0044_open_market_index.sql"),
     ),
+    (
+        "0045_form_d",
+        include_str!("../../../migrations/0045_form_d.sql"),
+    ),
 ];
 
 #[derive(Debug)]

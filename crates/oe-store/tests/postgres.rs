@@ -106,7 +106,8 @@ fn migrate_is_idempotent() {
             "0041_step_stamp",
             "0042_lab",
             "0043_price_raw_close_index",
-            "0044_open_market_index"
+            "0044_open_market_index",
+            "0045_form_d"
         ]
     );
     assert!(
@@ -6385,4 +6386,207 @@ fn company_context_collects_industry_financials_status_and_lists() {
     let none = oe_store::company_context(c, 999).unwrap();
     assert!(none.industry.is_none() && none.eight_k.is_empty() && none.plans_total == 0);
     s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn form_d_loads_once_supersedes_by_file_number_and_links_exact_names_only() {
+    let mut s = Scratch::new("formd");
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+    // A real insider of a real fixture issuer: the Form D names them as officer.
+    let row = s
+        .client
+        .query_one(
+            "SELECT o.issuer_cik, r.owner_name FROM filing_owner_role r
+             JOIN ownership_filing o USING (accession)
+             WHERE r.owner_name ~ '^[A-Za-z]+ [A-Za-z]+$' ORDER BY r.accession LIMIT 1",
+            &[],
+        )
+        .unwrap();
+    let (cik, owner): (i64, String) = (row.get(0), row.get(1));
+    let (last, first) = owner.split_once(' ').unwrap();
+    let person = format!("{first} {last}");
+
+    let sub = "ACCESSIONNUMBER\tFILE_NUM\tFILING_DATE\tSUBMISSIONTYPE\tTESTORLIVE\n\
+        0000000001-26-000001\t021-900001\t01-SEP-2026\tD\tLIVE\n\
+        0000000002-26-000002\t021-900001\t01-OCT-2026\tD/A\tLIVE\n\
+        0000000003-26-000003\t021-900002\t05-OCT-2026\tD\tLIVE\n";
+    let issuer = |acc: &str| {
+        format!(
+            "{acc}\tYES\t101\t{cik:010}\tPrivate Raise Co\t1 Hidden St\tTown\tNY\t10001\t555-0100\tDELAWARE\tCorporation\t\t2020\n"
+        )
+    };
+    let issuers = format!(
+        "ACCESSIONNUMBER\tIS_PRIMARYISSUER_FLAG\tISSUER_SEQ_KEY\tCIK\tENTITYNAME\tSTREET1\tCITY\tSTATEORCOUNTRY\tZIPCODE\tISSUERPHONENUMBER\tJURISDICTIONOFINC\tENTITYTYPE\tENTITYTYPEOTHERDESC\tYEAROFINC_VALUE_ENTERED\n{}{}{}",
+        issuer("0000000001-26-000001"),
+        issuer("0000000002-26-000002"),
+        issuer("0000000003-26-000003")
+    );
+    let offering = "ACCESSIONNUMBER\tINDUSTRYGROUPTYPE\tFEDERALEXEMPTIONS_ITEMS_LIST\tISAMENDMENT\tPREVIOUSACCESSIONNUMBER\tSALE_DATE\tYETTOOCCUR\tMORETHANONEYEAR\tMINIMUMINVESTMENTACCEPTED\tTOTALOFFERINGAMOUNT\tTOTALAMOUNTSOLD\tTOTALREMAINING\tTOTALNUMBERALREADYINVESTED\n\
+        0000000001-26-000001\tOther\t06b\tfalse\t\t2026-08-15\tfalse\ttrue\t10000\t5000000\t1000000\t4000000\t5\n\
+        0000000002-26-000002\tOther\t06b\ttrue\t0000000001-26-000001\t2026-08-15\tfalse\ttrue\t10000\t5000000\t3000000\t2000000\t9\n\
+        0000000003-26-000003\tOther\t06c\tfalse\t\t2026-10-01\tfalse\tfalse\t0\tIndefinite\t100\tIndefinite\t1\n";
+    let persons = format!(
+        "ACCESSIONNUMBER\tRELATEDPERSON_SEQ_KEY\tFIRSTNAME\tMIDDLENAME\tLASTNAME\tSTREET1\tCITY\tZIPCODE\tRELATIONSHIP_1\tRELATIONSHIP_2\tRELATIONSHIP_3\tRELATIONSHIPCLARIFICATION\n\
+        0000000001-26-000001\t101\t{first}\t\t{last}\t9 Home Rd\tTown\t10001\tExecutive Officer\t\t\t\n\
+        0000000001-26-000001\t102\tNobody\t\tKnown\t9 Home Rd\tTown\t10001\tPromoter\t\t\t\n\
+        0000000002-26-000002\t101\t{first}\t\t{last}\t9 Home Rd\tTown\t10001\tExecutive Officer\tDirector\t\tChair\n\
+        0000000003-26-000003\t101\t{first}\t\t{last}\t9 Home Rd\tTown\t10001\tDirector\t\t\t\n"
+    );
+    let read = oe_bulk::form_d::read_tables(sub, &issuers, offering, &persons).unwrap();
+    assert_eq!(read.filings.len(), 3);
+    let one = oe_store::load_form_d_data_set(&mut s.client, "2026q3", "file:x", &read).unwrap();
+    assert_eq!(
+        (one.filings, one.related_persons, one.already_loaded),
+        (3, 4, 0)
+    );
+    // The same data set again writes nothing.
+    let two = oe_store::load_form_d_data_set(&mut s.client, "2026q3", "file:x", &read).unwrap();
+    assert_eq!(
+        (two.filings, two.related_persons, two.already_loaded),
+        (0, 0, 3)
+    );
+    let n: i64 = s
+        .client
+        .query_one("SELECT count(*) FROM form_d_filing", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 3);
+    let logged: i32 = s
+        .client
+        .query_one(
+            "SELECT filings FROM form_d_data_set WHERE name = '2026q3'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(logged, 3, "a repeat load does not inflate the log");
+
+    // Append-only; and no address, phone or street column anywhere.
+    assert!(s
+        .client
+        .batch_execute("UPDATE form_d_filing SET issuer_name = 'x'")
+        .is_err());
+    assert!(s
+        .client
+        .batch_execute("DELETE FROM form_d_related_person")
+        .is_err());
+    let bad: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name LIKE 'form_d_%'
+               AND column_name ~ '(street|city|zip|address|phone|state|signature|recipient)'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(bad, 0);
+
+    // The offering as last stated: the amendment replaces the Form D, which
+    // stays in the table and in the statement count; as of before the
+    // amendment the first statement stands.
+    let now = oe_store::company_private_raises(&mut s.client, cik, None).unwrap();
+    assert_eq!(now.offerings_total, 2);
+    let amended = now
+        .offerings
+        .iter()
+        .find(|o| o.file_number.as_deref() == Some("021-900001"))
+        .unwrap();
+    assert_eq!(
+        (
+            amended.accession.as_str(),
+            amended.statements,
+            amended.amount_sold,
+            amended.investors
+        ),
+        ("0000000002-26-000002", 2, Some(3_000_000.0), Some(9))
+    );
+    assert_eq!(amended.first_filed_on, "2026-09-01");
+    let indefinite = now
+        .offerings
+        .iter()
+        .find(|o| o.total_offering_indefinite)
+        .unwrap();
+    assert_eq!(indefinite.total_offering, None);
+    assert_eq!(now.years.len(), 1);
+    assert_eq!(
+        (
+            now.years[0].year,
+            now.years[0].offerings,
+            now.years[0].amount_sold,
+            now.years[0].amount_offered
+        ),
+        (2026, 2, 3_000_100.0, 5_000_000.0)
+    );
+    let before = oe_store::company_private_raises(&mut s.client, cik, Some("2026-09-15")).unwrap();
+    assert_eq!(before.offerings_total, 1);
+    assert_eq!(before.offerings[0].amount_sold, Some(1_000_000.0));
+    assert_eq!(before.offerings[0].statements, 1);
+    let empty = oe_store::company_private_raises(&mut s.client, cik, Some("2026-08-01")).unwrap();
+    assert_eq!(empty.offerings_total, 0);
+
+    // The registry ties the exact name at that issuer to the insider, and only
+    // that name.
+    oe_store::build_people_index(&mut s.client, &Default::default()).unwrap();
+    oe_store::build_registry(&mut s.client, &[]).unwrap();
+    let linked: Vec<(String, String, String)> = s
+        .client
+        .query(
+            "SELECT i.identity_key, l.rule_id, l.tier::text FROM identity i
+             JOIN investor_link l USING (identity_key) WHERE i.identity_key LIKE 'fd:%'",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .collect();
+    assert_eq!(linked.len(), 1, "{linked:?}");
+    assert_eq!(linked[0].1, "registry.form_d_related@1");
+    assert_eq!(linked[0].2, "B");
+    assert!(linked[0].0.starts_with(&format!("fd:{cik}:")));
+    let now = oe_store::company_private_raises(&mut s.client, cik, None).unwrap();
+    let who = &amended_related(&now, "021-900001");
+    assert!(who
+        .iter()
+        .any(|r| r.investor_id.is_some() && r.name == person));
+    assert!(who
+        .iter()
+        .all(|r| r.name == person || r.investor_id.is_none()));
+    let roles = oe_store::investor_form_d(
+        &mut s.client,
+        &format!("cik:{}", {
+            let id = who.iter().find_map(|r| r.investor_id.clone()).unwrap();
+            id.strip_prefix("inv:cik:").unwrap().to_string()
+        }),
+    )
+    .unwrap();
+    assert_eq!(roles.total, 2, "one row per offering, not per amendment");
+    assert!(roles
+        .roles
+        .iter()
+        .all(|r| r.issuer_cik == cik && r.url.contains("/Archives/edgar/data/")));
+    assert_eq!(roles.roles[0].accession, "0000000003-26-000003");
+    assert_eq!(roles.roles[1].accession, "0000000002-26-000002");
+    assert_eq!(
+        roles.roles[1].relationships,
+        ["Executive Officer", "Director"]
+    );
+    // An unknown investor: nothing, no error.
+    let none = oe_store::investor_form_d(&mut s.client, "cik:1").unwrap();
+    assert_eq!(none.total, 0);
+    s.finish();
+}
+
+fn amended_related(
+    p: &oe_store::PrivateRaises,
+    file_number: &str,
+) -> Vec<oe_store::RelatedPersonOut> {
+    p.offerings
+        .iter()
+        .find(|o| o.file_number.as_deref() == Some(file_number))
+        .unwrap()
+        .related
+        .clone()
 }

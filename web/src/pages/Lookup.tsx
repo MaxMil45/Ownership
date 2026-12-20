@@ -14,6 +14,7 @@ import { OfficialTradeTable } from "./Congress";
 import { inShort, kindLabel, oneLine } from "../describe";
 import { FundHoldings } from "../Holdings";
 import { InvestorNotices } from "../InvestorNotices";
+import { InvestorFormD } from "../PrivateRaises";
 import { InvestorPanel } from "../InvestorPanel";
 import { relationSummaryLine } from "../investorText";
 import { Explain, InsightList } from "../ExplainBlocks";
@@ -163,6 +164,7 @@ function CandidateCard({
   const ciks = candidateCiks(c);
   const fundCik = c.fund?.cik ?? (c.kinds.includes("fund") ? (ciks[0] ?? null) : null);
   const insiderCiks = c.kinds.includes("insider") ? ciks.slice(0, MAX_PATTERN_CIKS) : [];
+  const hasFormD = inv !== null && inv.identities.some((i) => i.key.startsWith("fd:"));
   const hasNoticeIds =
     insiderCiks.length > 0 ||
     (inv !== null && inv.identities.some((i) => i.key.startsWith("f144:") || i.key.startsWith("i408:")));
@@ -248,6 +250,7 @@ function CandidateCard({
         <Patterns key={cik} cik={cik} />
       ))}
       {hasNoticeIds && <InvestorNotices investorKey={lookupKey} />}
+      {hasFormD && <InvestorFormD investorKey={lookupKey} />}
 
       {c.trades.length > 0 && (
         <section className="profile-section">

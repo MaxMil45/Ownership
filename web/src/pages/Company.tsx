@@ -24,6 +24,7 @@ import {
 } from "../CompanyContext";
 import { HolderView } from "../HolderView";
 import { OwnershipOverTime } from "../OwnershipOverTime";
+import { PrivateRaisesCard } from "../PrivateRaises";
 import { OwnershipMap } from "../OwnershipMap";
 import { count, daysBefore, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
@@ -517,6 +518,7 @@ export function Company({ route }: { route: Route }) {
                     <TradingPlansCard ctx={context.data} />
                   </>
                 )}
+                <PrivateRaisesCard cik={c.cik} />
                 {members.data && members.data.total > 0 && (
                   <div className="card">
                     <h2>Members of Congress who traded it</h2>

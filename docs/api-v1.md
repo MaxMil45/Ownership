@@ -211,6 +211,14 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `held_back`: amendments accepted after the day that the ledger did not apply (`outcome` `held_back` or `ambiguous`) with the linker's `reason`.
   - Each list holds at most `list_cap` (200) entries; the `*_total` fields count all.
 
+### `GET /v1/company/private-raises`
+
+- **Auth:** Required. Not cached. Added 2026-12-20 (additive).
+- **Purpose:** The private offerings a company (as issuer) filed a Form D or Form D/A for (ADR 0019), each as last stated: all statements of one offering share the SEC file number, and the latest one filed on or before `as_of` is shown. Facts as filed (the SEC data set is "as filed" and not guaranteed accurate); the receipt opens the filing.
+- **Query parameters:** `cik` (required, positive integer), `as_of` (optional `YYYY-MM-DD`, 2008-01-01 or later: what was known on that day; `400` otherwise).
+- **Response (`200`):** `{cik, offerings_total, offerings: PrivateOffering[], years: {year, offerings, amount_sold, amount_offered}[]}`. `offerings` is newest first by the offering's first Form D, at most 50; `years` covers every offering, bucketed by the year of its first Form D (`amount_sold` and `amount_offered` are sums of the latest statements; an indefinite offering counts nothing toward `amount_offered`).
+  - `PrivateOffering`: `{accession, url, file_number, filed_on, first_filed_on, statements, submission_type, issuer_name, entity_type, industry_group, fund_type, exemptions, first_sale_on, total_offering, total_offering_indefinite, amount_sold, remaining, remaining_indefinite, investors, minimum_investment, related}`. `filed_on` is the latest statement's filing date (`known_on`), `statements` counts the Form D and its amendments. `exemptions` are as filed (`06b` = Rule 506(b), `06c` = Rule 506(c), `04` = Rule 504, `3C` and `3C.7` = Investment Company Act exclusions). Amounts are dollars, `null` when not filed. `related`: `{name, relationships, clarification, investor_id}[]`, the related persons of that statement (executive officers, directors, promoters); `investor_id` is set when the registry tied the name to an investor (rule `registry.form_d_related@1`), else `null`. No address or phone number is stored.
+
 ### `GET /v1/filing`
 
 - **Auth:** Required. Not cached. Added 2026-12-11 (additive).
@@ -388,6 +396,12 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Response (`200`):**
   - `form144_total` (integer), `form144`: `{accession, url, company_cik, company, ticker, notice_date, filed_on, class_title, units, market_value, classes, plan_adoption_dates, relationships}[]`. `class_title`, `units` and `market_value` are the notice's first class; `classes` is every class it names, in order: `{class_title, units, market_value}[]` (a notice can name common and preferred stock, or two series).
   - `plans_total` (integer), `plans`: `{accession, url, company_cik, company, ticker, report_type, period_end, filed_on, title, adopted, terminated, rule_10b5_1, adoption_date, termination_date, securities_amount, duration_days}[]`.
+
+### `GET /v1/investor/form-d`
+
+- **Auth:** Required. Added 2026-12-20 (additive).
+- **Query parameters:** `id` (required, 1 to 200 chars: investor ID or identity key).
+- **Response (`200`):** `{total, roles: FormDRole[]}`: the private offerings that name the investor as related person, one row per offering (its latest statement that names them), newest first, at most 50. `FormDRole`: `{accession, url, issuer_cik, issuer_name, file_number, filed_on, name_as_filed, relationships, clarification, total_offering, total_offering_indefinite, amount_sold, first_sale_on}`. Found only through links the registry made on an exact name at an issuer that also files Forms 3/4/5.
 
 ### `GET /v1/review`
 

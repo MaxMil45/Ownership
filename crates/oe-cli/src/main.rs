@@ -8,6 +8,8 @@ mod args;
 mod bulk13f;
 mod bulkcmd;
 #[cfg(feature = "db")]
+mod bulkformd;
+#[cfg(feature = "db")]
 mod bulknport;
 mod dashboard;
 #[cfg(feature = "db")]
@@ -369,6 +371,14 @@ USAGE:
         annual filer's latest count from up to 15 months before). Holdings then show as a
         percent of the company. Run after `oe bulk-13f`.
 
+    oe bulk-form-d [--last 4 | --all] [--dir data/form_d] [--no-load] [--dry-run] [--offline]
+        Private offerings: every Form D and Form D/A from the SEC's quarterly Form D Data Sets
+        (2008 onwards, 3-4 MB a zip) into data/form_d/ and PostgreSQL: issuer, amounts offered and
+        sold, investors, exemptions, and the related persons (officers, directors, promoters).
+        No street address or phone number is read. Default: the newest 4 data sets. Run
+        `oe registry-build` afterwards to link related persons. Needs OE_USER_AGENT unless
+        --offline. See ADR 0019.
+
     oe sec-companies [--offline] [--file data/sec/company_tickers.json]
         The SEC's list of companies with a ticker (one request): names companies that file no
         Forms 3/4/5 (foreign issuers, ETF trusts), so 13F holdings of them can be linked and they
@@ -581,6 +591,8 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("bulk-13f") => bulk13f::bulk_13f(&args[1..]),
         #[cfg(feature = "db")]
+        Some("bulk-form-d") => bulkformd::bulk_form_d(&args[1..]),
+        #[cfg(feature = "db")]
         Some("bulk-nport") => bulknport::bulk_nport(&args[1..]),
         #[cfg(feature = "db")]
         Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
@@ -653,6 +665,7 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("model-export")
         | Some("model-scorecard")
         | Some("bulk-13f")
+        | Some("bulk-form-d")
         | Some("bulk-nport")
         | Some("sec-companies")
         | Some("shares-outstanding")

@@ -1763,3 +1763,71 @@ export interface CompanyContextResponse {
 }
 export const getCompanyContext = (cik: number, signal?: AbortSignal) =>
   request<CompanyContextResponse>(`/company/context?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export interface FormDRelatedPerson {
+  name: string;
+  relationships: string[];
+  clarification: string | null;
+  /** The registry's investor, when it tied this exact name to an insider of the same company. */
+  investor_id: string | null;
+}
+
+export interface PrivateOffering {
+  accession: string;
+  url: string;
+  file_number: string | null;
+  filed_on: string;
+  first_filed_on: string;
+  statements: number;
+  submission_type: string;
+  issuer_name: string;
+  entity_type: string | null;
+  industry_group: string | null;
+  fund_type: string | null;
+  exemptions: string[];
+  first_sale_on: string | null;
+  total_offering: number | null;
+  total_offering_indefinite: boolean;
+  amount_sold: number | null;
+  remaining: number | null;
+  remaining_indefinite: boolean;
+  investors: number | null;
+  minimum_investment: number | null;
+  related: FormDRelatedPerson[];
+}
+
+export interface PrivateRaisesResponse {
+  cik: number;
+  offerings_total: number;
+  offerings: PrivateOffering[];
+  years: { year: number; offerings: number; amount_sold: number; amount_offered: number }[];
+}
+
+/** The company's private offerings from Form D filings, each as last stated. */
+export const getPrivateRaises = (cik: number, signal?: AbortSignal) =>
+  request<PrivateRaisesResponse>(`/company/private-raises?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export interface FormDRole {
+  accession: string;
+  url: string;
+  issuer_cik: number;
+  issuer_name: string;
+  file_number: string | null;
+  filed_on: string;
+  name_as_filed: string;
+  relationships: string[];
+  clarification: string | null;
+  total_offering: number | null;
+  total_offering_indefinite: boolean;
+  amount_sold: number | null;
+  first_sale_on: string | null;
+}
+
+export interface InvestorFormDResponse {
+  total: number;
+  roles: FormDRole[];
+}
+
+/** Private offerings that name the investor as officer, director or promoter. */
+export const getInvestorFormD = (key: string, signal?: AbortSignal) =>
+  request<InvestorFormDResponse>(`/investor/form-d?id=${encodeURIComponent(key)}`, { signal });

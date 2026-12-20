@@ -1672,3 +1672,99 @@ pub(crate) fn research_json(study: Option<&str>, forward: &[String]) -> String {
         forward.join(",")
     )
 }
+
+fn opt_int(v: Option<i32>) -> String {
+    v.map_or_else(|| "null".to_string(), |x| x.to_string())
+}
+
+pub(crate) fn private_raises_json(p: &oe_store::PrivateRaises) -> String {
+    let offerings: Vec<String> = p
+        .offerings
+        .iter()
+        .map(|o| {
+            let related: Vec<String> = o
+                .related
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{{\"name\":{},\"relationships\":{},\"clarification\":{},\"investor_id\":{}}}",
+                        json_string(&r.name),
+                        str_array(&r.relationships),
+                        opt_str(r.clarification.as_deref()),
+                        opt_str(r.investor_id.as_deref())
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"accession\":{},\"url\":{},\"file_number\":{},\"filed_on\":{},\"first_filed_on\":{},\"statements\":{},\"submission_type\":{},\"issuer_name\":{},\"entity_type\":{},\"industry_group\":{},\"fund_type\":{},\"exemptions\":{},\"first_sale_on\":{},\"total_offering\":{},\"total_offering_indefinite\":{},\"amount_sold\":{},\"remaining\":{},\"remaining_indefinite\":{},\"investors\":{},\"minimum_investment\":{},\"related\":[{}]}}",
+                json_string(&o.accession),
+                json_string(&o.url),
+                opt_str(o.file_number.as_deref()),
+                json_string(&o.filed_on),
+                json_string(&o.first_filed_on),
+                o.statements,
+                json_string(&o.submission_type),
+                json_string(&o.issuer_name),
+                opt_str(o.entity_type.as_deref()),
+                opt_str(o.industry_group.as_deref()),
+                opt_str(o.fund_type.as_deref()),
+                str_array(&o.exemptions),
+                opt_str(o.first_sale_on.as_deref()),
+                json_number(o.total_offering),
+                o.total_offering_indefinite,
+                json_number(o.amount_sold),
+                json_number(o.remaining),
+                o.remaining_indefinite,
+                opt_int(o.investors),
+                json_number(o.minimum_investment),
+                related.join(",")
+            )
+        })
+        .collect();
+    let years: Vec<String> = p
+        .years
+        .iter()
+        .map(|y| {
+            format!(
+                "{{\"year\":{},\"offerings\":{},\"amount_sold\":{},\"amount_offered\":{}}}",
+                y.year,
+                y.offerings,
+                json_number(Some(y.amount_sold)),
+                json_number(Some(y.amount_offered))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"cik\":{},\"offerings_total\":{},\"offerings\":[{}],\"years\":[{}]}}",
+        p.cik,
+        p.offerings_total,
+        offerings.join(","),
+        years.join(",")
+    )
+}
+
+pub(crate) fn investor_form_d_json(f: &oe_store::InvestorFormD) -> String {
+    let roles: Vec<String> = f
+        .roles
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"accession\":{},\"url\":{},\"issuer_cik\":{},\"issuer_name\":{},\"file_number\":{},\"filed_on\":{},\"name_as_filed\":{},\"relationships\":{},\"clarification\":{},\"total_offering\":{},\"total_offering_indefinite\":{},\"amount_sold\":{},\"first_sale_on\":{}}}",
+                json_string(&r.accession),
+                json_string(&r.url),
+                r.issuer_cik,
+                json_string(&r.issuer_name),
+                opt_str(r.file_number.as_deref()),
+                json_string(&r.filed_on),
+                json_string(&r.name_as_filed),
+                str_array(&r.relationships),
+                opt_str(r.clarification.as_deref()),
+                json_number(r.total_offering),
+                r.total_offering_indefinite,
+                json_number(r.amount_sold),
+                opt_str(r.first_sale_on.as_deref())
+            )
+        })
+        .collect();
+    format!("{{\"total\":{},\"roles\":[{}]}}", f.total, roles.join(","))
+}
