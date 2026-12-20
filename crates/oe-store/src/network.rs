@@ -1489,6 +1489,7 @@ fn resolve_identities(
 fn resolve_pending(
     client: &mut Client,
     pending: Vec<Pending>,
+    totals: &mut HashMap<String, usize>,
 ) -> Result<Vec<Candidate>, StoreError> {
     let keys: Vec<String> = pending
         .iter()
@@ -1507,10 +1508,18 @@ fn resolve_pending(
             Other::Investor(i) => i.clone(),
             Other::Identity(k) => match map.get(k) {
                 Some(i) => i.clone(),
-                None => continue,
+                None => {
+                    if let Some(t) = totals.get_mut(&p.from_node) {
+                        *t = t.saturating_sub(1);
+                    }
+                    continue;
+                }
             },
         };
         if other == p.from_node {
+            if let Some(t) = totals.get_mut(&p.from_node) {
+                *t = t.saturating_sub(1);
+            }
             continue;
         }
         let mut e = p.edge;
@@ -1712,7 +1721,7 @@ pub fn neighbourhood(
     // First hop.
     let fronts = fronts_for(client, std::slice::from_ref(&center_id))?;
     let pending = fetch_pending(client, &fronts, &ctx, &mut totals)?;
-    let cands = resolve_pending(client, pending)?;
+    let cands = resolve_pending(client, pending, &mut totals)?;
     let kept = pick(cands, limits.center);
     let mut depth_of: BTreeMap<String, u8> = BTreeMap::new();
     depth_of.insert(center_id.clone(), 0);
@@ -1743,7 +1752,7 @@ pub fn neighbourhood(
         let fronts = fronts_for(client, &hop1)?;
         let mut totals2: HashMap<String, usize> = HashMap::new();
         let pending = fetch_pending(client, &fronts, &ctx, &mut totals2)?;
-        let cands = resolve_pending(client, pending)?;
+        let cands = resolve_pending(client, pending, &mut totals2)?;
         let mut per_node: Vec<(String, Groups)> = Vec::new();
         for id in &hop1 {
             let mine: Vec<Candidate> = cands
@@ -2045,8 +2054,13 @@ pub fn interlocks_from_rows(
     rows: &[BoardRow],
 ) -> (usize, BTreeMap<i64, Vec<SharedRole>>) {
     // Keep each investor's latest row per company (several CIKs may map to one).
+    // Partnerships that file as "director by deputization" (e.g. "667, L.P.")
+    // are not people sitting on a board.
     let mut latest: HashMap<(String, i64), &BoardRow> = HashMap::new();
     for r in rows {
+        if oe_core::text::is_organisation_name(&r.name) {
+            continue;
+        }
         let k = (r.investor_id.clone(), r.issuer_cik);
         match latest.get(&k) {
             Some(prev) if prev.on >= r.on => {}
@@ -2187,6 +2201,9 @@ pub fn leaders_from_rows(
 ) -> (PeopleRows<'_>, Vec<(i64, usize, usize)>, usize) {
     let mut latest: HashMap<(String, i64), &BoardRow> = HashMap::new();
     for r in rows {
+        if oe_core::text::is_organisation_name(&r.name) {
+            continue;
+        }
         let k = (r.investor_id.clone(), r.issuer_cik);
         match latest.get(&k) {
             Some(prev) if prev.on >= r.on => {}
@@ -2467,6 +2484,11 @@ mod tests {
             br("inv:b", "Bob", 1, "Director", "2026-01-01"),
             br("inv:b", "Bob", 2, "Director", "2026-01-01"),
             br("inv:c", "Cy", 4, "Director", "2026-01-01"),
+            // A partnership filing as director by deputization is left out.
+            br("inv:lp", "667, L.P.", 1, "Director", "2026-01-01"),
+            br("inv:lp", "667, L.P.", 2, "Director", "2026-01-01"),
+            br("inv:lp", "667, L.P.", 3, "Director", "2026-01-01"),
+            br("inv:lp", "667, L.P.", 4, "Director", "2026-01-01"),
         ];
         let (people, companies, multi) = leaders_from_rows(&rows, 10);
         assert_eq!(multi, 2);

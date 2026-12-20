@@ -23,6 +23,7 @@ import {
   TradingPlansCard,
 } from "../CompanyContext";
 import { HolderView } from "../HolderView";
+import { BoardInterlocksCard } from "../BoardInterlocks";
 import { OwnershipOverTime } from "../OwnershipOverTime";
 import { PrivateRaisesCard } from "../PrivateRaises";
 import { OwnershipMap } from "../OwnershipMap";
@@ -223,6 +224,7 @@ export function Company({ route }: { route: Route }) {
                   <ExternalLink url={`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c.cik}`}>
                     SEC EDGAR
                   </ExternalLink>{" "}
+                  · <a href={hashFor("/network", { cik: String(c.cik) })}>Network map</a>{" "}
                   · <a href={hashFor("/company")}>Switch company</a>
                 </div>
               </div>
@@ -291,6 +293,10 @@ export function Company({ route }: { route: Route }) {
                 <GlanceCard ctx={context.data} />
                 <PeersCard ctx={context.data} />
               </div>
+            )}
+
+            {(tab === "overview" || tab === "insiders" || tab === "all") && c.filings > 0 && (
+              <BoardInterlocksCard cik={c.cik} />
             )}
 
             {showOverview && c.filings > 0 && (
