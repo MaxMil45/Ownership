@@ -490,10 +490,23 @@ export interface InsiderTrade {
   amended: boolean;
   /** Larger than the company's known share count: probably a typo in the filing; its value is left out of sorting. */
   suspect: boolean;
-  /** `shares_over_outstanding`, `price_far_from_company` or `unverifiable_size`. */
+  /** `shares_over_outstanding`, `price_far_from_company`, `price_far_from_market` or `unverifiable_size`. */
   suspect_reason: string | null;
-  owners: number;
+  /** Every reporting owner of the filing; the headline owner (above) first. */
+  owners: InsiderOwner[];
   receipt: Receipt;
+}
+
+export interface InsiderOwner {
+  cik: number;
+  name: string;
+  investor_id: string | null;
+  director: boolean;
+  officer: boolean;
+  ten_percent_owner: boolean;
+  other: boolean;
+  title: string | null;
+  roles: string[];
 }
 
 export interface InsiderTradesResponse {

@@ -307,7 +307,12 @@ function Row({ t }: { t: InsiderTrade }) {
       </td>
       <td>
         <a href={insiderHref}>{displayName(t.owner_name)}</a>
-        {t.owners > 1 && <span className="muted"> + {t.owners - 1} more on the filing</span>}
+        {t.owners.length > 1 && (
+          <span className="muted" title={t.owners.slice(1).map((o) => displayName(o.name)).join("; ")}>
+            {" "}
+            + {t.owners.length - 1} other{t.owners.length > 2 ? "s" : ""}
+          </span>
+        )}
         <div className="muted">{roles}</div>
       </td>
       <td className={t.code === "P" ? "buy-text" : "sell-text"} title={`Traded ${days}`}>

@@ -105,7 +105,8 @@ fn migrate_is_idempotent() {
             "0040_schedule13_text_versions",
             "0041_step_stamp",
             "0042_lab",
-            "0043_price_raw_close_index"
+            "0043_price_raw_close_index",
+            "0044_open_market_index"
         ]
     );
     assert!(
@@ -6113,6 +6114,61 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
             ))
             .unwrap();
     }
+    // A joint trade: two filings (one per owner) list the same two owners and the same
+    // $3 M trade; one row. Issuer 700, owner 32 is its CFO.
+    for (n, owner) in [(20, 31), (21, 32)] {
+        let acc = format!("0000000002-26-0000{n}");
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '2026-01-26T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', 700, 'Joint Co', 'JNT');
+                 INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('{acc}', 0, {owner}), ('{acc}', 1, {});
+                 INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director,
+                        is_officer, is_ten_percent_owner, is_other, officer_title)
+                 VALUES ('{acc}', 0, 31, 'Joint Director', true, false, false, false, NULL),
+                        ('{acc}', 1, 32, 'Joint Cfo', false, true, false, false, 'Chief Financial Officer');
+                 INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect)
+                 VALUES ({n}0, '{acc}', 0, 700, {owner}, false, '2026-01-25', '2026-01-26T15:00:00Z', 'P',
+                         300000, 10, 'A', 900000, 'D');",
+                if owner == 31 { 32 } else { 31 }
+            ))
+            .unwrap();
+    }
+    // Market check: issuer 800's verified series closes at $10; $20 M at $100 a share is far from it,
+    // $20 M at $11 (issuer 900, close $10) is not. A mismatched series is never used (issuer 950).
+    s.client
+        .batch_execute(
+            "INSERT INTO price_daily (symbol, day, close, n) VALUES
+                 ('m800.us', '2026-01-26', 10, 1), ('m900.us', '2026-01-26', 10, 1), ('m950.us', '2026-01-26', 10, 1);
+             INSERT INTO issuer_price_series (issuer_cik, symbol, compared, median_gap, status) VALUES
+                 (800, 'm800.us', 5, 0.01, 'ok'), (900, 'm900.us', 5, 0.01, 'ok'), (950, 'm950.us', 5, 0.9, 'mismatch');",
+        )
+        .unwrap();
+    for (n, issuer, owner, shares, price) in [
+        (30, 800, 51, 200_000, 100),
+        (31, 900, 52, 1_818_000, 11),
+        (32, 950, 53, 199_000, 100),
+    ] {
+        let acc = format!("0000000002-26-0000{n}");
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '2026-01-27T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', {issuer}, 'Co {issuer}', 'C{issuer}');
+                 INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('{acc}', 0, {owner});
+                 INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect)
+                 VALUES ({n}0, '{acc}', 0, {issuer}, {owner}, false, '2026-01-26', '2026-01-27T15:00:00Z', 'P',
+                         {shares}, {price}, 'A', {shares} * 2, 'D');"
+            ))
+            .unwrap();
+    }
     let page = oe_store::insider_trades(
         &mut s.client,
         &InsiderTradeFilter {
@@ -6141,6 +6197,42 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
     // Suspect rows keep their value but rank after every row with one.
     assert_eq!(page.rows[0].owner_cik, 27);
     assert!(page.rows[page.rows.len() - 2..].iter().all(|t| t.suspect));
+    let market = |owner: i64| {
+        page.rows
+            .iter()
+            .find(|t| t.owner_cik == owner)
+            .map(|t| t.suspect_reason.clone())
+            .unwrap()
+    };
+    assert_eq!(market(51).as_deref(), Some("price_far_from_market"));
+    assert_eq!(market(52), None);
+    assert_eq!(
+        market(53),
+        None,
+        "only a series that passed its check is used"
+    );
+    // The joint trade is one row with both owners; any owner's role matches the filter.
+    let joint: Vec<_> = page.rows.iter().filter(|t| t.issuer_cik == 700).collect();
+    assert_eq!(joint.len(), 1, "{joint:?}");
+    assert_eq!(joint[0].accession, "0000000002-26-000020");
+    assert_eq!(
+        joint[0].owners.iter().map(|o| o.cik).collect::<Vec<_>>(),
+        vec![31, 32]
+    );
+    assert_eq!(joint[0].owners[1].name, "Joint Cfo");
+    assert_eq!(joint[0].shares, 300_000.0);
+    let cfo = oe_store::insider_trades(
+        &mut s.client,
+        &InsiderTradeFilter {
+            since: Some("2026-01-01".into()),
+            roles: vec![oe_store::RoleGroup::Cfo],
+            limit: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(cfo.rows.len(), 1);
+    assert_eq!(cfo.rows[0].issuer_cik, 700);
     let big = oe_store::insider_trades(
         &mut s.client,
         &InsiderTradeFilter {
@@ -6152,6 +6244,10 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
     )
     .unwrap();
     let owners: Vec<_> = big.rows.iter().map(|t| t.owner_cik).collect();
-    assert_eq!(owners, vec![27, 25], "suspect rows pass no dollar filter");
+    assert_eq!(
+        owners,
+        vec![27, 52, 53, 25],
+        "suspect rows pass no dollar filter"
+    );
     s.finish();
 }

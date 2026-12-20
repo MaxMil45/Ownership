@@ -116,7 +116,7 @@ pub use leadership::{item_words, leadership_changes, LeadershipChange};
 pub use market_trades::{
     csv_cell, insider_trades, insider_trades_csv, is_ceo_title, is_cfo_title, pct_change,
     role_groups, InsiderTrade, InsiderTradeFilter, InsiderTradePage, RoleGroup, Side as TradeSide,
-    Sort as TradeSort, DEFAULT_DAYS as INSIDER_TRADES_DEFAULT_DAYS,
+    Sort as TradeSort, TradeOwner, DEFAULT_DAYS as INSIDER_TRADES_DEFAULT_DAYS,
     MAX_CSV_ROWS as INSIDER_CSV_MAX_ROWS, MAX_PAGE as INSIDER_PAGE_MAX,
 };
 pub use matching::{match_page, CompanyMatch, PageMatches, MAX_CANDIDATES};

@@ -11,7 +11,7 @@
 //!
 //! A row is `suspect` (probably a typo in the filing; listed, but its value
 //! is left out of value sorting and the dollar filters) for one of three
-//! reasons, checked in this order:
+//! reasons, checked in this order (the numbering is the order):
 //! 1. `shares_over_outstanding`: its shares exceed the company's latest
 //!    known share count (`issuer_shares`, newest quarter on or before the
 //!    filing date), or the shares owned after exceed 1.5 times it.
@@ -19,8 +19,20 @@
 //!    at least 3 other priced open-market P/S rows of the same company from
 //!    other filings accepted in the 365 days before this one, its average
 //!    price is over 5 times or under 0.2 times their median price.
-//! 3. `unverifiable_size`: its value is over $1 billion and neither check
-//!    had anything to compare with (no share count, fewer than 3 prices).
+//! 3. `price_far_from_market`: its value is at least $10 million, the
+//!    company has a price series from the local price file that passed its own
+//!    check (`issuer_price_series.status = 'ok'`), and the close on or up to 7
+//!    calendar days (about 5 trading days) before its last trade day is over
+//!    3 times above or below its average price (the adjusted close, as
+//!    `price_daily` holds no unadjusted one yet). With no price file loaded
+//!    this never applies. Prices are read, never stored or sent anywhere.
+//! 4. `unverifiable_size`: its value is over $1 billion and no check had
+//!    anything to compare with (no share count, fewer than 3 prices, no
+//!    market close).
+//!
+//! A trade reported by several filings (each joint owner can file a copy that
+//! lists the same owners) is one row: same company, side, trade days, shares,
+//! value and owner set, counted once, with every owner listed.
 
 use crate::db::{check_schema, StoreError};
 use oe_core::{MAX_PLAUSIBLE_PRICE, MAX_PLAUSIBLE_ROW_VALUE};
@@ -223,6 +235,19 @@ pub struct InsiderTradeFilter {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct TradeOwner {
+    pub cik: i64,
+    pub name: String,
+    pub investor_id: Option<String>,
+    pub is_director: bool,
+    pub is_officer: bool,
+    pub is_ten_percent: bool,
+    pub is_other: bool,
+    pub officer_title: Option<String>,
+    pub roles: Vec<RoleGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct InsiderTrade {
     pub accession: String,
     /// US Eastern date the SEC accepted the filing.
@@ -260,10 +285,11 @@ pub struct InsiderTrade {
     /// typo in the filing. Its value is shown but left out of sorting and value
     /// filters. Unknown (false) when no share count is known for the company.
     pub suspect: bool,
-    /// Why: `shares_over_outstanding`, `price_far_from_company` or `unverifiable_size`.
+    /// Why: `shares_over_outstanding`, `price_far_from_company`, `price_far_from_market` or `unverifiable_size`.
     pub suspect_reason: Option<String>,
-    /// Reporting owners on the filing (a joint filing has more than one).
-    pub owners: i64,
+    /// Every reporting owner of the filing, the headline owner (`owner_cik` ...) first. A trade
+    /// reported by several filings of one joint group is one row.
+    pub owners: Vec<TradeOwner>,
     /// Bulk-loaded filing: only the filing date is known, not the time.
     pub filing_date_only: bool,
 }
@@ -312,7 +338,7 @@ pub fn insider_trades(
               AND t.transaction_date <= (t.known_at AT TIME ZONE 'America/New_York')::date
               AND t.transaction_date >= (t.known_at AT TIME ZONE 'America/New_York')::date - 365
               AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = t.id)
-        ), r AS (
+        ), r0 AS (
             SELECT accession, owner_cik, code, issuer_cik,
                    min(transaction_date) AS first_day, max(transaction_date) AS last_day,
                    sum(shares) AS shares,
@@ -325,12 +351,25 @@ pub fn insider_trades(
                    max(known_at) AS known_at
             FROM b
             GROUP BY accession, owner_cik, code, issuer_cik
+        ), r1 AS (
+            SELECT r0.*, (r0.known_at AT TIME ZONE 'America/New_York')::date AS filed_day,
+                   coalesce((SELECT array_agg(fo.owner_cik ORDER BY fo.owner_cik)
+                             FROM filing_owner fo WHERE fo.accession = r0.accession),
+                            ARRAY[r0.owner_cik]) AS owner_set
+            FROM r0
+        ), r AS (
+            -- One trade reported by several filings (each joint owner may file their own copy,
+            -- listing the same owners): the same company, side, days, shares, value and owners.
+            SELECT DISTINCT ON (issuer_cik, code, filed_day, first_day, last_day, shares, value, owner_set) *
+            FROM r1
+            ORDER BY issuer_cik, code, filed_day, first_day, last_day, shares, value, owner_set,
+                     known_at, accession
         ), g0 AS (
             SELECT r.*, i.issuer_name, i.ticker,
                    ro.owner_name, ro.is_director, ro.is_officer, ro.is_ten_percent_owner,
                    ro.is_other, ro.officer_title,
-                   regexp_replace(lower(coalesce(ro.officer_title, '')), '[^a-z0-9]+', ' ', 'g') AS norm,
-                   so.shares AS outstanding, cp.n AS cmp_n, cp.med AS cmp_median,
+                   ra.any_ceo, ra.any_cfo, ra.any_officer, ra.any_director, ra.any_ten,
+                   so.shares AS outstanding, cp.n AS cmp_n, cp.med AS cmp_median, mk.px AS market_px,
                    CASE WHEN r.holdings <= 1 AND r.after IS NOT NULL AND r.shares > 0 THEN
                         CASE WHEN r.code = 'P' THEN
                              CASE WHEN r.after - r.shares > 0 THEN r.shares / (r.after - r.shares) * 100 END
@@ -343,12 +382,28 @@ pub fn insider_trades(
                 SELECT * FROM filing_owner_role x
                 WHERE x.accession = r.accession AND x.owner_cik = r.owner_cik
                 ORDER BY x.position LIMIT 1) ro ON true
+            -- Any owner of the filing, for the role filters.
+            LEFT JOIN LATERAL (
+                SELECT bool_or(x.is_director) AS any_director, bool_or(x.is_officer) AS any_officer,
+                       bool_or(x.is_ten_percent_owner) AS any_ten,
+                       bool_or(regexp_replace(lower(coalesce(x.officer_title, '')), '[^a-z0-9]+', ' ', 'g') ~ $18::text) AS any_ceo,
+                       bool_or(regexp_replace(lower(coalesce(x.officer_title, '')), '[^a-z0-9]+', ' ', 'g') ~ $19::text) AS any_cfo
+                FROM filing_owner_role x WHERE x.accession = r.accession) ra ON true
             LEFT JOIN LATERAL (
                 SELECT s.shares FROM issuer_shares s
                 WHERE s.issuer_cik = r.issuer_cik
                   AND s.period <= (r.known_at AT TIME ZONE 'America/New_York')::date
                 ORDER BY s.period DESC LIMIT 1) so ON true
-            -- Only the large rows are checked against the company's own prices.
+            -- Only the large rows are checked against the company's own prices, and, when the
+            -- local price file has a verified series for it, the market close (adjusted close
+            -- unless an unadjusted one is loaded) on or just before the last trade day.
+            LEFT JOIN LATERAL (
+                SELECT coalesce(p.raw_close, p.close) AS px
+                FROM issuer_price_series ps
+                JOIN price_daily p ON p.symbol = ps.symbol
+                WHERE r.value >= 1e7 AND ps.issuer_cik = r.issuer_cik AND ps.status = 'ok'
+                  AND p.day <= r.last_day AND p.day >= r.last_day - 7
+                ORDER BY p.day DESC LIMIT 1) mk ON true
             LEFT JOIN LATERAL (
                 SELECT count(*) AS n,
                        percentile_cont(0.5) WITHIN GROUP (ORDER BY c.price_per_share) AS med
@@ -356,7 +411,7 @@ pub fn insider_trades(
                 WHERE r.value >= 1e7
                   AND c.issuer_cik = r.issuer_cik
                   AND c.accession <> r.accession
-                  AND c.transaction_date >= (r.known_at AT TIME ZONE 'America/New_York')::date - 730
+                  AND c.transaction_date >= (r.known_at AT TIME ZONE 'America/New_York')::date - 400
                   AND c.transaction_date <= (r.known_at AT TIME ZONE 'America/New_York')::date
                   -- (+ 0 keeps the planner on the issuer index: the known_at index would read 400k rows per row)
                   AND c.known_at + interval '0' < r.known_at
@@ -376,7 +431,12 @@ pub fn insider_trades(
                              AND (value / priced_shares > 5 * cmp_median
                                   OR value / priced_shares < 0.2 * cmp_median)
                              THEN 'price_far_from_company'
+                        WHEN value >= 1e7 AND market_px IS NOT NULL AND priced_shares > 0
+                             AND (value / priced_shares > 3 * market_px
+                                  OR value / priced_shares < market_px / 3)
+                             THEN 'price_far_from_market'
                         WHEN value > 1e9 AND outstanding IS NULL AND coalesce(cmp_n, 0) < 3
+                             AND market_px IS NULL
                              THEN 'unverifiable_size'
                    END AS reason
             FROM g0
@@ -401,16 +461,16 @@ pub fn insider_trades(
                after::float8, pct::float8,
                CASE WHEN plan THEN true WHEN plan_known > 0 THEN false END,
                amended, suspect, reason,
-               (SELECT count(*) FROM filing_owner fo WHERE fo.accession = g.accession),
+               owner_set,
                coalesce((SELECT fl.source = 'bulk' FROM filing fl WHERE fl.accession = g.accession), false),
                count(*) OVER ()
         FROM g
         WHERE (NOT $13::bool
-               OR ($14::bool AND norm ~ $18::text)
-               OR ($15::bool AND norm ~ $19::text)
-               OR ($16::bool AND coalesce(is_officer, false))
-               OR ($17::bool AND coalesce(is_director, false))
-               OR ($20::bool AND coalesce(is_ten_percent_owner, false)))
+               OR ($14::bool AND coalesce(any_ceo, false))
+               OR ($15::bool AND coalesce(any_cfo, false))
+               OR ($16::bool AND coalesce(any_officer, false))
+               OR ($17::bool AND coalesce(any_director, false))
+               OR ($20::bool AND coalesce(any_ten, false)))
         ORDER BY {order}
         LIMIT $6 OFFSET $7",
         order = f.sort.order()
@@ -499,24 +559,85 @@ pub fn insider_trades(
                 amended: r.get(21),
                 suspect: r.get(22),
                 suspect_reason: r.get(23),
-                owners: r.get(24),
+                owners: Vec::new(),
                 filing_date_only: r.get(25),
             }
         })
         .collect();
-    let keys: Vec<String> = out.iter().map(|t| format!("cik:{}", t.owner_cik)).collect();
-    if !keys.is_empty() {
-        let found: HashMap<String, String> = client
+    // Owners of each filing: roles by accession, investor ids by CIK.
+    let sets: Vec<Vec<i64>> = rows
+        .iter()
+        .map(|r| r.get::<_, Option<Vec<i64>>>(24).unwrap_or_default())
+        .collect();
+    let accessions: Vec<String> = out.iter().map(|t| t.accession.clone()).collect();
+    let mut role_rows: HashMap<(String, i64), TradeOwner> = HashMap::new();
+    let mut ciks: Vec<i64> = out.iter().map(|t| t.owner_cik).collect();
+    ciks.extend(sets.iter().flatten().copied());
+    if !accessions.is_empty() {
+        for r in client.query(
+            "SELECT accession, owner_cik, owner_name, is_director, is_officer, is_ten_percent_owner,
+                    is_other, officer_title
+             FROM filing_owner_role WHERE accession = ANY($1) ORDER BY accession, position DESC",
+            &[&accessions],
+        )? {
+            let (dir, off, ten): (bool, bool, bool) = (r.get(3), r.get(4), r.get(5));
+            let title: Option<String> = r.get(7);
+            role_rows.insert(
+                (r.get(0), r.get(1)),
+                TradeOwner {
+                    cik: r.get(1),
+                    name: r.get(2),
+                    investor_id: None,
+                    is_director: dir,
+                    is_officer: off,
+                    is_ten_percent: ten,
+                    is_other: r.get(6),
+                    roles: role_groups(dir, off, ten, title.as_deref()),
+                    officer_title: title,
+                },
+            );
+        }
+    }
+    ciks.sort_unstable();
+    ciks.dedup();
+    let keys: Vec<String> = ciks.iter().map(|c| format!("cik:{c}")).collect();
+    let found: HashMap<String, String> = if keys.is_empty() {
+        HashMap::new()
+    } else {
+        client
             .query(
                 "SELECT identity_key, investor_id FROM identity WHERE identity_key = ANY($1)",
                 &[&keys],
             )?
             .into_iter()
             .map(|r| (r.get(0), r.get(1)))
+            .collect()
+    };
+    for (t, set) in out.iter_mut().zip(&sets) {
+        let mut order = vec![t.owner_cik];
+        order.extend(set.iter().copied().filter(|c| *c != t.owner_cik));
+        t.owners = order
+            .into_iter()
+            .map(|cik| {
+                let mut o = role_rows
+                    .get(&(t.accession.clone(), cik))
+                    .cloned()
+                    .unwrap_or_else(|| TradeOwner {
+                        cik,
+                        name: format!("CIK {cik}"),
+                        investor_id: None,
+                        is_director: false,
+                        is_officer: false,
+                        is_ten_percent: false,
+                        is_other: false,
+                        officer_title: None,
+                        roles: Vec::new(),
+                    });
+                o.investor_id = found.get(&format!("cik:{cik}")).cloned();
+                o
+            })
             .collect();
-        for t in &mut out {
-            t.investor_id = found.get(&format!("cik:{}", t.owner_cik)).cloned();
-        }
+        t.investor_id = t.owners[0].investor_id.clone();
     }
     Ok(InsiderTradePage {
         total,
@@ -561,7 +682,13 @@ pub fn insider_trades_csv(rows: &[InsiderTrade]) -> String {
             csv_cell(t.ticker.as_deref().unwrap_or("")),
             csv_cell(&t.issuer_name),
             t.issuer_cik.to_string(),
-            csv_cell(&t.owner_name),
+            csv_cell(
+                &t.owners
+                    .iter()
+                    .map(|o| o.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
             t.owner_cik.to_string(),
             csv_cell(&roles.join(" ")),
             csv_cell(t.officer_title.as_deref().unwrap_or("")),
@@ -580,7 +707,7 @@ pub fn insider_trades_csv(rows: &[InsiderTrade]) -> String {
             if t.amended { "yes" } else { "no" }.to_string(),
             if t.suspect { "yes" } else { "no" }.to_string(),
             csv_cell(t.suspect_reason.as_deref().unwrap_or("")),
-            t.owners.to_string(),
+            t.owners.len().max(1).to_string(),
             csv_cell(&t.accession),
         ];
         out.push_str(&cells.join(","));
@@ -692,7 +819,30 @@ mod tests {
             amended: false,
             suspect: false,
             suspect_reason: None,
-            owners: 1,
+            owners: vec![
+                TradeOwner {
+                    cik: 2,
+                    name: "Doe, Jane".into(),
+                    investor_id: None,
+                    is_director: false,
+                    is_officer: true,
+                    is_ten_percent: false,
+                    is_other: false,
+                    officer_title: Some("CEO".into()),
+                    roles: vec![RoleGroup::Ceo, RoleGroup::Officer],
+                },
+                TradeOwner {
+                    cik: 3,
+                    name: "Roe; Rick".into(),
+                    investor_id: None,
+                    is_director: true,
+                    is_officer: false,
+                    is_ten_percent: false,
+                    is_other: false,
+                    officer_title: None,
+                    roles: vec![RoleGroup::Director],
+                },
+            ],
             filing_date_only: false,
         };
         let csv = insider_trades_csv(&[t]);
@@ -702,7 +852,7 @@ mod tests {
         assert_eq!(header.split(',').count(), 22);
         assert_eq!(
             row,
-            "2026-12-01,2026-11-30,2026-11-30,EVL,\"'=Evil, Co\",1,\"Doe, Jane\",2,ceo officer,CEO,buy,1000,12.5000,12500,11000,10.00,no,no,no,,1,0000000000-26-000001"
+            "2026-12-01,2026-11-30,2026-11-30,EVL,\"'=Evil, Co\",1,\"Doe, Jane; Roe; Rick\",2,ceo officer,CEO,buy,1000,12.5000,12500,11000,10.00,no,no,no,,2,0000000000-26-000001"
         );
     }
 

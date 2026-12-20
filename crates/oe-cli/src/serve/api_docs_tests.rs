@@ -575,7 +575,17 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         amended: false,
         suspect: false,
         suspect_reason: None,
-        owners: 1,
+        owners: vec![oe_store::TradeOwner {
+            cik: 1,
+            name: "Example Person".into(),
+            investor_id: Some("inv:cik:1".into()),
+            is_director: true,
+            is_officer: true,
+            is_ten_percent: false,
+            is_other: false,
+            officer_title: Some("CEO".into()),
+            roles: vec![oe_store::RoleGroup::Ceo],
+        }],
         filing_date_only: false,
     };
     check_payload(

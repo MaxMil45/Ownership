@@ -270,8 +270,10 @@ export function suspectWhy(reason: string | null): string {
       return "More shares than the company is known to have outstanding.";
     case "price_far_from_company":
       return "The price is over 5 times above or below the company's other recent insider trades.";
+    case "price_far_from_market":
+      return "The price is over 3 times above or below the market close around the trade day (from your own price file).";
     case "unverifiable_size":
-      return "A trade over $1 billion with no share count or other trades to check it against.";
+      return "A trade over $1 billion with no share count, other trades or market price to check it against.";
     default:
       return "Probably a typo in the filing.";
   }

@@ -1369,7 +1369,7 @@ pub(crate) fn insider_trades_json(
                 None => "null".to_string(),
             };
             format!(
-                "{{\"accession\":{},\"filed\":{},\"first_trade\":{},\"last_trade\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owner_cik\":{},\"owner_name\":{},\"investor_id\":{},\"director\":{},\"officer\":{},\"ten_percent_owner\":{},\"other\":{},\"title\":{},\"roles\":{},\"code\":{},\"shares\":{},\"avg_price\":{},\"value\":{},\"shares_after\":{},\"pct_change\":{},\"plan\":{},\"amended\":{},\"suspect\":{},\"suspect_reason\":{},\"owners\":{},\"receipt\":{}}}",
+                "{{\"accession\":{},\"filed\":{},\"first_trade\":{},\"last_trade\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owner_cik\":{},\"owner_name\":{},\"investor_id\":{},\"director\":{},\"officer\":{},\"ten_percent_owner\":{},\"other\":{},\"title\":{},\"roles\":{},\"code\":{},\"shares\":{},\"avg_price\":{},\"value\":{},\"shares_after\":{},\"pct_change\":{},\"plan\":{},\"amended\":{},\"suspect\":{},\"suspect_reason\":{},\"owners\":[{}],\"receipt\":{}}}",
                 json_string(&t.accession),
                 json_string(&t.filed),
                 json_string(&t.first_trade),
@@ -1396,7 +1396,26 @@ pub(crate) fn insider_trades_json(
                 t.amended,
                 t.suspect,
                 opt_str(t.suspect_reason.as_deref()),
-                t.owners,
+                t.owners
+                    .iter()
+                    .map(|o| {
+                        let roles: Vec<String> =
+                            o.roles.iter().map(|r| r.name().to_string()).collect();
+                        format!(
+                            "{{\"cik\":{},\"name\":{},\"investor_id\":{},\"director\":{},\"officer\":{},\"ten_percent_owner\":{},\"other\":{},\"title\":{},\"roles\":{}}}",
+                            o.cik,
+                            json_string(&o.name),
+                            opt_str(o.investor_id.as_deref()),
+                            o.is_director,
+                            o.is_officer,
+                            o.is_ten_percent,
+                            o.is_other,
+                            opt_str(o.officer_title.as_deref()),
+                            str_array(&roles)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
                 receipt_json(&Receipt {
                     accession: t.accession.clone(),
                     url: oe_edgar::filing_folder_url(

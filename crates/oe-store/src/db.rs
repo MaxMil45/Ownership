@@ -186,6 +186,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0043_price_raw_close_index",
         include_str!("../../../migrations/0043_price_raw_close_index.sql"),
     ),
+    (
+        "0044_open_market_index",
+        include_str!("../../../migrations/0044_open_market_index.sql"),
+    ),
 ];
 
 #[derive(Debug)]

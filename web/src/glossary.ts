@@ -225,8 +225,9 @@ export const GLOSSARY: GlossaryEntry[] = [
       "trades more shares than the company had outstanding at its latest quarterly count before the filing (or " +
       "leaves the insider over one and a half times that count); when it is worth $10 million or more and its " +
       "price is over five times above or below the median of the same company's other open-market trades in the " +
-      "year before; or when it is worth over $1 billion and there is no share count or other trades to check it " +
-      "against. It stays in the list with the figures as filed, but its dollar value is not used for sorting or " +
+      "year before; when it is worth $10 million or more and, if you have loaded a price file, its price is over " +
+      "three times above or below the market close around the trade day; or when it is worth over $1 billion and " +
+      "there is no share count, other trades or market price to check it against. It stays in the list with the figures as filed, but its dollar value is not used for sorting or " +
       "the dollar filters. Open the filing to see what it really says.",
   },
   {
