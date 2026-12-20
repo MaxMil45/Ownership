@@ -165,6 +165,32 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Auth:** Required. **Cached:** 10 minutes.
 - **Response (`200`):** `{"counts": {day, rule_id, events}[]}`.
 
+### `GET /v1/insider-trades`
+
+- **Auth:** Required. **Cached:** 10 minutes. Added 2026-12-20 (additive).
+- **Purpose:** The market-wide list of open-market insider trades: Form 3/4/5 non-derivative purchases (code `P`, not disposed) and sales (code `S`, not acquired) as the ledger holds them now (an amended row once), one row per filing, reporting owner and code, with shares summed and the value-weighted average price. Trades dated after their filing or more than a year before it are left out; amounts that cannot be real (see `oe_core::plausible_amounts`) are not added to `value`. It lists what was filed; it is not a recommendation.
+- **Query parameters (all optional):**
+  - `since`, `until`: filing date (US Eastern), `YYYY-MM-DD`; `since` defaults to 30 days ago; `400` for a bad date.
+  - `side`: `buy`, `sell` or `both` (default).
+  - `role`: comma-separated list of `ceo`, `cfo`, `officer`, `director`, `ten_percent`; a row matches when any owner of the filing is in any of them. `ceo` and `cfo` come from the words of the officer title (`CEO`, `chief executive`, `principal executive`; `CFO`, `chief financial`, `principal financial`).
+  - `min_value`, `max_value`: dollars, 0 or more. Rows without a plausible value, and suspect rows, never pass a value filter.
+  - `ticker` (as filed), `cik` (company CIK).
+  - `exclude_plan`: `1` leaves out rows the filing marks as a Rule 10b5-1 plan trade.
+  - `sort`: `value` (default, largest first, rows without a value and suspect rows last), `filed` (newest first) or `pct_change` (largest change of the holding first).
+  - `limit` (1 to 200, default 50), `offset` (0 to 1,000,000). Unknown parameters give `400`.
+- **Response (`200`):** `{total, limit, offset, since, trades: {accession, filed, first_trade, last_trade, issuer_cik, issuer_name, ticker, owner_cik, owner_name, investor_id, director, officer, ten_percent_owner, other, title, roles, code, shares, avg_price, value, shares_after, pct_change, plan, amended, suspect, suspect_reason, owners: {cik, name, investor_id, director, officer, ten_percent_owner, other, title, roles}[], receipt}[]}`.
+  - `filed` is the US Eastern date the SEC accepted the filing. `code` is `P` or `S`. `roles` lists the groups above the insider belongs to. `avg_price` and `value` are null when no row of the group has a plausible amount.
+  - `pct_change`: percent of the holding before the trade (buy: shares / (after - shares); sale: shares / (after + shares)); null for a first purchase, a missing figure, or a filing that mixes direct and indirect holdings.
+  - `suspect`: true when the filing's figures are probably a typo; `suspect_reason` says why (null otherwise), checked in this order: `shares_over_outstanding` (the shares traded exceed the company's latest known shares-outstanding count, `issuer_shares`, newest quarter on or before the filing date, or the shares owned after exceed 1.5 times it); `implausible_rows` (value of $10 million or more while some of the filing's rows were left out of the value as impossible amounts); `price_far_from_company` (value of $10 million or more and, with at least 3 other priced open-market buy or sale rows of the same company from other filings accepted in the 365 days before, the average price is over 5 times or under 0.2 times their median); `price_far_from_market` (value of $10 million or more, the company has a price series in the local price file (`oe prices-import`) that passed its own check (for rows of $100 million or more also one marked `mismatch`, where the company's filed prices disagree with the market), and the close on or up to 7 calendar days before the last trade day is over 3 times above or below the average price; the file's adjusted close is used, so a stock split inside the year can raise a false mark; never applies when no price file is loaded); `unverifiable_size` (value over $1 billion and none of the checks had anything to compare with: no share count, fewer than 3 comparison prices, no market close). A suspect row is still listed with its `value`, but that value is left out of `sort=value`, `min_value` and `max_value` (it sorts as having no value).
+  - `plan`: `true` when a row ticks the Rule 10b5-1 box, `false` when the filing has the box and it is not ticked, null when the filing does not say (the box exists from April 2023). `amended` is true when a row replaced an earlier filing's row. `owners` lists every reporting owner of the filing, the headline owner (the top-level `owner_cik`, `owner_name`, ...) first. The CSV joins their names with `; ` in `insider` and counts them in `reporting_owners`. `investor_id` is the registry id of the owner's CIK, or null.
+
+### `GET /v1/insider-trades.csv`
+
+- **Auth:** Required. Not cached. Added 2026-12-20 (additive).
+- **Query parameters:** as `GET /v1/insider-trades`, except `limit` is 1 to 10,000 (default 10,000).
+- **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="insider-trades.csv"`. Cells that start with `=`, `+`, `-` or `@` get a `'` in front so a spreadsheet does not run them as formulas; cells with a comma, quote or line break are quoted.
+  - Columns: `filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,suspect,suspect_reason,reporting_owners,accession`.
+
 ### `GET /v1/company`
 
 - **Auth:** Required.

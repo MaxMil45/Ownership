@@ -547,6 +547,69 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         &counts_json(&[("2026-11-18".into(), "insider.cluster_buy@1".into(), 2)]),
     );
 
+    let sample_trade = oe_store::InsiderTrade {
+        accession: "0000320193-26-000001".into(),
+        filed: "2026-11-18".into(),
+        first_trade: "2026-11-17".into(),
+        last_trade: "2026-11-17".into(),
+        issuer_cik: 320193,
+        issuer_name: "Example Corp".into(),
+        ticker: Some("EXMP".into()),
+        owner_cik: 1,
+        owner_name: "Example Person".into(),
+        investor_id: Some("inv:cik:1".into()),
+        is_director: true,
+        is_officer: true,
+        is_ten_percent: false,
+        is_other: false,
+        officer_title: Some("CEO".into()),
+        roles: vec![oe_store::RoleGroup::Ceo],
+        code: "P".into(),
+        shares: 1000.0,
+        priced_shares: 1000.0,
+        avg_price: Some(100.0),
+        value: Some(100_000.0),
+        shares_after: Some(11_000.0),
+        pct_change: Some(10.0),
+        plan: Some(false),
+        amended: false,
+        suspect: false,
+        suspect_reason: None,
+        owners: vec![oe_store::TradeOwner {
+            cik: 1,
+            name: "Example Person".into(),
+            investor_id: Some("inv:cik:1".into()),
+            is_director: true,
+            is_officer: true,
+            is_ten_percent: false,
+            is_other: false,
+            officer_title: Some("CEO".into()),
+            roles: vec![oe_store::RoleGroup::Ceo],
+        }],
+        filing_date_only: false,
+    };
+    check_payload(
+        "/v1/insider-trades",
+        &insider_trades_json(
+            &oe_store::InsiderTradePage {
+                total: 1,
+                since: "2026-10-19".into(),
+                rows: vec![sample_trade.clone()],
+            },
+            50,
+            0,
+        ),
+    );
+    let trades_hdr = oe_store::insider_trades_csv(&[sample_trade])
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        sections["/v1/insider-trades.csv"].contains(&trades_hdr),
+        "insider-trades.csv header not documented verbatim in docs/api-v1.md:\n{trades_hdr}"
+    );
+
     // Alert JSON embedded inside /v1/events
     let sample_alert = oe_alerts::Alert {
         key: "insider.cluster_buy@1|320193|2026-11-18".into(),

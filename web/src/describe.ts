@@ -5,7 +5,9 @@ import type { Candidate } from "./api";
 import { count, money, percent } from "./format";
 
 /** "director and CEO", "10% owner", "insider". */
-export function roleWords(r: Candidate["roles"][number]): string {
+export function roleWords(
+  r: Pick<Candidate["roles"][number], "officer" | "titles" | "director" | "ten_percent_owner" | "other">,
+): string {
   const parts: string[] = [];
   if (r.officer) parts.push(r.titles[0] ? r.titles[0] : "officer");
   if (r.director) parts.push("director");

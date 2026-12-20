@@ -7,6 +7,7 @@ import { Congress } from "./pages/Congress";
 import { DataHealth } from "./pages/DataHealth";
 import { Filing } from "./pages/Filing";
 import { Events } from "./pages/Events";
+import { InsiderTrades } from "./pages/InsiderTrades";
 import { Guide } from "./pages/Guide";
 import { History } from "./pages/History";
 import { Lab } from "./pages/Lab";
@@ -26,6 +27,7 @@ import { useAsync } from "./useAsync";
 const NAV: { path: string; label: string; also?: string[] }[] = [
   { path: "/", label: "Home" },
   { path: "/events", label: "Screener" },
+  { path: "/insiders", label: "Insider trades" },
   { path: "/company", label: "Companies", also: ["/fund", "/filing"] },
   { path: "/congress", label: "Congress" },
   { path: "/lab", label: "Lab" },
@@ -56,6 +58,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "Filings that matched one of the app's rules, newest first: cluster buys, planned sales, ended trading plans, new activist stakes, proxy fights, and 13F moves. Pick a preset or filter by kind, ticker, amount, or date.",
     terms: ["event", "cluster", "form144", "plan", "13d", "proxy", "known_on"],
+  },
+  "/insiders": {
+    title: "Insider trades",
+    intro:
+      "Every open-market buy and sale that company insiders reported on Form 4, across all companies, whether or not a rule fired. Largest first by default; filter by who traded, how much, and whether a trading plan was behind it. This page only lists what was filed.",
+    terms: ["open_market", "plan", "holding_change", "suspect", "insider", "form4", "known_on"],
   },
   "/company": {
     title: "Companies",
@@ -234,6 +242,7 @@ export function App() {
         {path === "/" && <Overview />}
         {path === "/search" && <Search route={route} />}
         {path === "/events" && <Events route={route} />}
+        {path === "/insiders" && <InsiderTrades route={route} />}
         {path === "/company" && <Company route={route} />}
         {path === "/fund" && <Fund route={route} />}
         {path === "/congress" && <Congress route={route} />}

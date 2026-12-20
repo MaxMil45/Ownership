@@ -205,6 +205,33 @@ export const GLOSSARY: GlossaryEntry[] = [
       "money at the going price, so those are the ones the charts and summaries count.",
   },
   {
+    id: "holding_change",
+    term: "Change of holding",
+    group: "reading",
+    short: "How much the trade moved the insider's own stake: shares traded as a share of what they held before.",
+    long:
+      "A buy of 1,000 shares that leaves the insider with 11,000 raised the stake by 10%; a sale of 1,000 that " +
+      "leaves 9,000 cut it by 10%. It is worked out from the \"shares owned after\" figure on the filing, so it is " +
+      "blank for a first purchase, when the figure is missing, or when the filing mixes direct and indirect " +
+      "holdings. A small trade can be a big step for someone who owns little, and the other way round.",
+  },
+  {
+    id: "suspect",
+    term: "Check filing",
+    group: "reading",
+    short: "The trade's size or price does not fit the company, so the filing probably has a typo.",
+    long:
+      "Some filings carry slips such as an extra zero or a count in the wrong unit. A row is marked when it " +
+      "trades more shares than the company had outstanding at its latest quarterly count before the filing (or " +
+      "leaves the insider over one and a half times that count); when it is worth $10 million or more but some " +
+      "of the filing's rows are impossible amounts; when it is worth $10 million or more and its " +
+      "price is over five times above or below the median of the same company's other open-market trades in the " +
+      "year before; when it is worth $10 million or more and, if you have loaded a price file, its price is over " +
+      "three times above or below the market close around the trade day; or when it is worth over $1 billion and " +
+      "there is no share count, other trades or market price to check it against. It stays in the list with the figures as filed, but its dollar value is not used for sorting or " +
+      "the dollar filters. Open the filing to see what it really says.",
+  },
+  {
     id: "vs_market",
     term: "vs market",
     group: "reading",
