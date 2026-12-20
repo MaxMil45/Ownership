@@ -15,6 +15,7 @@ import {
   toFilter,
   toggleRole,
   tradePresets,
+  suspectWhy,
   tradeRoleWords,
 } from "./insiderTradesText";
 
@@ -121,5 +122,8 @@ describe("row words", () => {
     expect(pctText(12.345)).toBe("12.3%");
     expect(pctText(0.5)).toBe("0.50%");
     expect(pctText(null)).toBe("–");
+    expect(suspectWhy("price_far_from_company")).toMatch(/5 times/);
+    expect(suspectWhy("unverifiable_size")).toMatch(/\$1 billion/);
+    expect(suspectWhy(null)).toMatch(/typo/);
   });
 });

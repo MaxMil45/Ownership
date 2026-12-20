@@ -19,6 +19,7 @@ import {
   roleList,
   sideWord,
   sortLabel,
+  suspectWhy,
   storeScreens,
   toFilter,
   toggleRole,
@@ -322,7 +323,7 @@ function Row({ t }: { t: InsiderTrade }) {
         {t.suspect && (
           <>
             {" "}
-            <span className="tag warn" title="Larger than the company's share count">
+            <span className="tag warn" title={suspectWhy(t.suspect_reason)}>
               <Term id="suspect">check filing</Term>
             </span>
           </>

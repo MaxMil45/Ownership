@@ -219,13 +219,15 @@ export const GLOSSARY: GlossaryEntry[] = [
     id: "suspect",
     term: "Check filing",
     group: "reading",
-    short: "The trade is larger than the company's whole share count, so the filing probably has a typo.",
+    short: "The trade's size or price does not fit the company, so the filing probably has a typo.",
     long:
-      "Some filings carry slips such as an extra zero or a count in the wrong unit. When the shares traded exceed " +
-      "the shares the company had outstanding at its latest quarterly count before the filing, or leave the insider " +
-      "holding over one and a half times that count, the row is marked. It stays in the list with the figures as " +
-      "filed, but its dollar value is not used for sorting or the dollar filters. Open the filing to see what it " +
-      "really says.",
+      "Some filings carry slips such as an extra zero or a count in the wrong unit. A row is marked when it " +
+      "trades more shares than the company had outstanding at its latest quarterly count before the filing (or " +
+      "leaves the insider over one and a half times that count); when it is worth $10 million or more and its " +
+      "price is over five times above or below the median of the same company's other open-market trades in the " +
+      "year before; or when it is worth over $1 billion and there is no share count or other trades to check it " +
+      "against. It stays in the list with the figures as filed, but its dollar value is not used for sorting or " +
+      "the dollar filters. Open the filing to see what it really says.",
   },
   {
     id: "vs_market",

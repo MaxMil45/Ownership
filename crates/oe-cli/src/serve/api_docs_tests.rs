@@ -574,6 +574,7 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         plan: Some(false),
         amended: false,
         suspect: false,
+        suspect_reason: None,
         owners: 1,
         filing_date_only: false,
     };

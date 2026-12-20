@@ -8,6 +8,19 @@
 //! it) are left out as in [`crate::trade_marks`]; implausible amounts are not
 //! added to the value, so a typed-in price can never top a "biggest buys"
 //! list. Nothing here is a recommendation: it lists what was filed.
+//!
+//! A row is `suspect` (probably a typo in the filing; listed, but its value
+//! is left out of value sorting and the dollar filters) for one of three
+//! reasons, checked in this order:
+//! 1. `shares_over_outstanding`: its shares exceed the company's latest
+//!    known share count (`issuer_shares`, newest quarter on or before the
+//!    filing date), or the shares owned after exceed 1.5 times it.
+//! 2. `price_far_from_company`: its value is at least $10 million and, with
+//!    at least 3 other priced open-market P/S rows of the same company from
+//!    other filings accepted in the 365 days before this one, its average
+//!    price is over 5 times or under 0.2 times their median price.
+//! 3. `unverifiable_size`: its value is over $1 billion and neither check
+//!    had anything to compare with (no share count, fewer than 3 prices).
 
 use crate::db::{check_schema, StoreError};
 use oe_core::{MAX_PLAUSIBLE_PRICE, MAX_PLAUSIBLE_ROW_VALUE};
@@ -247,6 +260,8 @@ pub struct InsiderTrade {
     /// typo in the filing. Its value is shown but left out of sorting and value
     /// filters. Unknown (false) when no share count is known for the company.
     pub suspect: bool,
+    /// Why: `shares_over_outstanding`, `price_far_from_company` or `unverifiable_size`.
+    pub suspect_reason: Option<String>,
     /// Reporting owners on the filing (a joint filing has more than one).
     pub owners: i64,
     /// Bulk-loaded filing: only the filing date is known, not the time.
@@ -315,12 +330,7 @@ pub fn insider_trades(
                    ro.owner_name, ro.is_director, ro.is_officer, ro.is_ten_percent_owner,
                    ro.is_other, ro.officer_title,
                    regexp_replace(lower(coalesce(ro.officer_title, '')), '[^a-z0-9]+', ' ', 'g') AS norm,
-                   so.shares AS outstanding,
-                   (so.shares IS NOT NULL
-                    AND (r.shares > so.shares OR r.after > so.shares * 1.5)) AS suspect,
-                   CASE WHEN so.shares IS NOT NULL
-                             AND (r.shares > so.shares OR r.after > so.shares * 1.5)
-                        THEN NULL ELSE r.value END AS sv,
+                   so.shares AS outstanding, cp.n AS cmp_n, cp.med AS cmp_median,
                    CASE WHEN r.holdings <= 1 AND r.after IS NOT NULL AND r.shares > 0 THEN
                         CASE WHEN r.code = 'P' THEN
                              CASE WHEN r.after - r.shares > 0 THEN r.shares / (r.after - r.shares) * 100 END
@@ -338,8 +348,44 @@ pub fn insider_trades(
                 WHERE s.issuer_cik = r.issuer_cik
                   AND s.period <= (r.known_at AT TIME ZONE 'America/New_York')::date
                 ORDER BY s.period DESC LIMIT 1) so ON true
+            -- Only the large rows are checked against the company's own prices.
+            LEFT JOIN LATERAL (
+                SELECT count(*) AS n,
+                       percentile_cont(0.5) WITHIN GROUP (ORDER BY c.price_per_share) AS med
+                FROM insider_transaction c
+                WHERE r.value >= 1e7
+                  AND c.issuer_cik = r.issuer_cik
+                  AND c.accession <> r.accession
+                  AND c.transaction_date >= (r.known_at AT TIME ZONE 'America/New_York')::date - 730
+                  AND c.transaction_date <= (r.known_at AT TIME ZONE 'America/New_York')::date
+                  -- (+ 0 keeps the planner on the issuer index: the known_at index would read 400k rows per row)
+                  AND c.known_at + interval '0' < r.known_at
+                  AND c.known_at + interval '0' >= r.known_at - interval '365 days'
+                  AND NOT c.is_derivative
+                  AND ((c.code = 'P' AND c.acquired_disposed IS DISTINCT FROM 'D')
+                       OR (c.code = 'S' AND c.acquired_disposed IS DISTINCT FROM 'A'))
+                  AND c.price_per_share > 0 AND c.shares > 0
+                  AND c.price_per_share <= $1::float8::numeric
+                  AND c.shares * c.price_per_share <= $2::float8::numeric
+                  AND NOT EXISTS (SELECT 1 FROM insider_transaction n WHERE n.supersedes_id = c.id)) cp ON true
+        ), g1 AS (
+            SELECT g0.*,
+                   CASE WHEN outstanding IS NOT NULL AND (shares > outstanding OR after > outstanding * 1.5)
+                             THEN 'shares_over_outstanding'
+                        WHEN value >= 1e7 AND coalesce(cmp_n, 0) >= 3 AND priced_shares > 0
+                             AND (value / priced_shares > 5 * cmp_median
+                                  OR value / priced_shares < 0.2 * cmp_median)
+                             THEN 'price_far_from_company'
+                        WHEN value > 1e9 AND outstanding IS NULL AND coalesce(cmp_n, 0) < 3
+                             THEN 'unverifiable_size'
+                   END AS reason
+            FROM g0
+        ), g2 AS (
+            SELECT *, (reason IS NOT NULL) AS suspect,
+                   CASE WHEN reason IS NULL THEN value END AS sv
+            FROM g1
         ), g AS (
-            SELECT * FROM g0
+            SELECT * FROM g2
             WHERE ($8::float8 IS NULL OR sv >= $8::float8)
               AND ($9::float8 IS NULL OR sv <= $9::float8)
               AND ($10::text IS NULL OR upper(ticker) = upper($10::text))
@@ -354,7 +400,7 @@ pub fn insider_trades(
                code, shares::float8, priced_shares::float8, value::float8,
                after::float8, pct::float8,
                CASE WHEN plan THEN true WHEN plan_known > 0 THEN false END,
-               amended, suspect,
+               amended, suspect, reason,
                (SELECT count(*) FROM filing_owner fo WHERE fo.accession = g.accession),
                coalesce((SELECT fl.source = 'bulk' FROM filing fl WHERE fl.accession = g.accession), false),
                count(*) OVER ()
@@ -407,11 +453,11 @@ pub fn insider_trades(
         )
     };
     let rows = run(client, f.limit.clamp(1, MAX_CSV_ROWS), f.offset.max(0))?;
-    let mut total = rows.first().map_or(0, |r| r.get::<_, i64>(25));
+    let mut total = rows.first().map_or(0, |r| r.get::<_, i64>(26));
     if rows.is_empty() && f.offset > 0 {
         // A page past the end has no row to carry the count: ask for the first row.
         let first = run(client, 1, 0)?;
-        total = first.first().map_or(0, |r| r.get::<_, i64>(25));
+        total = first.first().map_or(0, |r| r.get::<_, i64>(26));
     }
     let mut out: Vec<InsiderTrade> = rows
         .iter()
@@ -452,8 +498,9 @@ pub fn insider_trades(
                 plan: r.get(20),
                 amended: r.get(21),
                 suspect: r.get(22),
-                owners: r.get(23),
-                filing_date_only: r.get(24),
+                suspect_reason: r.get(23),
+                owners: r.get(24),
+                filing_date_only: r.get(25),
             }
         })
         .collect();
@@ -503,7 +550,7 @@ fn num(v: Option<f64>, decimals: usize) -> String {
 /// numbers (a leading minus in a number is never a text cell).
 pub fn insider_trades_csv(rows: &[InsiderTrade]) -> String {
     let mut out = String::from(
-        "filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,suspect,reporting_owners,accession\n",
+        "filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,suspect,suspect_reason,reporting_owners,accession\n",
     );
     for t in rows {
         let roles: Vec<&str> = t.roles.iter().map(|r| r.name()).collect();
@@ -532,6 +579,7 @@ pub fn insider_trades_csv(rows: &[InsiderTrade]) -> String {
             .to_string(),
             if t.amended { "yes" } else { "no" }.to_string(),
             if t.suspect { "yes" } else { "no" }.to_string(),
+            csv_cell(t.suspect_reason.as_deref().unwrap_or("")),
             t.owners.to_string(),
             csv_cell(&t.accession),
         ];
@@ -643,6 +691,7 @@ mod tests {
             plan: Some(false),
             amended: false,
             suspect: false,
+            suspect_reason: None,
             owners: 1,
             filing_date_only: false,
         };
@@ -650,10 +699,10 @@ mod tests {
         let mut lines = csv.lines();
         let header = lines.next().unwrap();
         let row = lines.next().unwrap();
-        assert_eq!(header.split(',').count(), 21);
+        assert_eq!(header.split(',').count(), 22);
         assert_eq!(
             row,
-            "2026-12-01,2026-11-30,2026-11-30,EVL,\"'=Evil, Co\",1,\"Doe, Jane\",2,ceo officer,CEO,buy,1000,12.5000,12500,11000,10.00,no,no,no,1,0000000000-26-000001"
+            "2026-12-01,2026-11-30,2026-11-30,EVL,\"'=Evil, Co\",1,\"Doe, Jane\",2,ceo officer,CEO,buy,1000,12.5000,12500,11000,10.00,no,no,no,,1,0000000000-26-000001"
         );
     }
 

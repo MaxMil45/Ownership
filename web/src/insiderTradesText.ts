@@ -262,3 +262,17 @@ export function storeScreens(list: SavedScreen[]): boolean {
     return false;
   }
 }
+
+/** Why a row is marked "check filing", in a sentence (the tag's hover text). */
+export function suspectWhy(reason: string | null): string {
+  switch (reason) {
+    case "shares_over_outstanding":
+      return "More shares than the company is known to have outstanding.";
+    case "price_far_from_company":
+      return "The price is over 5 times above or below the company's other recent insider trades.";
+    case "unverifiable_size":
+      return "A trade over $1 billion with no share count or other trades to check it against.";
+    default:
+      return "Probably a typo in the filing.";
+  }
+}

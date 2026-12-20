@@ -6074,3 +6074,84 @@ fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
     );
     s.finish();
 }
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspect() {
+    use oe_store::InsiderTradeFilter;
+    let mut s = Scratch::new("insider_price");
+    migrate(&mut s.client).unwrap();
+    // (n, day, issuer, owner, shares, price)
+    let trades: [(u32, &str, i64, i64, i64, i64); 8] = [
+        (1, "2026-01-05", 200, 21, 1000, 10),
+        (2, "2026-01-06", 200, 22, 1000, 11),
+        (3, "2026-01-07", 200, 23, 1000, 9),
+        // $50 M at $500 a share against a median of $10: price far from the company.
+        (4, "2026-01-20", 200, 24, 100_000, 500),
+        // $12 M at $12: fine.
+        (5, "2026-01-21", 200, 25, 1_000_000, 12),
+        // $2 B, a company with no history and no share count: unverifiable.
+        (6, "2026-01-22", 300, 26, 100_000_000, 20),
+        // $20 M at $2: 100,000 other rows are not there, but only two prices exist.
+        (7, "2026-01-23", 400, 27, 10_000_000, 2),
+        (8, "2026-01-24", 400, 28, 1000, 2),
+    ];
+    for (n, day, issuer, owner, shares, price) in trades {
+        let acc = format!("0000000002-26-00000{n}");
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '{day}T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', {issuer}, 'Co {issuer}', 'C{issuer}');
+                 INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('{acc}', 0, {owner});
+                 INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect)
+                 VALUES ({n}, '{acc}', 1, {issuer}, {owner}, false, '{day}', '{day}T15:00:00Z', 'P',
+                         {shares}, {price}, 'A', {shares} * 2, 'D');"
+            ))
+            .unwrap();
+    }
+    let page = oe_store::insider_trades(
+        &mut s.client,
+        &InsiderTradeFilter {
+            since: Some("2026-01-01".into()),
+            limit: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reason = |owner: i64| {
+        page.rows
+            .iter()
+            .find(|t| t.owner_cik == owner)
+            .map(|t| t.suspect_reason.clone())
+            .unwrap()
+    };
+    assert_eq!(reason(24).as_deref(), Some("price_far_from_company"));
+    assert_eq!(reason(25), None);
+    assert_eq!(reason(26).as_deref(), Some("unverifiable_size"));
+    assert_eq!(
+        reason(27),
+        None,
+        "$20 M with fewer than 3 prices is not over $1 B"
+    );
+    assert_eq!(reason(21), None);
+    // Suspect rows keep their value but rank after every row with one.
+    assert_eq!(page.rows[0].owner_cik, 27);
+    assert!(page.rows[page.rows.len() - 2..].iter().all(|t| t.suspect));
+    let big = oe_store::insider_trades(
+        &mut s.client,
+        &InsiderTradeFilter {
+            since: Some("2026-01-01".into()),
+            min_value: Some(1e7),
+            limit: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let owners: Vec<_> = big.rows.iter().map(|t| t.owner_cik).collect();
+    assert_eq!(owners, vec![27, 25], "suspect rows pass no dollar filter");
+    s.finish();
+}
