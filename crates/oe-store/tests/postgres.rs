@@ -106,7 +106,8 @@ fn migrate_is_idempotent() {
             "0041_step_stamp",
             "0042_lab",
             "0043_price_raw_close_index",
-            "0044_open_market_index"
+            "0044_open_market_index",
+            "0045_form_d"
         ]
     );
     assert!(

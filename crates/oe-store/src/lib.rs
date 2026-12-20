@@ -22,6 +22,7 @@ pub mod distress_inputs;
 pub mod events;
 pub mod f13;
 pub mod f13_events;
+pub mod form_d;
 pub mod filing_view;
 pub mod forward;
 pub mod gate3;
@@ -100,6 +101,10 @@ pub use f13::{
     manager_holdings, mark_other_manager_set, rebuild_positions, rebuild_positions_for,
     relink_data_set, CompanyHolders, F13BuildReport, F13LoadReport, F13RelinkReport, HolderQuarter,
     HolderRow, IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
+};
+pub use form_d::{
+    company_private_raises, investor_form_d, load_data_set as load_form_d_data_set, FormDLoadReport,
+    FormDRole, InvestorFormD, PrivateOffering, PrivateRaises, RelatedPersonOut, YearTotal,
 };
 pub use f13_events::{
     f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
