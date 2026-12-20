@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { findCompanies, getCompany, getEvents, getModelScores, getOfficialTrades, getPrices, getTrades, type CompanyResponse } from "../api";
+import { findCompanies, getCompany, getCompanyContext, getEvents, getModelScores, getOfficialTrades, getPrices, getTrades, type CompanyResponse } from "../api";
 import { OfficialTradeTable, ownerLabel, rangeLabel, sideLabel } from "./Congress";
 import { BuySellChart } from "../charts";
 import { InsightList, TradeExplanations } from "../ExplainBlocks";
@@ -11,6 +11,17 @@ import { EventList } from "../EventList";
 import { CompanyHolders } from "../Holdings";
 import { CompanyFunds } from "../FundsHolding";
 import { AsOfPanel } from "../AsOfPanel";
+import {
+  FilingsTimeline,
+  GlanceCard,
+  IndustryChip,
+  PeersCard,
+  PlannedSalesCard,
+  ProxyFightsCard,
+  StatusBadgeView,
+  StatusCard,
+  TradingPlansCard,
+} from "../CompanyContext";
 import { HolderView } from "../HolderView";
 import { OwnershipOverTime } from "../OwnershipOverTime";
 import { OwnershipMap } from "../OwnershipMap";
@@ -141,6 +152,7 @@ export function Company({ route }: { route: Route }) {
     (s) => (valid ? getModelScores(cik, s).catch(() => null) : Promise.resolve(null)),
     [cik],
   );
+  const context = useAsync((s) => (valid ? getCompanyContext(cik, s) : Promise.resolve(null)), [cik]);
   const [years, setYears] = useState<number | null>(5);
   const owner = Number(route.params.owner ?? "") || null;
   const [selected, setSelected] = useState<ReadonlySet<number> | null>(owner ? new Set([owner]) : null);
@@ -180,6 +192,18 @@ export function Company({ route }: { route: Route }) {
                   <h2>{c.name}</h2>
                   <WatchButton item={{ kind: "company", cik: c.cik, name: c.name, ticker: c.ticker }} />
                 </div>
+                {context.data && (context.data.industry || context.data.badge) && (
+                  <div className="company-tags">
+                    <IndustryChip
+                      ctx={context.data}
+                      onPeers={() => {
+                        if (tab !== "overview" && tab !== "all") setTab("overview");
+                        setTimeout(() => document.getElementById("peers")?.scrollIntoView({ block: "start" }), 150);
+                      }}
+                    />
+                    <StatusBadgeView ctx={context.data} />
+                  </div>
+                )}
                 {c.former_names && c.former_names.length > 0 && (
                   <div className="sub">
                     Formerly{" "}
@@ -258,6 +282,14 @@ export function Company({ route }: { route: Route }) {
 
             {(tab === "overview" || tab === "holders" || tab === "all") && (
               <OwnershipMap cik={c.cik} name={c.name} ticker={c.ticker} />
+            )}
+
+            {showOverview && context.error && <div className="error">Company context: {context.error}</div>}
+            {showOverview && context.data && (
+              <div className="grid2">
+                <GlanceCard ctx={context.data} />
+                <PeersCard ctx={context.data} />
+              </div>
             )}
 
             {showOverview && c.filings > 0 && (
@@ -476,6 +508,15 @@ export function Company({ route }: { route: Route }) {
 
             {showEvents && (
               <>
+                {context.data && (
+                  <>
+                    <StatusCard ctx={context.data} />
+                    <FilingsTimeline ctx={context.data} />
+                    <ProxyFightsCard ctx={context.data} />
+                    <PlannedSalesCard ctx={context.data} />
+                    <TradingPlansCard ctx={context.data} />
+                  </>
+                )}
                 {members.data && members.data.total > 0 && (
                   <div className="card">
                     <h2>Members of Congress who traded it</h2>

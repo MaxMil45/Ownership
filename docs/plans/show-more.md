@@ -16,7 +16,7 @@ rankings, sorting, export and network views those products have. Decided 2026-12
 | # | Topic | Branch | Kind |
 |---|-------|--------|------|
 | 1 | DONE 2026-12-20. Market-wide insider screener: biggest open-market buys/sells, role/amount/date filters, routine and plan trades marked, sortable columns, CSV export, saved screens; Screener sort | `feat/insider-screener` | A1 |
-| 2 | Company page context: industry (SIC) and peers, financials summary, delisting status, 8-K item timeline, company-level proxy fights, Form 144 notices, 10b5-1 plans | `feat/company-context` | A5 |
+| 2 | DONE 2026-12-20. Company page context: industry (SIC) and peers, financials summary, delisting status, 8-K item timeline, company-level proxy fights, Form 144 notices, 10b5-1 plans | `feat/company-context` | A5 |
 | 3 | Form D: private raises and their related persons (new affiliations), on company and person pages | `feat/form-d` | B (ADR first) |
 | 4 | Network page: multi-hop person/company/fund graph, relationships drawn, board interlocks from Form 3/4 roles (+ Form D related persons) | `feat/network` | A2 |
 | 5 | Congress rankings: most bought/sold tickers, sectors, self/spouse filter, committees beside trades, `since` filter | `feat/congress-rankings` | A3 |

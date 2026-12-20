@@ -6253,3 +6253,136 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
     );
     s.finish();
 }
+
+/// The company page's context reads only what is stored for that company:
+/// same-SIC peers (not itself, not another code), first-filed financials,
+/// the status badge, 8-K items of the last three years with plain names, and
+/// the company-level lists with their totals.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn company_context_collects_industry_financials_status_and_lists() {
+    let mut s = Scratch::new("company_context");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO issuer_sic (cik, sic, sic_description, fetched_on) VALUES
+            (500, '3571', 'Electronic Computers', current_date),
+            (501, '3571', 'Electronic Computers', current_date),
+            (502, '3571', 'Electronic Computers', current_date),
+            (503, '2834', 'Pharmaceutical Preparations', current_date);
+         INSERT INTO issuer_directory (cik, name, ticker, source) VALUES
+            (500, 'Main Corp', 'MAIN', 'sec_list'), (501, 'Peer One', 'PONE', 'sec_list'),
+            (502, 'Peer Two', NULL, 'sec_list'), (503, 'Other Industry', 'OTHR', 'sec_list');
+         INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession) VALUES
+            (501, '2026-06-30', 5000, '2026-07-30', 'dei:EntityCommonStockSharesOutstanding', '0000000501-26-000001'),
+            (502, '2026-06-30', 9000, '2026-07-30', 'dei:EntityCommonStockSharesOutstanding', '0000000502-26-000001'),
+            (500, '2026-06-30', 100, '2026-07-30', 'dei:EntityCommonStockSharesOutstanding', '0000000500-26-000001');
+         INSERT INTO financial_fact (cik, concept, period_start, period_end, filed, value, accession) VALUES
+            (500, 'NetIncomeLoss', current_date - 800, current_date - 435, current_date - 400, 2000, '0000000500-25-000001'),
+            (500, 'Revenues', current_date - 800, current_date - 435, current_date - 400, 9000, '0000000500-25-000001'),
+            (500, 'Assets', '', current_date - 435, current_date - 400, 50000, '0000000500-25-000001'),
+            (500, 'Assets', '', current_date - 70, current_date - 40, 60000, '0000000500-26-000002');
+         INSERT INTO delisting (issuer_cik, known_on, form, accession, item) VALUES
+            (500, current_date - 900, '25', '0000000500-23-000009', ''),
+            (500, current_date - 900, '8-K', '0000000500-23-000010', '3.01');
+         INSERT INTO issuer_filing_item (issuer_cik, known_on, form, accession, item) VALUES
+            (500, current_date - 10, '8-K', '0000000500-26-000011', '2.02'),
+            (500, current_date - 10, '8-K', '0000000500-26-000011', '9.01'),
+            (500, current_date - 20, '8-K/A', '0000000500-26-000010', '5.02'),
+            (500, current_date - 30, 'NT 10-Q', '0000000500-26-000009', ''),
+            (500, current_date - 1500, '8-K', '0000000500-21-000001', '1.01');
+         INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+            ('0000000900-26-000001', 'DFAN14A', 900, now() - interval '5 days', 'u', 'x'),
+            ('0000000800-26-000001', '144', 800, now() - interval '4 days', 'u', 'x'),
+            ('0000000500-26-000003', '10-Q', 500, now() - interval '3 days', 'u', 'x');
+         INSERT INTO contest_filing (accession, form, subject_cik, subject_name)
+            VALUES ('0000000900-26-000001', 'DFAN14A', 500, 'Main Corp');
+         INSERT INTO contest_filer (accession, position, cik, name)
+            VALUES ('0000000900-26-000001', 0, 900, 'Activist LP');
+         INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships,
+                                     notice_date, plan_adoption_dates)
+            VALUES ('0000000800-26-000001', 500, 'Main Corp', 'Jane Seller', '{Officer}', current_date - 4, '{}');
+         INSERT INTO form144_security (accession, position, class_title, units, aggregate_market_value) VALUES
+            ('0000000800-26-000001', 0, 'Common', 100, 5000), ('0000000800-26-000001', 1, 'Preferred', 10, 700);
+         INSERT INTO trading_arrangement (accession, position, registrant_cik, report_type, period_end, person,
+                                          title, rule_10b5_1_adopted, rule_10b5_1_terminated, non_rule_adopted,
+                                          non_rule_terminated, adoption_date)
+            VALUES ('0000000500-26-000003', 0, 500, '10-Q', current_date - 40, 'Jane Seller', 'CEO',
+                    true, false, false, false, current_date - 60);",
+    )
+    .unwrap();
+
+    let x = oe_store::company_context(c, 500).unwrap();
+    let ind = x.industry.as_ref().unwrap();
+    assert_eq!((ind.sic.as_str(), ind.division.as_str()), ("3571", "D"));
+    // Peers: the other two with the same code, the bigger share count first
+    // (no 13F data loaded); never itself or the other code.
+    assert_eq!(x.peers_basis, "shares");
+    assert_eq!(x.peers_total, 2);
+    let peer_ciks: Vec<i64> = x.peers.iter().map(|p| p.cik).collect();
+    assert_eq!(peer_ciks, vec![502, 501]);
+
+    let net = x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "net_income")
+        .unwrap();
+    assert_eq!(net.annual.as_ref().unwrap().value, 2000.0);
+    let rev = x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "revenue")
+        .unwrap();
+    assert_eq!(rev.latest.as_ref().unwrap().concept, "Revenues");
+    let assets = x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "total_assets")
+        .unwrap();
+    assert_eq!(assets.latest.as_ref().unwrap().value, 60000.0);
+    assert_eq!(assets.annual.as_ref().unwrap().value, 50000.0);
+    assert!(x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "cash")
+        .unwrap()
+        .latest
+        .is_none());
+    assert_eq!(
+        x.financials.shares_outstanding.as_ref().unwrap().shares,
+        100.0
+    );
+
+    // Status: both rows, but a badge only if the company went quiet. It filed
+    // 8-Ks long after the Form 25, so there is none.
+    assert_eq!(x.status.len(), 2);
+    assert!(x.badge.is_none());
+
+    // 8-K: two filings in three years (the 2021 one and the late-filing
+    // notice are out), items named in plain words.
+    assert_eq!(x.eight_k_total, 2);
+    assert_eq!(x.eight_k[0].form, "8-K");
+    assert_eq!(x.eight_k[0].items.len(), 2);
+    assert_eq!(x.eight_k[0].items[0].name, "Reported results (earnings)");
+    assert_eq!(x.eight_k[1].form, "8-K/A");
+
+    assert_eq!(
+        (x.contests_total, x.contests[0].filers.clone()),
+        (1, vec!["Activist LP".to_string()])
+    );
+    assert_eq!((x.form144_total, x.form144[0].classes.len()), (1, 2));
+    assert_eq!(x.form144[0].classes[1].class_title, "Preferred");
+    assert_eq!(
+        (x.plans_total, x.plans[0].rule_10b5_1, x.plans[0].adopted),
+        (1, true, true)
+    );
+
+    // A company with nothing stored: empty lists, no error.
+    let none = oe_store::company_context(c, 999).unwrap();
+    assert!(none.industry.is_none() && none.eight_k.is_empty() && none.plans_total == 0);
+    s.finish();
+}

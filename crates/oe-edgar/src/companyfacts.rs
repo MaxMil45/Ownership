@@ -121,8 +121,9 @@ pub fn parse_companyfacts_shares(text: &str) -> Result<(u64, Vec<CompanySharesFa
     Ok((cik, out))
 }
 
-/// The `us-gaap` concepts (in USD) the distress model reads
-/// (`models/specs/company.bankruptcy.v1.md`).
+/// The `us-gaap` concepts (in USD) stored: the ones the distress model reads
+/// (`models/specs/company.bankruptcy.v1.md`; the model skips every other tag) and
+/// the revenue tags the company page shows (`oe_store::company_context`).
 pub const FINANCIAL_CONCEPTS: &[&str] = &[
     "Assets",
     "Liabilities",
@@ -133,6 +134,11 @@ pub const FINANCIAL_CONCEPTS: &[&str] = &[
     "ProfitLoss",
     "CashAndCashEquivalentsAtCarryingValue",
     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "RevenueFromContractWithCustomerIncludingAssessedTax",
+    "SalesRevenueNet",
+    "SalesRevenueGoodsNet",
 ];
 
 /// Facts with an `end` before this are left out (XBRL starts 2009-2011).
@@ -281,7 +287,7 @@ mod tests {
                     {"start": "2020-01-01", "end": "2020-12-31", "val": -300, "accn": "a1", "filed": "2021-03-01"},
                     {"start": "2020-10-01", "end": "2020-12-31", "val": -90, "accn": "a1", "filed": "2021-03-01"}
                 ]}},
-                "Revenues": {"units": {"USD": [{"end": "2020-12-31", "val": 1, "filed": "2021-03-01"}]}}
+                "InterestExpense": {"units": {"USD": [{"end": "2020-12-31", "val": 1, "filed": "2021-03-01"}]}}
             }}
         }"#;
         let (cik, facts) = parse_companyfacts_financials(sample).unwrap();

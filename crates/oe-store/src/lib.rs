@@ -15,6 +15,7 @@ pub mod amend;
 pub mod as_of;
 pub mod changes;
 pub mod company;
+pub mod company_context;
 pub mod db;
 pub mod delisting;
 pub mod distress_inputs;
@@ -71,6 +72,11 @@ pub use company::{
     replace_fund_trusts, replace_issuer_aliases, replace_issuer_directory, replace_sec_companies,
     trade_marks, Company, CompanyInsider, CompanyTrade, DirectoryCounts, FormerNameRow, TradeMark,
     TradesOf,
+};
+pub use company_context::{
+    company_context, eight_k_item_name, status_badge, status_kind, AnnualPoint, CompanyContext,
+    ContestRow, EightK, EightKItem, FinItem, FinMetric, Financials, Form144Row, Industry, Peer,
+    PlanRow, SharesFact, StatusBadge, StatusEvent,
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,

@@ -2475,3 +2475,12 @@ a.sec-link {
 table.insider-trades td .muted {
   font-size: 12px;
 }
+
+/* Company context (industry chip, status badge, 8-K timeline) */
+.company-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.industry-chip { background: none; cursor: pointer; font: inherit; font-size: 11.5px; color: var(--s1-text); }
+.industry-chip:hover { text-decoration: underline; }
+.status-badge a { color: var(--sell-text); }
+.timeline-month h3 { margin: 12px 0 4px; font-size: 13px; }
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.timeline li { font-size: 13px; }

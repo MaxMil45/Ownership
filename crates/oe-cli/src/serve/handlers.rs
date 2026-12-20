@@ -226,6 +226,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/insider-trades.csv"),
     ("GET", "/v1/company"),
     ("GET", "/v1/company/as-of"),
+    ("GET", "/v1/company/context"),
     ("GET", "/v1/companies"),
     ("GET", "/v1/filing"),
     ("GET", "/v1/trades"),
@@ -376,6 +377,7 @@ impl Worker {
             ("GET", "/v1/insider-trades.csv") => self.insider_trades_csv(req),
             ("GET", "/v1/company") => self.company(req),
             ("GET", "/v1/company/as-of") => self.company_as_of(req),
+            ("GET", "/v1/company/context") => self.company_context(req),
             ("GET", "/v1/companies") => self.companies(req),
             ("GET", "/v1/filing") => self.filing(req),
             ("GET", "/v1/trades") => self.trades(req),
@@ -509,6 +511,24 @@ impl Worker {
         match oe_store::company(client, cik) {
             Ok(Some(c)) => Response::json(200, company_json(&c)),
             Ok(None) => Response::error(404, "no Form 3/4/5 filing names this company"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    fn company_context(&mut self, req: &Request) -> Response {
+        let cik = match query_params(&req.query) {
+            Ok(p) => p.get("cik").and_then(|c| c.trim().parse::<i64>().ok()),
+            Err(_) => None,
+        };
+        let Some(cik) = cik.filter(|c| *c > 0) else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_context(client, cik) {
+            Ok(c) => Response::json(200, super::contextjson::context_json(&c)),
             Err(e) => self.store_error(e),
         }
     }
