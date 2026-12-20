@@ -69,6 +69,10 @@ pub fn registry_build(argv: &[String]) -> Result<(), String> {
         "Form 144 / Item 408 names tied to insiders: {} by the filer's SEC number, {} Form 144 and {} Item 408 by name; {} ambiguous + {} similar-name for review, {} not matched",
         m.f144_by_filer_cik, m.f144_by_name, m.i408_by_name, m.for_review, m.near_for_review, m.unmatched
     );
+    println!(
+        "Form D related persons tied to insiders of the same company: {} by exact name; {} matched no owner (companies with Forms 3/4/5 only)",
+        m.form_d_by_name, m.form_d_unmatched
+    );
     let rel = oe_store::build_relationships(&mut client).map_err(|e| e.to_string())?;
     println!(
         "relationships: {} ({} joint filers, {} group members, {} co-reporters, {} 13F fund-family pairs); {} filings with too many names left out, {} 13D/G persons and {} 13F other managers without an identity",

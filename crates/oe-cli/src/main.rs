@@ -6,8 +6,8 @@ mod aliascmd;
 mod args;
 #[cfg(feature = "db")]
 mod bulk13f;
-mod bulkformd;
 mod bulkcmd;
+mod bulkformd;
 #[cfg(feature = "db")]
 mod bulknport;
 mod dashboard;

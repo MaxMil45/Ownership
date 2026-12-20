@@ -226,6 +226,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/insider-trades.csv"),
     ("GET", "/v1/company"),
     ("GET", "/v1/company/as-of"),
+    ("GET", "/v1/company/private-raises"),
     ("GET", "/v1/company/context"),
     ("GET", "/v1/companies"),
     ("GET", "/v1/filing"),
@@ -248,6 +249,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/investor"),
     ("GET", "/v1/investor/card"),
     ("GET", "/v1/investor/notices"),
+    ("GET", "/v1/investor/form-d"),
     ("GET", "/v1/review"),
     ("GET", "/v1/officials/trades"),
     ("GET", "/v1/officials/active"),
@@ -377,6 +379,7 @@ impl Worker {
             ("GET", "/v1/insider-trades.csv") => self.insider_trades_csv(req),
             ("GET", "/v1/company") => self.company(req),
             ("GET", "/v1/company/as-of") => self.company_as_of(req),
+            ("GET", "/v1/company/private-raises") => self.company_private_raises(req),
             ("GET", "/v1/company/context") => self.company_context(req),
             ("GET", "/v1/companies") => self.companies(req),
             ("GET", "/v1/filing") => self.filing(req),
@@ -397,6 +400,7 @@ impl Worker {
             ("GET", "/v1/investor") => self.investor(req),
             ("GET", "/v1/investor/card") => self.investor_card(req),
             ("GET", "/v1/investor/notices") => self.investor_notices(req),
+            ("GET", "/v1/investor/form-d") => self.investor_form_d(req),
             ("GET", "/v1/review") => self.review(req),
             ("GET", "/v1/holdings/profile") => self.holdings_profile(req),
             ("GET", "/v1/holdings/family") => self.holdings_family(req),
@@ -576,6 +580,56 @@ impl Worker {
         match oe_store::company_as_of(client, cik, &date) {
             Ok(Some(v)) => Response::json(200, as_of_json(&v)),
             Ok(None) => Response::error(400, "the date is after today (US Eastern)"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` the company (as issuer), optional `&as_of=YYYY-MM-DD`: its private
+    /// offerings from Form D filings (ADR 0019).
+    fn company_private_raises(&mut self, req: &Request) -> Response {
+        let params = query_params(&req.query).unwrap_or_default();
+        let cik = params
+            .get("cik")
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0);
+        let as_of = params.get("as_of").map(|d| d.trim().to_string());
+        let (Some(cik), true) = (
+            cik,
+            as_of
+                .as_deref()
+                .is_none_or(|d| is_date(d) && d >= "2008-01-01"),
+        ) else {
+            return Response::error(
+                400,
+                "expected ?cik=<the company's CIK> and, optionally, &as_of=<YYYY-MM-DD, 2008-01-01 or later>",
+            );
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_private_raises(client, cik, as_of.as_deref()) {
+            Ok(p) => Response::json(200, private_raises_json(&p)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id or an identity key: the private offerings that
+    /// name them as officer, director or promoter.
+    fn investor_form_d(&mut self, req: &Request) -> Response {
+        let id = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("id").map(|v| v.trim().to_string()))
+            .filter(|v| !v.is_empty() && v.len() <= 200);
+        let Some(id) = id else {
+            return Response::error(400, "expected ?id=<investor id or identity key>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::investor_form_d(client, &id) {
+            Ok(f) => Response::json(200, investor_form_d_json(&f)),
             Err(e) => self.store_error(e),
         }
     }

@@ -187,10 +187,10 @@ pub fn split_pairs(corrections: &[Correction]) -> HashSet<(String, String)> {
     out
 }
 
-/// Is this identity key a Form 144 seller or an Item 408 person (not an
-/// investor of its own)?
+/// Is this identity key a Form 144 seller, an Item 408 person or a Form D
+/// related person (not an investor of its own)?
 pub(crate) fn is_mention_key(k: &str) -> bool {
-    k.starts_with("f144:") || k.starts_with("i408:")
+    k.starts_with("f144:") || k.starts_with("i408:") || k.starts_with("fd:")
 }
 
 /// Reviewed `link` lines that tie a Form 144 / Item 408 identity to an

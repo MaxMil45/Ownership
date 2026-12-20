@@ -21,9 +21,14 @@
 //!   conflicts such as Jr. vs Sr.). Double surnames ("Smith-Jones" vs "Smith")
 //!   are not suggested; initials are compared as an unordered set.
 //!
+//! * `registry.form_d_related@1` (tier B): a related person (officer, director
+//!   or promoter) named on a Form D whose issuer also files Forms 3/4/5, when
+//!   the name tokens equal those of exactly one Form 3/4/5 owner of that same
+//!   issuer (ADR 0019). Exact only: no near-name suggestions for Form D.
+//!
 //! Two insiders with the name, or two filer numbers, make a review item and
 //! no link. Nothing is matched across companies.
-//! The identity is `f144:<company CIK>:<name key>` or `i408:...` (the name key
+//! The identity is `f144:<company CIK>:<name key>`, `i408:...` or `fd:...` (the name key
 //! of an organisation keeps its fund number and legal form; @2).
 
 use crate::db::StoreError;
@@ -35,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// A name a filing gives next to a company.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mention {
-    /// `f144` or `i408`.
+    /// `f144`, `i408` or `fd` (a Form D related person; `company` is the issuer).
     pub source: &'static str,
     pub accession: String,
     pub on: Option<String>,
@@ -54,6 +59,9 @@ pub struct MentionReport {
     pub f144_by_filer_cik: usize,
     pub f144_by_name: usize,
     pub i408_by_name: usize,
+    pub form_d_by_name: usize,
+    /// Form D related persons at companies with Forms 3/4/5 that matched no owner.
+    pub form_d_unmatched: usize,
     pub for_review: usize,
     /// Tier-C near-name suggestions (middle initial or nickname, review only).
     pub near_for_review: usize,
@@ -441,13 +449,17 @@ pub fn link_mentions(
             .filter(|inv| !insiders.blocked(&identity, inv))
             .cloned()
             .collect();
-        let rule = if source == "f144" {
-            "registry.f144_insider@2"
-        } else {
-            "registry.i408_insider@2"
+        let rule = match source {
+            "f144" => "registry.f144_insider@2",
+            "fd" => "registry.form_d_related@1",
+            _ => "registry.i408_insider@2",
         };
         match (all.len(), open.len()) {
             (0, _) => {
+                if source == "fd" {
+                    report.form_d_unmatched += 1;
+                    continue;
+                }
                 // No exact-token owner at this company: try tier-C near-name
                 // suggestions (review only, never auto-linked).
                 let mut near_all: BTreeSet<String> = BTreeSet::new();
@@ -518,10 +530,10 @@ pub fn link_mentions(
             (_, 0) => report.rejected += 1,
             (1, 1) => {
                 let inv = open.into_iter().next().expect("one");
-                if source == "f144" {
-                    report.f144_by_name += 1;
-                } else {
-                    report.i408_by_name += 1;
+                match source {
+                    "f144" => report.f144_by_name += 1,
+                    "fd" => report.form_d_by_name += 1,
+                    _ => report.i408_by_name += 1,
                 }
                 decide(
                     rule,
@@ -615,6 +627,23 @@ pub fn apply_mentions(
     )? {
         mentions.push(Mention {
             source: "i408",
+            accession: r.get(0),
+            on: r.get(1),
+            company: r.get(2),
+            name: r.get(3),
+            filer_cik: None,
+        });
+    }
+    // Related persons of Form D filings, only at companies that also file Forms
+    // 3/4/5 (the rule links to a Form 3/4/5 owner of the same company).
+    for r in client.query(
+        "SELECT p.accession, f.filed_on::text, f.issuer_cik, p.name
+         FROM form_d_related_person p JOIN form_d_filing f USING (accession)
+         WHERE f.issuer_cik IN (SELECT DISTINCT issuer_cik FROM ownership_filing)",
+        &[],
+    )? {
+        mentions.push(Mention {
+            source: "fd",
             accession: r.get(0),
             on: r.get(1),
             company: r.get(2),
@@ -983,5 +1012,63 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].investor, "inv:cik:300");
         assert_eq!(l[0].link.tier, 'R');
+    }
+
+    #[test]
+    fn a_form_d_related_person_links_only_on_an_exact_name_at_the_same_company() {
+        let (l, r, rep) = link_mentions(
+            &[
+                m("fd", "0000000001-25-000001", "John A Smith", None),
+                // Nobody with this name at the company; Cook is a near match
+                // of "Timothy Cook" but Form D never suggests near names.
+                m("fd", "0000000001-25-000001", "Tim Cook", None),
+                // Two owners with this name: a question, not a link.
+                m("fd", "0000000001-25-000001", "Jane Doe", None),
+            ],
+            &ins(),
+            &who,
+        );
+        assert_eq!(l.len(), 1);
+        assert_eq!(
+            l[0].identity,
+            "fd:1:JOHN SMITH A".replace("JOHN SMITH A", &name_key("John A Smith"))
+        );
+        assert_eq!(l[0].link.rule_id, "registry.form_d_related@1");
+        assert_eq!(l[0].link.tier, 'B');
+        assert_eq!(l[0].investor, "inv:cik:100");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].rule_id, "registry.form_d_related@1");
+        assert_eq!(r[0].candidates, ["inv:cik:200", "inv:cik:201"]);
+        assert_eq!(
+            (
+                rep.form_d_by_name,
+                rep.form_d_unmatched,
+                rep.for_review,
+                rep.near_for_review
+            ),
+            (1, 1, 1, 0)
+        );
+    }
+
+    #[test]
+    fn a_form_d_person_is_not_matched_across_companies_and_a_split_blocks_the_link() {
+        let mut other = m("fd", "0000000003-25-000003", "John A Smith", None);
+        other.company = 2;
+        let (l, _, rep) = link_mentions(&[other], &ins(), &who);
+        assert!(l.is_empty());
+        assert_eq!(rep.form_d_unmatched, 1);
+
+        let mut i = ins();
+        i.forbidden.insert((
+            format!("fd:1:{}", name_key("John A Smith")),
+            "cik:100".into(),
+        ));
+        let (l, r, rep) = link_mentions(
+            &[m("fd", "0000000001-25-000001", "John A Smith", None)],
+            &i,
+            &who,
+        );
+        assert!(l.is_empty() && r.is_empty());
+        assert_eq!(rep.rejected, 1);
     }
 }

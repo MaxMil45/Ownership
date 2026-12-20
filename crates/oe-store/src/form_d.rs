@@ -349,15 +349,12 @@ pub fn company_private_raises(
     )? {
         let name: String = r.get(1);
         let investor = linked_investor(client, cik, &name)?;
-        people
-            .entry(r.get(0))
-            .or_default()
-            .push(RelatedPersonOut {
-                name,
-                relationships: r.get(2),
-                clarification: r.get(3),
-                investor_id: investor,
-            });
+        people.entry(r.get(0)).or_default().push(RelatedPersonOut {
+            name,
+            relationships: r.get(2),
+            clarification: r.get(3),
+            investor_id: investor,
+        });
     }
     for o in &mut out.offerings {
         o.related = people.remove(&o.accession).unwrap_or_default();
@@ -365,7 +362,11 @@ pub fn company_private_raises(
     Ok(out)
 }
 
-fn linked_investor(client: &mut Client, cik: i64, name: &str) -> Result<Option<String>, StoreError> {
+fn linked_investor(
+    client: &mut Client,
+    cik: i64,
+    name: &str,
+) -> Result<Option<String>, StoreError> {
     let key = name_key(name);
     if key.is_empty() {
         return Ok(None);

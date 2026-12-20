@@ -1222,6 +1222,70 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
 
     check_payload(
+        "/v1/company/private-raises",
+        &private_raises_json(&oe_store::PrivateRaises {
+            cik: 99,
+            offerings_total: 1,
+            offerings: vec![oe_store::PrivateOffering {
+                accession: "0000000001-26-000001".into(),
+                url: "https://www.sec.gov/".into(),
+                file_number: Some("021-100001".into()),
+                filed_on: "2026-09-30".into(),
+                first_filed_on: "2026-09-01".into(),
+                statements: 2,
+                submission_type: "D/A".into(),
+                issuer_name: "Example Corp".into(),
+                entity_type: Some("Corporation".into()),
+                industry_group: Some("Other".into()),
+                fund_type: None,
+                exemptions: vec!["06b".into()],
+                first_sale_on: Some("2026-09-01".into()),
+                total_offering: Some(5_000_000.0),
+                total_offering_indefinite: false,
+                amount_sold: Some(1_000_000.0),
+                remaining: None,
+                remaining_indefinite: true,
+                investors: Some(12),
+                minimum_investment: Some(25_000.0),
+                related: vec![oe_store::RelatedPersonOut {
+                    name: "Jane Doe".into(),
+                    relationships: vec!["Director".into()],
+                    clarification: Some("Chair".into()),
+                    investor_id: Some("inv:cik:1".into()),
+                }],
+            }],
+            years: vec![oe_store::YearTotal {
+                year: 2026,
+                offerings: 1,
+                amount_sold: 1_000_000.0,
+                amount_offered: 5_000_000.0,
+            }],
+        }),
+    );
+
+    check_payload(
+        "/v1/investor/form-d",
+        &investor_form_d_json(&oe_store::InvestorFormD {
+            total: 1,
+            roles: vec![oe_store::FormDRole {
+                accession: "0000000001-26-000001".into(),
+                url: "https://www.sec.gov/".into(),
+                issuer_cik: 99,
+                issuer_name: "Example Corp".into(),
+                file_number: None,
+                filed_on: "2026-09-30".into(),
+                name_as_filed: "Jane Doe".into(),
+                relationships: vec!["Promoter".into()],
+                clarification: None,
+                total_offering: None,
+                total_offering_indefinite: true,
+                amount_sold: Some(1.0),
+                first_sale_on: None,
+            }],
+        }),
+    );
+
+    check_payload(
         "/v1/investor/notices",
         &notices_json(&oe_store::InvestorNotices {
             form144_total: 1,
