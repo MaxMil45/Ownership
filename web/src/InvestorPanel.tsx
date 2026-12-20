@@ -93,6 +93,8 @@ export function InvestorPanel({
         {investor.identities.length > 1 ? ` · ${count(investor.identities.length)} linked identities` : ""}
         {" · "}
         <a href={hashFor("/events", { investor: investor.id })}>Events</a>
+        {" · "}
+        <a href={hashFor("/network", { id: investor.id })}>Network</a>
       </div>
       {former.length > 0 && (
         <div className="muted">

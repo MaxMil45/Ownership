@@ -13,6 +13,7 @@ import { History } from "./pages/History";
 import { Lab } from "./pages/Lab";
 import { Lookup } from "./pages/Lookup";
 import { Models } from "./pages/Models";
+import { Network } from "./pages/Network";
 import { Overview } from "./pages/Overview";
 import { Research } from "./pages/Research";
 import { Review } from "./pages/Review";
@@ -29,6 +30,7 @@ const NAV: { path: string; label: string; also?: string[] }[] = [
   { path: "/events", label: "Screener" },
   { path: "/insiders", label: "Insider trades" },
   { path: "/company", label: "Companies", also: ["/fund", "/filing"] },
+  { path: "/network", label: "Network" },
   { path: "/congress", label: "Congress" },
   { path: "/lab", label: "Lab" },
   { path: "/research", label: "Research", also: ["/history", "/studies", "/models"] },
@@ -70,6 +72,12 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events. Then vs. now replays its insider filings as they stood on any past day.",
     terms: ["insider", "open_market", "form4", "13f", "ptr", "then_now"],
+  },
+  "/network": {
+    title: "Network & board interlocks",
+    intro:
+      "Who sits on whose board, who holds what, and who files together, one or two hops out, plus companies that share directors or officers. Every connection comes from a public SEC or House filing and links to it; people are joined only through the registry.",
+    terms: ["interlock", "form4", "13f", "13d", "formd", "ptr"],
   },
   "/fund": {
     title: "Fund",
@@ -244,6 +252,7 @@ export function App() {
         {path === "/events" && <Events route={route} />}
         {path === "/insiders" && <InsiderTrades route={route} />}
         {path === "/company" && <Company route={route} />}
+        {path === "/network" && <Network route={route} />}
         {path === "/fund" && <Fund route={route} />}
         {path === "/congress" && <Congress route={route} />}
         {path === "/lookup" && <Lookup route={route} />}

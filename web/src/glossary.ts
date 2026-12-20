@@ -169,6 +169,17 @@ export const GLOSSARY: GlossaryEntry[] = [
       "Every filer gets a Central Index Key. Two people with the same name have different CIKs, so this app keeps " +
       "them apart and never merges them.",
   },
+  {
+    id: "interlock",
+    term: "Board interlock",
+    group: "people",
+    short: "Two companies that share at least one current director or officer on SEC Forms 3, 4 or 5.",
+    long:
+      "A board interlock exists when the same person (joined by SEC CIK in the registry) is reported as a director " +
+      "or officer at two different companies within the last 18 months. Market-wide rankings leave out funds, " +
+      "trusts, ETFs and partnerships that file as directors by deputization. Sitting on several boards is routine " +
+      "in many industries and is not by itself evidence of coordination.",
+  },
   // ---- the events ---------------------------------------------------------
   {
     id: "event",

@@ -64,6 +64,7 @@ pub(crate) mod handlers;
 pub(crate) mod http;
 pub(crate) mod json;
 pub(crate) mod labjson;
+pub(crate) mod networkjson;
 
 use auth::{app_response, check, load_or_make_token, new_token, Config, Decision};
 #[cfg(test)]
@@ -280,7 +281,7 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
         token_file.display()
     );
     println!(
-        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/insider-trades{{,.csv}}, GET /v1/company?cik=, GET /v1/company/context?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research, GET /v1/lab{{,/strategy,/recommendations}}"
+        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/insider-trades{{,.csv}}, GET /v1/company?cik=, GET /v1/company/context?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/network{{,/interlocks,/leaders}}, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research, GET /v1/lab{{,/strategy,/recommendations}}"
     );
     println!("Ctrl+C stops it. Looked-up names are never logged.");
     if open && app_dir.is_some() {

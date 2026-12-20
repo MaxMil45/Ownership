@@ -1831,3 +1831,138 @@ export interface InvestorFormDResponse {
 /** Private offerings that name the investor as officer, director or promoter. */
 export const getInvestorFormD = (key: string, signal?: AbortSignal) =>
   request<InvestorFormDResponse>(`/investor/form-d?id=${encodeURIComponent(key)}`, { signal });
+
+// ---- Network & board interlocks (GET /v1/network*) -------------------------
+
+export type NetworkNodeKind = "company" | "person" | "fund" | "official";
+
+export interface NetworkNode {
+  /** `inv:...` for investors, `co:<cik>` for companies. */
+  id: string;
+  kind: NetworkNodeKind;
+  label: string;
+  ticker: string | null;
+  cik: number | null;
+  summary: string;
+  /** 0 centre, 1 neighbour, 2 neighbour of a neighbour. */
+  depth: number;
+  /** Neighbours found at this node but not shown; null if not expanded. */
+  more: number | null;
+}
+
+export interface NetworkEdge {
+  from: string;
+  to: string;
+  kind: string;
+  label: string;
+  why: string;
+  on: string | null;
+  since: string | null;
+  accession: string | null;
+  url: string | null;
+  /** 0..1 drawing weight. */
+  weight: number;
+}
+
+export interface NetworkGraph {
+  center: string;
+  depth: number;
+  all_time: boolean;
+  as_of: string;
+  period_13f: string | null;
+  truncated: number;
+  node_limit_hit: boolean;
+  nodes: NetworkNode[];
+  edges: NetworkEdge[];
+}
+
+export interface NetworkResponse {
+  network: NetworkGraph | null;
+}
+
+export interface SharedRole {
+  investor_id: string;
+  name: string;
+  role_here: string;
+  role_there: string;
+  here_on: string;
+  there_on: string;
+  here_accession: string;
+  here_url: string;
+  there_accession: string;
+  there_url: string;
+}
+
+export interface InterlockCompany {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  people: SharedRole[];
+}
+
+export interface InterlocksData {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  as_of: string;
+  board_people: number;
+  companies: InterlockCompany[];
+}
+
+export interface InterlocksResponse {
+  interlocks: InterlocksData | null;
+}
+
+export interface LeaderCompany {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  role: string;
+  on: string;
+}
+
+export interface LeaderPerson {
+  investor_id: string;
+  name: string;
+  companies_total: number;
+  companies: LeaderCompany[];
+}
+
+export interface LeaderCompanyRow {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  connected: number;
+  shared_people: number;
+}
+
+export interface LeadersData {
+  as_of: string;
+  multi_board_people: number;
+  people: LeaderPerson[];
+  companies: LeaderCompanyRow[];
+}
+
+export interface LeadersResponse {
+  leaders: LeadersData;
+}
+
+export const getNetwork = (
+  center: { cik: number } | { id: string },
+  opts: { depth?: 1 | 2; all_time?: boolean } = {},
+  signal?: AbortSignal,
+) => {
+  const q = eventsQuery({
+    cik: "cik" in center ? center.cik : undefined,
+    id: "id" in center ? center.id : undefined,
+    depth: opts.depth === 2 ? 2 : undefined,
+    all_time: opts.all_time ? 1 : undefined,
+  });
+  return request<NetworkResponse>(`/network${q}`, { signal });
+};
+
+export const getInterlocks = (cik: number, signal?: AbortSignal) =>
+  request<InterlocksResponse>(`/network/interlocks?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export const getNetworkLeaders = (limit = 25, signal?: AbortSignal) =>
+  request<LeadersResponse>(`/network/leaders?limit=${encodeURIComponent(String(limit))}`, { signal });

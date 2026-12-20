@@ -202,6 +202,8 @@ function CandidateCard({
               : "no SEC number (named in 13D/G filings)"}
         </span>
         {!c.exact && <span className="muted"> · partial name match</span>}
+        {" · "}
+        <a href={hashFor("/network", { id: c.investor_id ?? c.key })}>Network map →</a>
       </div>
       {c.other_names.length > 0 && (
         <div className="muted">Also filed as: {c.other_names.slice(0, 4).join("; ")}</div>

@@ -1529,7 +1529,7 @@ pub fn investor_ciks(
 /// 13D/G, 144, contests, 10-Q/10-K) and `f13_filing` (13F fund families) so
 /// every SEC receipt URL points at the filer's directory rather than a filing
 /// agent's accession prefix.
-fn filing_urls(
+pub(crate) fn filing_urls(
     client: &mut Client,
     accessions: &[String],
 ) -> Result<HashMap<String, String>, StoreError> {

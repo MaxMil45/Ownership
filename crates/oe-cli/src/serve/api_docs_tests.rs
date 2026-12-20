@@ -1124,6 +1124,96 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
 
     check_payload(
+        "/v1/network",
+        &super::networkjson::network_json(&oe_store::Network {
+            center: "inv:cik:1".into(),
+            depth: 1,
+            all_time: false,
+            as_of: "2026-12-20".into(),
+            period_13f: Some("2026-09-30".into()),
+            nodes: vec![oe_store::NetNode {
+                id: "co:2".into(),
+                kind: "company",
+                label: "Example Corp".into(),
+                ticker: Some("EXM".into()),
+                cik: Some(2),
+                summary: "Director · Ann".into(),
+                depth: 1,
+                more: Some(3),
+            }],
+            edges: vec![oe_store::NetEdge {
+                from: "inv:cik:1".into(),
+                to: "co:2".into(),
+                kind: "director".into(),
+                label: "Director".into(),
+                why: "The latest Form 4 ticks Director.".into(),
+                on: Some("2026-06-01".into()),
+                since: Some("2025-01-01".into()),
+                accession: Some("0000000001-26-000001".into()),
+                url: Some("https://www.sec.gov/Archives/edgar/data/1/000000000126000001/".into()),
+                weight: 0.85,
+            }],
+            truncated: 3,
+            node_limit_hit: false,
+        }),
+    );
+
+    check_payload(
+        "/v1/network/interlocks",
+        &super::networkjson::interlocks_json(&oe_store::Interlocks {
+            cik: 1,
+            name: "Example Corp".into(),
+            ticker: Some("EXM".into()),
+            as_of: "2026-12-20".into(),
+            board_people: 5,
+            interlocks: vec![oe_store::Interlock {
+                cik: 2,
+                name: "Other Corp".into(),
+                ticker: None,
+                people: vec![oe_store::SharedRole {
+                    investor_id: "inv:cik:9".into(),
+                    name: "Ann".into(),
+                    role_here: "Director".into(),
+                    role_there: "CFO".into(),
+                    here_on: "2026-01-01".into(),
+                    there_on: "2026-02-01".into(),
+                    here_accession: "0000000001-26-000001".into(),
+                    here_url: "https://www.sec.gov/".into(),
+                    there_accession: "0000000002-26-000001".into(),
+                    there_url: "https://www.sec.gov/".into(),
+                }],
+            }],
+        }),
+    );
+
+    check_payload(
+        "/v1/network/leaders",
+        &super::networkjson::leaders_json(&oe_store::Leaders {
+            as_of: "2026-12-20".into(),
+            multi_board_people: 2,
+            people: vec![oe_store::LeaderPerson {
+                investor_id: "inv:cik:9".into(),
+                name: "Ann".into(),
+                companies_total: 2,
+                companies: vec![oe_store::LeaderCompany {
+                    cik: 1,
+                    name: "Example Corp".into(),
+                    ticker: Some("EXM".into()),
+                    role: "Director".into(),
+                    on: "2026-01-01".into(),
+                }],
+            }],
+            companies: vec![oe_store::LeaderCompanyRow {
+                cik: 1,
+                name: "Example Corp".into(),
+                ticker: None,
+                connected: 3,
+                shared_people: 2,
+            }],
+        }),
+    );
+
+    check_payload(
         "/v1/funds/company",
         &company_funds_json(&oe_store::CompanyFunds {
             issuer_cik: 320193,

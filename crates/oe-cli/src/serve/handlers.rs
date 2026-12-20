@@ -243,6 +243,9 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/holdings/family"),
     ("GET", "/v1/holdings/changes"),
     ("GET", "/v1/holders"),
+    ("GET", "/v1/network"),
+    ("GET", "/v1/network/interlocks"),
+    ("GET", "/v1/network/leaders"),
     ("GET", "/v1/funds/company"),
     ("GET", "/v1/funds/series"),
     ("GET", "/v1/funds/search"),
@@ -265,6 +268,16 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/lab/strategy"),
     ("GET", "/v1/lab/recommendations"),
 ];
+
+/// Today's date in New York, from the database's clock.
+fn eastern_today(client: &mut oe_store::Client) -> Result<String, oe_store::StoreError> {
+    Ok(client
+        .query_one(
+            "SELECT (now() AT TIME ZONE 'America/New_York')::date::text",
+            &[],
+        )?
+        .get(0))
+}
 
 pub(crate) struct Shared {
     pub(crate) cfg: Config,
@@ -397,6 +410,9 @@ impl Worker {
             ("GET", "/v1/holdings/company") => self.holdings_company(req),
             ("GET", "/v1/holdings/periods") => self.holdings_periods(),
             ("GET", "/v1/holders") => self.holders(req),
+            ("GET", "/v1/network") => self.network(req),
+            ("GET", "/v1/network/interlocks") => self.network_interlocks(req),
+            ("GET", "/v1/network/leaders") => self.network_leaders(req),
             ("GET", "/v1/investor") => self.investor(req),
             ("GET", "/v1/investor/card") => self.investor_card(req),
             ("GET", "/v1/investor/notices") => self.investor_notices(req),
@@ -1284,6 +1300,89 @@ impl Worker {
                 Some(v) => Ok(holder_view_json(&v)),
                 None => Ok("{\"holders\":null}".into()),
             }
+        })
+    }
+
+    /// `?id=` (investor id or identity key) or `?cik=` (company), `depth=1|2`
+    /// (default 1), `all_time=0|1`.
+    fn network(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let center = match (p.get("id"), p.get("cik")) {
+            (Some(id), None) => {
+                let id = id.trim().to_string();
+                if id.is_empty() || id.len() > 200 {
+                    return Response::error(400, "id must be 1 to 200 characters");
+                }
+                oe_store::Center::Investor(id)
+            }
+            (None, Some(c)) => match c.trim().parse::<i64>() {
+                Ok(c) if c > 0 => oe_store::Center::Company(c),
+                _ => return Response::error(400, "cik must be a positive integer"),
+            },
+            _ => return Response::error(400, "expected exactly one of ?id= or ?cik="),
+        };
+        let depth: u8 = match p.get("depth").map(|v| v.trim()) {
+            None | Some("1") => 1,
+            Some("2") => 2,
+            _ => return Response::error(400, "depth must be 1 or 2"),
+        };
+        let all_time = match p.get("all_time").map(|v| v.trim()) {
+            None | Some("0") => false,
+            Some("1") => true,
+            _ => return Response::error(400, "all_time must be 0 or 1"),
+        };
+        let key = match &center {
+            oe_store::Center::Investor(id) => format!("network:id:{id}:{depth}:{all_time}"),
+            oe_store::Center::Company(c) => format!("network:cik:{c}:{depth}:{all_time}"),
+        };
+        self.cached(&key, |client| {
+            let as_of = eastern_today(client)?;
+            let limits = oe_store::Limits::for_depth(depth);
+            match oe_store::neighbourhood(client, &center, depth, all_time, &as_of, &limits)? {
+                Some(n) => Ok(super::networkjson::network_json(&n)),
+                None => Ok("{\"network\":null}".into()),
+            }
+        })
+    }
+
+    /// `?cik=` (the company).
+    fn network_interlocks(&mut self, req: &Request) -> Response {
+        let Some(cik) = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("cik").and_then(|c| c.trim().parse::<i64>().ok()))
+            .filter(|c| *c > 0)
+        else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        self.cached(&format!("interlocks:{cik}"), |client| {
+            let as_of = eastern_today(client)?;
+            match oe_store::board_interlocks(client, cik, &as_of)? {
+                Some(i) => Ok(super::networkjson::interlocks_json(&i)),
+                None => Ok("{\"interlocks\":null}".into()),
+            }
+        })
+    }
+
+    /// `limit=1..=100` (default 25).
+    fn network_leaders(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let limit = match p.get("limit") {
+            None => 25,
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if (1..=100).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 100"),
+            },
+        };
+        self.cached(&format!("leaders:{limit}"), |client| {
+            let as_of = eastern_today(client)?;
+            let l = oe_store::interlock_leaders(client, limit, &as_of)?;
+            Ok(super::networkjson::leaders_json(&l))
         })
     }
 

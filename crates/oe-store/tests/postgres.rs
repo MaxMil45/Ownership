@@ -6590,3 +6590,355 @@ fn amended_related(
         .related
         .clone()
 }
+
+/// The network page: every kind of edge from invented rows, the windows, the
+/// caps, the board interlocks, and the rule that a name the registry did not
+/// accept (no identity) never becomes an edge.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn network_edges_windows_caps_and_interlocks() {
+    use oe_store::{Center, Limits};
+    let mut s = Scratch::new("network");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+           ('r-ann-alpha', '4', 10, '2026-06-01T12:00:00-04:00', 'u', 'a1'),
+           ('r-ann-beta', '4', 10, '2026-07-01T12:00:00-04:00', 'u', 'a2'),
+           ('r-ann-gamma', '4', 10, '2022-01-01T12:00:00-05:00', 'u', 'a3'),
+           ('r-bob-beta', '4', 40, '2026-05-01T12:00:00-04:00', 'u', 'a4'),
+           ('r-bob-alpha', '4', 40, '2026-05-02T12:00:00-04:00', 'u', 'a5'),
+           ('r-carol-alpha', '4', 50, '2025-01-01T12:00:00-05:00', 'u', 'a6'),
+           ('r-nobody-alpha', '4', 60, '2026-05-02T12:00:00-04:00', 'u', 'a7'),
+           ('g-big', 'SCHEDULE 13D', 20, '2026-03-01T12:00:00-05:00', 'u', 'b1'),
+           ('g-child', 'SCHEDULE 13G/A', 30, '2026-03-02T12:00:00-05:00', 'u', 'b2'),
+           ('d-alpha', 'D', 500, '2026-01-10T12:00:00-05:00', 'u', 'b3');
+         INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker) VALUES
+           ('r-ann-alpha', 500, 'Alpha Corp', 'ALPH'), ('r-ann-beta', 600, 'Beta Corp', 'BETA'),
+           ('r-ann-gamma', 700, 'Gamma Corp', 'GAMA'), ('r-bob-beta', 600, 'Beta Corp', 'BETA'),
+           ('r-bob-alpha', 500, 'Alpha Corp', 'ALPH'), ('r-carol-alpha', 500, 'Alpha Corp', 'ALPH'),
+           ('r-nobody-alpha', 500, 'Alpha Corp', 'ALPH');
+         INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director, is_officer,
+                                        is_ten_percent_owner, is_other, officer_title) VALUES
+           ('r-ann-alpha', 0, 10, 'Person Ann', true, true, false, false, 'CEO'),
+           ('r-ann-beta', 0, 10, 'Person Ann', true, false, false, false, NULL),
+           ('r-ann-gamma', 0, 10, 'Person Ann', true, false, false, false, NULL),
+           ('r-bob-beta', 0, 40, 'Bob', true, false, false, false, NULL),
+           ('r-bob-alpha', 0, 40, 'Bob', false, false, true, false, NULL),
+           ('r-carol-alpha', 0, 50, 'Carol', true, false, false, false, NULL),
+           ('r-nobody-alpha', 0, 60, 'Nobody Known', true, false, false, false, NULL);
+         INSERT INTO issuer_directory (cik, name, ticker, source) VALUES
+           (500, 'Alpha Corp', 'ALPH', 'forms345'), (600, 'Beta Corp', 'BETA', 'forms345'),
+           (700, 'Gamma Corp', 'GAMA', 'forms345');
+         INSERT INTO investor (investor_id, anchor, kind, kind_by, display_name, filings, built_by) VALUES
+           ('inv:cik:10', 'cik:10', 'person', 'insider_default', 'Ann Person', 3, 't'),
+           ('inv:cik:40', 'cik:40', 'person', 'insider_default', 'Bob Builder', 2, 't'),
+           ('inv:cik:50', 'cik:50', 'person', 'insider_default', 'Carol Old', 1, 't'),
+           ('inv:cik:20', 'cik:20', 'organisation', '13f_manager', 'Big Fund', 1, 't'),
+           ('inv:cik:30', 'cik:30', 'organisation', '13f_manager', 'Child Fund', 1, 't'),
+           ('inv:bioguide:X1', 'bioguide:X1', 'person', 'official', 'Rep Smith', 1, 't');
+         INSERT INTO identity (identity_key, investor_id, kinds) VALUES
+           ('cik:10', 'inv:cik:10', 'cik'), ('cik:40', 'inv:cik:40', 'cik'), ('cik:50', 'inv:cik:50', 'cik'),
+           ('cik:20', 'inv:cik:20', 'cik'), ('cik:30', 'inv:cik:30', 'cik'),
+           ('bioguide:X1', 'inv:bioguide:X1', 'bioguide'),
+           ('fd:500:ANN PERSON', 'inv:cik:10', 'fd');
+         INSERT INTO investor_relationship (from_investor, to_investor, kind, rule_id, tier, evidence_accession, filings, first_on, last_on, parent) VALUES
+           ('inv:cik:20', 'inv:cik:30', 'reports_for', 'registry.f13_included_manager@1', 'B', 'g-big', 3, '2025-01-01', '2026-03-01', 'inv:cik:20'),
+           ('inv:cik:20', 'inv:cik:30', 'reports_for', 'registry.f13_notice@1', 'B', 'g-child', 2, '2025-01-01', '2026-03-02', 'inv:cik:30'),
+           ('inv:cik:10', 'inv:cik:40', 'joint_filer', 'registry.joint_filer@1', 'B', 'r-bob-beta', 1, '2026-05-01', '2026-05-01', NULL);
+         INSERT INTO f13_period (period, managers, positions, value_usd) VALUES ('2026-09-30', 1, 2, 1e10);
+         INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, put_call,
+                                   share_type, shares, value_usd, filed_on, accession) VALUES
+           (20, '2026-09-30', 'k1', 500, 'ALPHA CORP', 'COM', NULL, 'SH', 100000, 5e9, '2026-11-10', 'f13-big'),
+           (20, '2026-09-30', 'k2', 600, 'BETA CORP', 'COM', NULL, 'SH', 10, 1e5, '2026-11-10', 'f13-big'),
+           (20, '2026-09-30', 'k3', 600, 'BETA CORP', 'COM', 'Call', 'SH', 99999999, 9e9, '2026-11-10', 'f13-big');
+         INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession) VALUES
+           (500, '2026-09-30', 1000000, '2026-09-30', 'dei:x', 'x');
+         INSERT INTO schedule13_filing (accession, submission_type, schedule, issuer_cik, issuer_name, class_title, rules) VALUES
+           ('g-big', 'SCHEDULE 13D', 'D', 500, 'Alpha Corp', 'COM', '{}'),
+           ('g-child', 'SCHEDULE 13G/A', 'G', 500, 'Alpha Corp', 'COM', '{}');
+         INSERT INTO schedule13_person (accession, position, name, cik, percent_of_class) VALUES
+           ('g-big', 0, 'Big Fund', 20, 6.0), ('g-child', 0, 'Child Fund', 30, 3.0);
+         INSERT INTO form_d_data_set (name, url, filings, related_persons, test_filings, bad_filings)
+           VALUES ('t', 'u', 1, 2, 0, 0);
+         INSERT INTO form_d_filing (accession, filed_on, submission_type, issuer_cik, issuer_name, data_set) VALUES
+           ('d-alpha', '2026-01-10', 'D', 500, 'Alpha Corp', 't');
+         INSERT INTO form_d_related_person (accession, seq, name, relationships) VALUES
+           ('d-alpha', 1, 'Ann Person', ARRAY['Executive Officer']),
+           ('d-alpha', 2, 'Unknown Person', ARRAY['Director']);
+         INSERT INTO official (bioguide_id, first_name, last_name) VALUES ('X1', 'Rep', 'Smith');
+         INSERT INTO house_report (doc_id, year, filing_type, prefix, last_name, first_name, suffix, state_district, scanned, source_url)
+           VALUES ('20000001', 2026, 'P', '', 'Smith', 'Rep', '', 'TX01', false, 'https://disclosures-clerk.house.gov/x.pdf');
+         INSERT INTO house_report_link (doc_id, bioguide_id, basis) VALUES ('20000001', 'X1', 'test');
+         INSERT INTO house_transaction (doc_id, line_no, owner, asset, ticker, tx_type, tx_date, amount, issuer_cik) VALUES
+           ('20000001', 1, NULL, 'Alpha Corp', 'ALPH', 'P', '2026-04-01', '$1,001 - $15,000', 500),
+           ('20000001', 2, 'SP', 'Alpha Corp', 'ALPH', 'S', '2026-05-01', '$1,001 - $15,000', 500);",
+    )
+    .unwrap();
+    let day = "2026-12-20";
+    let lim = Limits::for_depth(1);
+    let kinds = |n: &oe_store::Network| -> Vec<(String, String, String)> {
+        let mut v: Vec<_> = n
+            .edges
+            .iter()
+            .map(|e| (e.from.clone(), e.to.clone(), e.kind.clone()))
+            .collect();
+        v.sort();
+        v
+    };
+
+    // A person: officer and Form D at Alpha, director at Beta; Gamma (2022) only all-time.
+    let ann = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        1,
+        false,
+        day,
+        &lim,
+    )
+    .unwrap()
+    .unwrap();
+    let k = kinds(&ann);
+    assert!(
+        k.contains(&("inv:cik:10".into(), "co:500".into(), "officer".into())),
+        "{k:?}"
+    );
+    assert!(k.contains(&(
+        "inv:cik:10".into(),
+        "co:500".into(),
+        "form_d_related".into()
+    )));
+    assert!(k.contains(&("inv:cik:10".into(), "co:600".into(), "director".into())));
+    assert!(k.contains(&(
+        "inv:cik:10".into(),
+        "inv:cik:40".into(),
+        "relationship:joint_filer".into()
+    )));
+    assert!(
+        !k.iter().any(|e| e.1 == "co:700"),
+        "outside the 3-year window"
+    );
+    let officer = ann.edges.iter().find(|e| e.kind == "officer").unwrap();
+    assert_eq!(officer.label, "CEO, Director");
+    assert_eq!(officer.accession.as_deref(), Some("r-ann-alpha"));
+    assert!(officer
+        .url
+        .as_deref()
+        .unwrap()
+        .contains("/Archives/edgar/data/10/"));
+    assert!(officer.why.contains("Form 4"));
+    let all = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        1,
+        true,
+        day,
+        &lim,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        kinds(&all).iter().any(|e| e.1 == "co:700"),
+        "all_time lifts the window"
+    );
+    // Depth 1 does not expand neighbours; the centre is expanded.
+    assert_eq!(ann.nodes[0].id, "inv:cik:10");
+    assert_eq!(ann.nodes[0].more, Some(0));
+    assert!(ann
+        .nodes
+        .iter()
+        .filter(|n| n.depth == 1)
+        .all(|n| n.more.is_none()));
+
+    // A company: every kind of edge, exits left out, unmatched names left out.
+    let alpha = oe_store::neighbourhood(c, &Center::Company(500), 1, false, day, &lim)
+        .unwrap()
+        .unwrap();
+    let k = kinds(&alpha);
+    for want in [
+        ("inv:cik:10", "co:500", "officer"),
+        ("inv:cik:40", "co:500", "ten_percent"),
+        ("inv:cik:20", "co:500", "holds_13f"),
+        ("inv:cik:20", "co:500", "holds_13dg"),
+        ("inv:bioguide:X1", "co:500", "congress_trade"),
+        ("inv:cik:10", "co:500", "form_d_related"),
+        ("inv:cik:50", "co:500", "director"),
+    ] {
+        assert!(
+            k.contains(&(want.0.into(), want.1.into(), want.2.into())),
+            "missing {want:?} in {k:?}"
+        );
+    }
+    assert!(
+        !k.iter().any(|e| e.0 == "inv:cik:30"),
+        "a 3% filing is an exit"
+    );
+    assert_eq!(
+        alpha.nodes.iter().filter(|n| n.kind == "company").count(),
+        1
+    );
+    assert!(
+        alpha
+            .nodes
+            .iter()
+            .all(|n| !n.label.contains("Nobody") && !n.label.contains("Unknown")),
+        "people without a registry identity are never nodes"
+    );
+    let f13 = alpha.edges.iter().find(|e| e.kind == "holds_13f").unwrap();
+    assert!(
+        f13.label.contains("$5.0B") && f13.label.contains("10% of shares"),
+        "{}",
+        f13.label
+    );
+    assert!(f13.label.contains("2026-09"));
+    let cong = alpha
+        .edges
+        .iter()
+        .find(|e| e.kind == "congress_trade")
+        .unwrap();
+    assert!(
+        cong.label.starts_with("2 trades (1 buy, 1 sale)"),
+        "{}",
+        cong.label
+    );
+    assert!(cong.why.contains("1 of them by a spouse"));
+    assert_eq!(
+        cong.url.as_deref(),
+        Some("https://disclosures-clerk.house.gov/x.pdf")
+    );
+    // Roles older than 18 months stay but weigh half.
+    let carol = alpha.edges.iter().find(|e| e.from == "inv:cik:50").unwrap();
+    let ann_e = alpha.edges.iter().find(|e| e.kind == "officer").unwrap();
+    assert!(carol.weight < ann_e.weight / 1.5 && carol.why.contains("may have ended"));
+    let all = oe_store::neighbourhood(c, &Center::Company(500), 1, true, day, &lim)
+        .unwrap()
+        .unwrap();
+    let exit = all
+        .edges
+        .iter()
+        .find(|e| e.from == "inv:cik:30")
+        .expect("exit kept all-time");
+    assert!(exit.label.starts_with("exited"), "{}", exit.label);
+
+    // Relationships: contradicting parents are drawn as a family, not directed.
+    let big = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:20".into()),
+        1,
+        false,
+        day,
+        &lim,
+    )
+    .unwrap()
+    .unwrap();
+    let fam = big
+        .edges
+        .iter()
+        .find(|e| e.kind == "relationship:reports_for")
+        .unwrap();
+    assert_eq!(fam.label, "13F family");
+    assert!(fam.why.contains("do not agree"));
+    assert!(fam.url.is_some(), "evidence url from the filing table");
+
+    // Caps: two neighbours kept, the rest counted.
+    let tiny = Limits {
+        center: 2,
+        hop: 1,
+        max_nodes: 120,
+    };
+    let capped = oe_store::neighbourhood(c, &Center::Company(500), 1, false, day, &tiny)
+        .unwrap()
+        .unwrap();
+    assert_eq!(capped.edges.len(), 2);
+    assert!(capped.nodes[0].more.unwrap() >= alpha.edges.len() - 2);
+    assert_eq!(capped.truncated, capped.nodes[0].more.unwrap());
+
+    // Depth 2: from Ann through Beta to Bob; the node limit stops the second hop.
+    let two = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        2,
+        false,
+        day,
+        &Limits::for_depth(2),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(two
+        .nodes
+        .iter()
+        .any(|n| n.id == "inv:cik:40" && n.depth == 1));
+    assert!(
+        two.nodes
+            .iter()
+            .any(|n| n.id == "inv:cik:20" && n.depth == 2),
+        "Big Fund holds Alpha"
+    );
+    let few = Limits {
+        center: 25,
+        hop: 15,
+        max_nodes: 4,
+    };
+    let limited = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        2,
+        false,
+        day,
+        &few,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(limited.node_limit_hit);
+    assert_eq!(
+        limited.nodes.len(),
+        4.max(limited.nodes.iter().filter(|n| n.depth < 2).count())
+    );
+
+    // Unknown centres.
+    assert!(
+        oe_store::neighbourhood(c, &Center::Company(9), 1, false, day, &lim)
+            .unwrap()
+            .is_none()
+    );
+    assert!(oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:999".into()),
+        1,
+        false,
+        day,
+        &lim
+    )
+    .unwrap()
+    .is_none());
+    assert!(
+        oe_store::neighbourhood(c, &Center::Company(500), 1, false, "2026-12-2'", &lim).is_err()
+    );
+
+    // Board interlocks: Ann sits at Alpha and Beta; Bob is a 10% owner at Alpha only;
+    // Carol's last role report is over 18 months old.
+    let il = oe_store::board_interlocks(c, 500, day).unwrap().unwrap();
+    assert_eq!(
+        il.board_people, 1,
+        "only Ann is a current director or officer of Alpha"
+    );
+    assert_eq!(il.interlocks.len(), 1);
+    assert_eq!(il.interlocks[0].cik, 600);
+    assert_eq!(il.interlocks[0].people[0].name, "Ann Person");
+    assert_eq!(il.interlocks[0].people[0].role_here, "CEO, Director");
+    assert_eq!(il.interlocks[0].people[0].role_there, "Director");
+    let beta = oe_store::board_interlocks(c, 600, day).unwrap().unwrap();
+    assert_eq!(beta.board_people, 2);
+    assert_eq!(beta.interlocks.len(), 1, "Bob is no director of Alpha");
+    assert!(oe_store::board_interlocks(c, 9, day).unwrap().is_none());
+    let leaders = oe_store::interlock_leaders(c, 10, day).unwrap();
+    assert_eq!(leaders.multi_board_people, 1);
+    assert_eq!(leaders.people[0].name, "Ann Person");
+    assert_eq!(leaders.people[0].companies_total, 2);
+    assert_eq!(leaders.companies.len(), 2);
+    assert!(leaders
+        .companies
+        .iter()
+        .all(|c| c.connected == 1 && c.shared_people == 1));
+    s.finish();
+}
