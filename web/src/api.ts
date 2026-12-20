@@ -1677,3 +1677,89 @@ export const getLabStrategy = (hash: string, signal?: AbortSignal) =>
   request<LabStrategyDetail>(`/lab/strategy?hash=${encodeURIComponent(hash)}`, { signal });
 export const getLabRecommendations = (scope: "frozen" | "tested", signal?: AbortSignal) =>
   request<LabRecommendations>(`/lab/recommendations?scope=${scope}`, { signal });
+
+/** `GET /v1/company/context`: what surrounds a company, from filings already loaded. */
+export interface FinItem {
+  concept: string;
+  /** `year`, `quarter` or `balance`. */
+  kind: string;
+  period_start: string | null;
+  period_end: string;
+  filed: string;
+  value: number;
+  receipt: Receipt;
+}
+export interface FinMetric {
+  key: string;
+  label: string;
+  latest: FinItem | null;
+  annual: FinItem | null;
+}
+export interface StatusBadge {
+  /** `bankruptcy`, `delisting` or `deregistration`. */
+  kind: string;
+  label: string;
+  known_on: string;
+  receipt: Receipt;
+}
+export interface CompanyContextResponse {
+  cik: number;
+  industry: { sic: string; description: string; division: string; division_name: string } | null;
+  peers: {
+    /** `managers`, `shares` or `none`. */
+    basis: string;
+    period: string | null;
+    total: number;
+    items: { cik: number; name: string; ticker: string | null; managers: number | null; shares: number | null }[];
+  };
+  former_names: { name: string; from: string | null; to: string | null }[];
+  financials: {
+    metrics: FinMetric[];
+    annual: {
+      period_end: string;
+      revenue: number | null;
+      revenue_concept: string | null;
+      net_income: number | null;
+      net_income_concept: string | null;
+    }[];
+    shares_outstanding: { shares: number; period: string; as_of: string; concept: string; receipt: Receipt } | null;
+  };
+  status: { kind: string; label: string; known_on: string; form: string; item: string; receipt: Receipt }[];
+  badge: StatusBadge | null;
+  eight_k: {
+    total: number;
+    filings: { form: string; known_on: string; items: { item: string; name: string }[]; receipt: Receipt }[];
+  };
+  contests: { total: number; filings: { form: string; known_on: string; filers: string[]; receipt: Receipt }[] };
+  form144: {
+    total: number;
+    notices: {
+      notice_date: string | null;
+      filed_on: string;
+      seller: string;
+      investor_id: string | null;
+      relationships: string[];
+      classes: { class_title: string; units: number | null; market_value: number | null }[];
+      receipt: Receipt;
+    }[];
+  };
+  plans: {
+    total: number;
+    rows: {
+      filed_on: string;
+      report_type: string | null;
+      period_end: string | null;
+      person: string | null;
+      title: string | null;
+      investor_id: string | null;
+      adopted: boolean;
+      terminated: boolean;
+      rule_10b5_1: boolean;
+      adoption_date: string | null;
+      termination_date: string | null;
+      receipt: Receipt;
+    }[];
+  };
+}
+export const getCompanyContext = (cik: number, signal?: AbortSignal) =>
+  request<CompanyContextResponse>(`/company/context?cik=${encodeURIComponent(String(cik))}`, { signal });

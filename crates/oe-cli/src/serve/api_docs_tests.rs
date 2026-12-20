@@ -697,6 +697,127 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
 
     check_payload(
+        "/v1/company/context",
+        &super::contextjson::context_json(&{
+            let item = |kind: &str| oe_store::FinItem {
+                concept: "Assets".into(),
+                kind: kind.into(),
+                period_start: None,
+                period_end: "2026-09-26".into(),
+                filed: "2026-11-03".into(),
+                value: 404.5e9,
+                receipt: sample_receipt(),
+            };
+            oe_store::CompanyContext {
+                cik: 320193,
+                industry: Some(oe_store::Industry {
+                    sic: "3571".into(),
+                    description: "Electronic Computers".into(),
+                    division: "D".into(),
+                    division_name: "Manufacturing".into(),
+                }),
+                peers: vec![oe_store::Peer {
+                    cik: 2,
+                    name: "Peer Corp".into(),
+                    ticker: Some("PEER".into()),
+                    managers: Some(100),
+                    shares: Some(1e9),
+                }],
+                peers_total: 20,
+                peers_basis: "managers".into(),
+                peers_period: Some("2026-06-30".into()),
+                former_names: vec![oe_store::FormerNameRow {
+                    name: "Old Corp".into(),
+                    from_on: None,
+                    to_on: Some("2020-01-01".into()),
+                }],
+                financials: oe_store::Financials {
+                    metrics: vec![oe_store::FinMetric {
+                        key: "total_assets".into(),
+                        label: "Total assets".into(),
+                        latest: Some(item("balance")),
+                        annual: Some(item("balance")),
+                    }],
+                    annual: vec![oe_store::AnnualPoint {
+                        period_end: "2026-09-26".into(),
+                        revenue: Some(1.0),
+                        revenue_concept: Some("Revenues".into()),
+                        net_income: Some(0.5),
+                        net_income_concept: Some("NetIncomeLoss".into()),
+                    }],
+                    shares_outstanding: Some(oe_store::SharesFact {
+                        shares: 1.5e10,
+                        period: "2026-06-30".into(),
+                        as_of: "2026-07-17".into(),
+                        concept: "dei:EntityCommonStockSharesOutstanding".into(),
+                        receipt: sample_receipt(),
+                    }),
+                },
+                badge: Some(oe_store::StatusBadge {
+                    kind: "delisting".into(),
+                    label: "Form 25".into(),
+                    known_on: "2026-01-02".into(),
+                    receipt: sample_receipt(),
+                }),
+                status: vec![oe_store::StatusEvent {
+                    kind: "delisting".into(),
+                    label: "Form 25".into(),
+                    known_on: "2026-01-02".into(),
+                    form: "25".into(),
+                    item: "".into(),
+                    receipt: sample_receipt(),
+                }],
+                eight_k: vec![oe_store::EightK {
+                    form: "8-K".into(),
+                    known_on: "2026-11-01".into(),
+                    items: vec![oe_store::EightKItem {
+                        item: "2.02".into(),
+                        name: "Reported results (earnings)".into(),
+                    }],
+                    receipt: sample_receipt(),
+                }],
+                eight_k_total: 1,
+                contests: vec![oe_store::ContestRow {
+                    form: "DFAN14A".into(),
+                    known_on: "2026-03-01".into(),
+                    filers: vec!["Activist LP".into()],
+                    receipt: sample_receipt(),
+                }],
+                contests_total: 1,
+                form144: vec![oe_store::Form144Row {
+                    notice_date: Some("2026-05-01".into()),
+                    filed_on: "2026-05-01".into(),
+                    seller: "Example Person".into(),
+                    investor_id: Some("inv:cik:1".into()),
+                    relationships: vec!["Officer".into()],
+                    classes: vec![oe_store::Form144Class {
+                        class_title: "Common".into(),
+                        units: Some(100.0),
+                        market_value: Some(5000.0),
+                    }],
+                    receipt: sample_receipt(),
+                }],
+                form144_total: 1,
+                plans: vec![oe_store::PlanRow {
+                    filed_on: "2026-05-02".into(),
+                    report_type: Some("10-Q".into()),
+                    period_end: Some("2026-03-31".into()),
+                    person: Some("Example Person".into()),
+                    title: Some("CEO".into()),
+                    investor_id: None,
+                    adopted: true,
+                    terminated: false,
+                    rule_10b5_1: true,
+                    adoption_date: Some("2026-02-01".into()),
+                    termination_date: None,
+                    receipt: sample_receipt(),
+                }],
+                plans_total: 1,
+            }
+        }),
+    );
+
+    check_payload(
         "/v1/trades",
         &marks_json(&[oe_store::TradeMark {
             day: "2026-11-17".into(),

@@ -174,6 +174,38 @@ export const GLOSSARY: GlossaryEntry[] = [
       "Insiders set these up at a time they hold no inside information. Trades under a plan say less about what " +
       "the insider thinks today; ending a plan early is less usual.",
   },
+  {
+    id: "sic",
+    term: "Industry code (SIC)",
+    group: "reading",
+    short: "The four-digit code the SEC gives each company for its main line of business.",
+    long:
+      "The Standard Industrial Classification code is assigned by the SEC when a company registers, and is rarely " +
+      "updated. Companies with the same code are alike in broad business, not necessarily competitors, and an old " +
+      "code can lag what the company does today. Codes are grouped into divisions A to J (manufacturing, retail, " +
+      "finance and so on).",
+  },
+  {
+    id: "8k",
+    term: "Form 8-K",
+    group: "filings",
+    short: "A report of a major event at a company, due within four business days; items say which kind.",
+    long:
+      "Companies file an 8-K when something important happens: results, a big agreement, a change of auditor, a " +
+      "director leaving, a bankruptcy. Each report ticks one or more numbered items (for example 2.02 for results " +
+      "and 5.02 for officer and director changes). The app shows the item names; the details are in the filing.",
+  },
+  {
+    id: "delisting",
+    term: "Delisting",
+    group: "events",
+    short: "A company's stock, or one class of its securities, is removed from a stock exchange.",
+    long:
+      "An exchange files Form 25 when a class of securities stops trading there, and an 8-K Item 3.01 tells " +
+      "investors about a delisting notice or a move to another exchange. A Form 25 can concern a warrant or a " +
+      "note rather than the common stock. Form 15 ends the duty to file reports with the SEC. We only say what was " +
+      "filed; the company may still trade elsewhere.",
+  },
   // ---- reading the numbers ------------------------------------------------
   {
     id: "known_on",
