@@ -40,6 +40,7 @@ pub mod model_features;
 pub mod model_notice;
 pub mod model_sequences;
 pub mod models;
+pub mod network;
 pub mod notices;
 pub mod nport;
 pub mod officials;
@@ -155,6 +156,11 @@ pub use models::{
     TimedInvestorLink, Track1Dataset, MODELS, MODEL_METHOD, MODEL_METHOD_SPEC, MODEL_METHOD_V2,
     MODEL_METHOD_V2_SPEC, MODEL_METHOD_V3, MODEL_METHOD_V3_SPEC, MODEL_METHOD_V4,
     MODEL_METHOD_V4_SPEC,
+};
+pub use network::{
+    board_interlocks, interlock_leaders, neighbourhood, Center, Interlock, Interlocks,
+    LeaderCompany, LeaderCompanyRow, LeaderPerson, Leaders, Limits, NetEdge, NetNode, Network,
+    SharedRole,
 };
 pub use notices::{investor_notices, Form144Class, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{

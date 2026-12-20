@@ -353,6 +353,31 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `{"holders": {cik, period, outstanding: {shares, as_of}|null, total_lines, managers_13f, stakes_listed, stakes_exited, insiders_listed, rows: {name, ciks, linked_by, roles, shares, sources: {kind, as_of, filed_on, shares, percent, detail, receipt}[]}[]}}`
   - Or `{"holders": null}` if none.
 
+### `GET /v1/network`
+
+- **Auth:** Required. Added 2026-12-20 (additive). **Cached:** 10 minutes per `(centre, depth, all_time)`.
+- **Query parameters:** exactly one of `id` (1 to 200 chars: investor ID or identity key) or `cik` (positive integer company CIK; `400` otherwise); optional `depth` (`1` default, or `2`) and `all_time` (`0` default, or `1`: lifts the 3-year window on roles, 13D/G stakes, House trades and the 5-year window on Form D, and lists exited 13D/G stakes).
+- **Response (`200`):**
+  - `{"network": {center, depth, all_time, as_of, period_13f, truncated, node_limit_hit, nodes: {id, kind, label, ticker, cik, summary, depth, more}[], edges: {from, to, kind, label, why, on, since, accession, url, weight}[]}}`
+  - `nodes[].id` is `inv:...` (an investor) or `co:<cik>` (a company); `kind` is `person`, `fund`, `company` or `official`; `depth` is 0 (the centre), 1 or 2; `more` is the number of neighbours found but not shown (null for nodes that were not expanded); `truncated` is their sum; `node_limit_hit` is true if the 120-node limit stopped the second hop.
+  - `edges[].kind` is `director`, `officer`, `ten_percent`, `other_insider` (the latest Form 3/4/5 of the person at the company), `holds_13f` (latest complete quarter, common stock), `holds_13dg` (latest Schedule 13D/G of each reporting person), `form_d_related`, `congress_trade` (House periodic transaction reports) or `relationship:<kind>` (`joint_filer`, `group_member`, `co_reporter`, `reports_for`: from the registry). `why` says in words why the edge exists; `on`, `since`, `accession` and `url` (sec.gov, or the House Clerk's PDF) are the evidence; `weight` is 0 to 1, for drawing.
+  - Or `{"network": null}` if the centre is unknown.
+
+### `GET /v1/network/interlocks`
+
+- **Auth:** Required. Added 2026-12-20 (additive). **Cached:** 10 minutes.
+- **Query parameters:** `cik` (required, positive integer company CIK).
+- **Response (`200`):**
+  - `{"interlocks": {cik, name, ticker, as_of, board_people, companies: {cik, name, ticker, people: {investor_id, name, role_here, role_there, here_on, there_on, here_accession, here_url, there_accession, there_url}[]}[]}}`: the other companies where the same person (a registry investor of kind person) was reported as director or officer on the latest Form 3/4/5 filed in the last 18 months; `board_people` counts such people at this company. Most shared people first.
+  - Or `{"interlocks": null}` if the company is unknown.
+
+### `GET /v1/network/leaders`
+
+- **Auth:** Required. Added 2026-12-20 (additive). **Cached:** 10 minutes.
+- **Query parameters:** optional `limit` (`1..=100`, default `25`).
+- **Response (`200`):**
+  - `{"leaders": {as_of, multi_board_people, people: {investor_id, name, companies_total, companies: {cik, name, ticker, role, on}[]}[], companies: {cik, name, ticker, connected, shared_people}[]}}`: people reported as director or officer at two or more companies (companies whose names say fund, trust, portfolio, income, muni, bond or ETF are left out), most companies first (`companies` lists at most 8, newest first), and the companies sharing people with the most other companies (`connected`).
+
 ### `GET /v1/funds/company`
 
 - **Auth:** Required.
