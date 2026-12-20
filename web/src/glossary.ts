@@ -223,7 +223,8 @@ export const GLOSSARY: GlossaryEntry[] = [
     long:
       "Some filings carry slips such as an extra zero or a count in the wrong unit. A row is marked when it " +
       "trades more shares than the company had outstanding at its latest quarterly count before the filing (or " +
-      "leaves the insider over one and a half times that count); when it is worth $10 million or more and its " +
+      "leaves the insider over one and a half times that count); when it is worth $10 million or more but some " +
+      "of the filing's rows are impossible amounts; when it is worth $10 million or more and its " +
       "price is over five times above or below the median of the same company's other open-market trades in the " +
       "year before; when it is worth $10 million or more and, if you have loaded a price file, its price is over " +
       "three times above or below the market close around the trade day; or when it is worth over $1 billion and " +

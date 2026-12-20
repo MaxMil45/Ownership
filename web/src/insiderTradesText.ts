@@ -268,6 +268,8 @@ export function suspectWhy(reason: string | null): string {
   switch (reason) {
     case "shares_over_outstanding":
       return "More shares than the company is known to have outstanding.";
+    case "implausible_rows":
+      return "Some of this filing's figures are impossible amounts, so the rest are doubtful too.";
     case "price_far_from_company":
       return "The price is over 5 times above or below the company's other recent insider trades.";
     case "price_far_from_market":

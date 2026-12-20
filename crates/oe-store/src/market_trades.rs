@@ -15,18 +15,24 @@
 //! 1. `shares_over_outstanding`: its shares exceed the company's latest
 //!    known share count (`issuer_shares`, newest quarter on or before the
 //!    filing date), or the shares owned after exceed 1.5 times it.
-//! 2. `price_far_from_company`: its value is at least $10 million and, with
+//! 2. `implausible_rows`: its value is at least $10 million but some of the
+//!    filing's rows were left out of the value as impossible amounts (so the
+//!    rest of its figures are doubtful too, e.g. share counts and prices in
+//!    different units).
+//! 3. `price_far_from_company`: its value is at least $10 million and, with
 //!    at least 3 other priced open-market P/S rows of the same company from
 //!    other filings accepted in the 365 days before this one, its average
 //!    price is over 5 times or under 0.2 times their median price.
-//! 3. `price_far_from_market`: its value is at least $10 million, the
+//! 4. `price_far_from_market`: its value is at least $10 million, the
 //!    company has a price series from the local price file that passed its own
-//!    check (`issuer_price_series.status = 'ok'`), and the close on or up to 7
+//!    check (`issuer_price_series.status = 'ok'`; for rows of $100 million or
+//!    more also a series marked `mismatch`, where the company's filed prices
+//!    disagree with the market), and the close on or up to 7
 //!    calendar days (about 5 trading days) before its last trade day is over
 //!    3 times above or below its average price (the adjusted close, as
 //!    `price_daily` holds no unadjusted one yet). With no price file loaded
 //!    this never applies. Prices are read, never stored or sent anywhere.
-//! 4. `unverifiable_size`: its value is over $1 billion and no check had
+//! 5. `unverifiable_size`: its value is over $1 billion and no check had
 //!    anything to compare with (no share count, fewer than 3 prices, no
 //!    market close).
 //!
@@ -285,7 +291,7 @@ pub struct InsiderTrade {
     /// typo in the filing. Its value is shown but left out of sorting and value
     /// filters. Unknown (false) when no share count is known for the company.
     pub suspect: bool,
-    /// Why: `shares_over_outstanding`, `price_far_from_company`, `price_far_from_market` or `unverifiable_size`.
+    /// Why: `shares_over_outstanding`, `implausible_rows`, `price_far_from_company`, `price_far_from_market` or `unverifiable_size`.
     pub suspect_reason: Option<String>,
     /// Every reporting owner of the filing, the headline owner (`owner_cik` ...) first. A trade
     /// reported by several filings of one joint group is one row.
@@ -401,9 +407,12 @@ pub fn insider_trades(
                 SELECT coalesce(p.raw_close, p.close) AS px
                 FROM issuer_price_series ps
                 JOIN price_daily p ON p.symbol = ps.symbol
-                WHERE r.value >= 1e7 AND ps.issuer_cik = r.issuer_cik AND ps.status = 'ok'
+                WHERE r.value >= 1e7 AND ps.issuer_cik = r.issuer_cik
+                  -- A 'mismatch' series (the company's filed prices disagree with the market)
+                  -- is used only for rows of $100 million or more.
+                  AND (ps.status = 'ok' OR (ps.status = 'mismatch' AND r.value >= 1e8))
                   AND p.day <= r.last_day AND p.day >= r.last_day - 7
-                ORDER BY p.day DESC LIMIT 1) mk ON true
+                ORDER BY ps.status = 'ok' DESC, p.day DESC LIMIT 1) mk ON true
             LEFT JOIN LATERAL (
                 SELECT count(*) AS n,
                        percentile_cont(0.5) WITHIN GROUP (ORDER BY c.price_per_share) AS med
@@ -427,6 +436,8 @@ pub fn insider_trades(
             SELECT g0.*,
                    CASE WHEN outstanding IS NOT NULL AND (shares > outstanding OR after > outstanding * 1.5)
                              THEN 'shares_over_outstanding'
+                        WHEN value >= 1e7 AND priced_shares < shares * 0.99
+                             THEN 'implausible_rows'
                         WHEN value >= 1e7 AND coalesce(cmp_n, 0) >= 3 AND priced_shares > 0
                              AND (value / priced_shares > 5 * cmp_median
                                   OR value / priced_shares < 0.2 * cmp_median)

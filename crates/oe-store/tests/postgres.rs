@@ -6139,7 +6139,7 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
             .unwrap();
     }
     // Market check: issuer 800's verified series closes at $10; $20 M at $100 a share is far from it,
-    // $20 M at $11 (issuer 900, close $10) is not. A mismatched series is never used (issuer 950).
+    // $20 M at $11 (issuer 900, close $10) is not. A mismatched series (issuer 950) is used only from $100 M.
     s.client
         .batch_execute(
             "INSERT INTO price_daily (symbol, day, close, n) VALUES
@@ -6152,6 +6152,7 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
         (30, 800, 51, 200_000, 100),
         (31, 900, 52, 1_818_000, 11),
         (32, 950, 53, 199_000, 100),
+        (33, 950, 54, 2_000_000, 100),
     ] {
         let acc = format!("0000000002-26-0000{n}");
         s.client
@@ -6209,8 +6210,9 @@ fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspe
     assert_eq!(
         market(53),
         None,
-        "only a series that passed its check is used"
+        "a mismatched series is not used under $100 M"
     );
+    assert_eq!(market(54).as_deref(), Some("price_far_from_market"));
     // The joint trade is one row with both owners; any owner's role matches the filter.
     let joint: Vec<_> = page.rows.iter().filter(|t| t.issuer_cik == 700).collect();
     assert_eq!(joint.len(), 1, "{joint:?}");
