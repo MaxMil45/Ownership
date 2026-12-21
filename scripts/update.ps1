@@ -232,6 +232,13 @@ try {
     Say "private offerings (Form D data sets)"
     & $oe bulk-form-d | Select-Object -Last 1
     Check-DbStep "bulk-form-d"
+    # Only tops up what a first sweep (run by you, see docs/how-to-run.md) read.
+    Say "lobbying reports posted since the last run (lda.gov)"
+    & $oe lda-reports --if-swept | Select-Object -Last 3
+    Check-DbStep "lda-reports"
+    Say "federal contracts (USAspending, at most once every 30 days)"
+    & $oe federal-contracts --max-age-days 30 | Select-Object -Last 3
+    Check-DbStep "federal-contracts"
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding --if-changed | Select-Object -Last 1
     Check-DbStep "shares-outstanding"
