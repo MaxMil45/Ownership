@@ -228,6 +228,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/company/as-of"),
     ("GET", "/v1/company/private-raises"),
     ("GET", "/v1/company/context"),
+    ("GET", "/v1/company/washington"),
     ("GET", "/v1/companies"),
     ("GET", "/v1/filing"),
     ("GET", "/v1/trades"),
@@ -421,6 +422,7 @@ impl Worker {
             ("GET", "/v1/company/as-of") => self.company_as_of(req),
             ("GET", "/v1/company/private-raises") => self.company_private_raises(req),
             ("GET", "/v1/company/context") => self.company_context(req),
+            ("GET", "/v1/company/washington") => self.company_washington(req),
             ("GET", "/v1/companies") => self.companies(req),
             ("GET", "/v1/filing") => self.filing(req),
             ("GET", "/v1/trades") => self.trades(req),
@@ -580,6 +582,26 @@ impl Worker {
             Ok(c) => Response::json(200, super::contextjson::context_json(&c)),
             Err(e) => self.store_error(e),
         }
+    }
+
+    /// `?cik=` the company: its lobbying reports and federal contracts
+    /// (ADR 0020), as separate facts.
+    fn company_washington(&mut self, req: &Request) -> Response {
+        let params = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let cik = params
+            .get("cik")
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0);
+        let Some(cik) = cik.filter(|_| params.len() == 1) else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        self.cached(&format!("washington:{cik}"), |c| {
+            oe_store::company_washington(c, cik, None)
+                .map(|w| super::washingtonjson::washington_json(&w))
+        })
     }
 
     fn filing(&mut self, req: &Request) -> Response {

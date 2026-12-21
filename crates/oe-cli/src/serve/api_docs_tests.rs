@@ -1312,6 +1312,11 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
 
     check_payload(
+        "/v1/company/washington",
+        &crate::serve::washingtonjson::washington_json(&washington_sample()),
+    );
+
+    check_payload(
         "/v1/company/private-raises",
         &private_raises_json(&oe_store::PrivateRaises {
             cik: 99,
@@ -1831,4 +1836,51 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             caveats: vec!["caveat".into()],
         }),
     );
+}
+
+fn washington_sample() -> oe_store::Washington {
+    let report = oe_store::CurrentReport {
+        uuid: "11111111-1111-1111-1111-111111111111".into(),
+        filing_type: "Q1".into(),
+        year: 2026,
+        quarter: 1,
+        known_on: "2026-04-10".into(),
+        registrant: "Example Firm".into(),
+        client: "Example Corp".into(),
+        income: Some(20_000.0),
+        expenses: None,
+        lobbyists: 2,
+        covered_positions: 1,
+        url: "https://lda.gov/filings/public/filing/x/print/".into(),
+        issues: vec![("TAX".into(), "Taxation".into())],
+    };
+    let lobbying = oe_store::summarize_lobbying(
+        vec![oe_store::LoadedPeriod {
+            year: 2026,
+            quarter: 1,
+            read_on: "2026-05-01".into(),
+        }],
+        Some("2026-05-01".into()),
+        vec![report],
+    );
+    oe_store::Washington {
+        cik: 99,
+        lobbying,
+        contracts: Some(oe_store::Contracts {
+            loaded: true,
+            fetched_on: Some("2026-12-21".into()),
+            years: vec![oe_store::FiscalYear {
+                year: 2027,
+                amount: 1.0,
+                unfinished: true,
+            }],
+            agencies: vec![("Department of Defense".into(), 1.0)],
+            recipients: vec![oe_store::ContractRecipient {
+                id: "aaa-P".into(),
+                uei: Some("EXAMPLEUEI01".into()),
+                name: "EXAMPLE CORP".into(),
+                level: "P".into(),
+            }],
+        }),
+    }
 }

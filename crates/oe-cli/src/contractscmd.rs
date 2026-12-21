@@ -139,18 +139,57 @@ impl Fetcher {
     }
 }
 
-fn fetch_list(f: &Fetcher) -> Result<Vec<Recipient>, String> {
+/// The list, page by page; each page is saved, so a stopped run goes on
+/// (pages saved today are used).
+fn fetch_list(
+    f: &Fetcher,
+    dir: &Path,
+    today: &str,
+    refresh: bool,
+) -> Result<Vec<Recipient>, String> {
+    let clock = std::time::Instant::now();
     let mut all = Vec::new();
     let mut page = 1;
     loop {
-        let p =
-            us::parse_recipient_page(&f.post(us::RECIPIENT_URL, &us::recipient_request(page))?)?;
-        let total = p.total;
-        all.extend(p.recipients);
-        if page.is_multiple_of(25) {
-            println!("  recipient page {page} ({} of {total})", all.len());
+        let file = dir.join("list").join(format!("page-{page:04}.json"));
+        let saved = std::fs::read_to_string(&file)
+            .ok()
+            .filter(|t| !refresh && t.lines().next() == Some(today));
+        let body = match saved {
+            Some(t) => t
+                .split_once('\n')
+                .map_or(String::new(), |(_, b)| b.to_string()),
+            None => {
+                let body = f.post(us::RECIPIENT_URL, &us::recipient_request(page))?;
+                // Reduced, without the DUNS numbers.
+                let p = us::parse_recipient_page(&body)?;
+                let mut text = format!("{}\n{} {}\n", today, p.total, p.has_next);
+                for r in &p.recipients {
+                    text.push_str(&us::recipient_line(r));
+                    text.push('\n');
+                }
+                write_file(&file, &text)?;
+                text.split_once('\n')
+                    .map_or(String::new(), |(_, b)| b.to_string())
+            }
+        };
+        let mut lines = body.lines();
+        let head = lines.next().unwrap_or_default();
+        let (total, has_next) = head
+            .split_once(' ')
+            .ok_or_else(|| format!("{}: no header", file.display()))?;
+        let has_next = has_next == "true";
+        for l in lines {
+            all.push(us::recipient_from_line(l)?);
         }
-        if !p.has_next {
+        if page.is_multiple_of(10) {
+            println!(
+                "  recipient page {page} ({} of {total}, {:.0} s)",
+                all.len(),
+                clock.elapsed().as_secs_f64()
+            );
+        }
+        if !has_next {
             break;
         }
         page += 1;
@@ -238,7 +277,7 @@ pub fn federal_contracts(argv: &[String]) -> Result<(), String> {
         }
         _ => {
             println!("reading the list of contract recipients");
-            let list = fetch_list(&fetcher)?;
+            let list = fetch_list(&fetcher, &a.dir, &today, a.refresh)?;
             let mut text = format!("fetched_on={today}\n");
             for r in &list {
                 text.push_str(&us::recipient_line(r));
