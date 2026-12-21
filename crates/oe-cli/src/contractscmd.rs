@@ -10,12 +10,18 @@
 use oe_edgar::usaspending as us;
 use oe_edgar::usaspending::{Figures, Recipient};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 pub const DEFAULT_DIR: &str = "data/contracts";
 /// Saved figures and the saved list are used while younger than this.
 pub const FRESH_DAYS: i32 = 30;
 #[cfg(feature = "net")]
 const REQUESTS_PER_SECOND: u32 = 2;
+/// Requests in flight at once (they all wait for the one rate limiter). The
+/// service takes up to 30 s to work out an uncached answer, so one at a time
+/// would take hours.
+const THREADS: usize = 6;
 /// Stop after this many recipients in a row failed.
 const MAX_FAILURES_IN_A_ROW: u32 = 5;
 
@@ -209,6 +215,32 @@ fn fetch_figures(f: &Fetcher, id: &str, today: &str) -> Result<Figures, String> 
     })
 }
 
+/// One recipient's figures: saved ones while fresh, else asked for (and
+/// saved). `None` when offline and nothing is saved; the flag says whether
+/// the service was asked.
+fn figures_of(
+    fetcher: &Fetcher,
+    a: &ArgsContracts,
+    id: &str,
+    today: &str,
+) -> Result<Option<(Figures, bool)>, String> {
+    let path = figures_path(&a.dir, id);
+    let saved = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| us::figures_from_line(t.trim()).ok());
+    match saved {
+        Some(f) if a.offline || (!a.refresh && is_fresh(&f.fetched_on, today)) => {
+            Ok(Some((f, false)))
+        }
+        _ if a.offline => Ok(None),
+        _ => {
+            let f = fetch_figures(fetcher, id, today)?;
+            write_file(&path, &(us::figures_line(&f) + "\n"))?;
+            Ok(Some((f, true)))
+        }
+    }
+}
+
 /// An ignored filter gives no error, so before a run one known recipient's
 /// answers must differ from everyone's.
 fn guard(f: &Fetcher, known: &Recipient, today: &str) -> Result<(), String> {
@@ -313,54 +345,73 @@ pub fn federal_contracts(argv: &[String]) -> Result<(), String> {
     }
     let (mut written, mut failed, mut in_a_row, mut asked, mut unsaved) =
         (0u64, 0u64, 0u32, 0u64, 0u64);
-    for (i, linked) in todo.iter().enumerate() {
-        let id = &linked.recipient.id;
-        let path = figures_path(&a.dir, id);
-        let saved = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| us::figures_from_line(t.trim()).ok());
-        let figures = match saved {
-            Some(f) if a.offline || (!a.refresh && is_fresh(&f.fetched_on, &today)) => f,
-            _ if a.offline => {
-                unsaved += 1;
-                continue;
-            }
-            _ => match fetch_figures(&fetcher, id, &today) {
-                Ok(f) => {
-                    asked += 1;
-                    write_file(&path, &(us::figures_line(&f) + "\n"))?;
-                    f
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let mut done = 0usize;
+    let mut problem = None;
+    std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..THREADS {
+            let tx = tx.clone();
+            let (next, stop, todo, fetcher, a, today) = (&next, &stop, &todo, &fetcher, &a, &today);
+            scope.spawn(move || loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= todo.len() || stop.load(Ordering::SeqCst) {
+                    break;
                 }
+                let got = figures_of(fetcher, a, &todo[i].recipient.id, today);
+                if tx.send((i, got)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        // The database is written here, on one thread.
+        for (i, got) in rx {
+            let linked = &todo[i];
+            match got {
                 Err(e) => {
                     failed += 1;
                     in_a_row += 1;
                     eprintln!("{}: {e}", linked.recipient.name);
                     if in_a_row >= MAX_FAILURES_IN_A_ROW {
-                        return Err(format!(
+                        stop.store(true, Ordering::SeqCst);
+                        problem = Some(format!(
                             "{MAX_FAILURES_IN_A_ROW} recipients in a row failed; stopped (run again to go on)"
                         ));
                     }
-                    continue;
                 }
-            },
-        };
-        in_a_row = 0;
-        let row = oe_store::RecipientFigures {
-            recipient: linked.clone(),
-            fetched_on: figures.fetched_on,
-            years: figures.years,
-            agencies: figures.agencies,
-        };
-        written +=
-            u64::from(oe_store::replace_recipient(&mut db, &row).map_err(|e| e.to_string())?);
-        if (i + 1).is_multiple_of(250) {
-            println!(
-                "  {} of {} recipients ({:.0} s)",
-                i + 1,
-                todo.len(),
-                clock.elapsed().as_secs_f64()
-            );
+                Ok(None) => unsaved += 1,
+                Ok(Some((figures, fetched))) => {
+                    in_a_row = 0;
+                    asked += u64::from(fetched);
+                    let row = oe_store::RecipientFigures {
+                        recipient: linked.clone(),
+                        fetched_on: figures.fetched_on,
+                        years: figures.years,
+                        agencies: figures.agencies,
+                    };
+                    match oe_store::replace_recipient(&mut db, &row) {
+                        Ok(w) => written += u64::from(w),
+                        Err(e) => {
+                            stop.store(true, Ordering::SeqCst);
+                            problem = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            done += 1;
+            if done.is_multiple_of(100) {
+                println!(
+                    "  {done} of {} recipients ({:.0} s)",
+                    todo.len(),
+                    clock.elapsed().as_secs_f64()
+                );
+            }
         }
+    });
+    if let Some(p) = problem {
+        return Err(p);
     }
     let complete = a.limit.is_none() && failed == 0 && unsaved == 0;
     if complete {
