@@ -140,8 +140,7 @@ fn unincorporated(name: &str) -> bool {
         .to_uppercase();
     compact
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .next_back()
+        .rfind(|w| !w.is_empty())
         .is_some_and(|w| UNINCORPORATED.contains(&w))
 }
 
