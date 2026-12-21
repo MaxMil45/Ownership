@@ -47,6 +47,29 @@ export const GLOSSARY: GlossaryEntry[] = [
       "them; the SEC does not check or guarantee them, and an amendment (Form D/A) replaces an earlier statement.",
   },
   {
+    id: "lda",
+    term: "LDA report",
+    group: "filings",
+    short: "A report under the Lobbying Disclosure Act: who lobbied for whom, on what, and the money, each quarter.",
+    long:
+      "Organisations that lobby Congress or federal agencies, and the firms they hire, file a report each quarter " +
+      "with the Senate and House. An organisation with its own lobbyists states its expenses, which already include " +
+      "what it pays outside firms; each outside firm states the income it got from that client, so the two are never " +
+      "added. Amounts are the filers' rounded estimates, and a missing amount means under $5,000 or none reported. " +
+      "A report is not evidence of anything about a trade.",
+  },
+  {
+    id: "obligation",
+    term: "Contract obligation",
+    group: "reading",
+    short: "Money the government has committed under a contract, not necessarily money already paid.",
+    long:
+      "USAspending.gov adds up the obligations of federal contract actions per recipient and fiscal year (the year " +
+      "starts on 1 October). An obligation is a commitment that can be changed later, and a negative figure is a " +
+      "cancellation. Totals are revised all the time, defense data is published late, and grants and loans are not " +
+      "counted here. Companies are matched by name, so work done under another name is missed.",
+  },
+  {
     id: "rule506",
     term: "Rule 506(b) and 506(c)",
     group: "filings",

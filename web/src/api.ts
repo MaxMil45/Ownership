@@ -1944,6 +1944,69 @@ export interface PrivateRaisesResponse {
 export const getPrivateRaises = (cik: number, signal?: AbortSignal) =>
   request<PrivateRaisesResponse>(`/company/private-raises?cik=${encodeURIComponent(String(cik))}`, { signal });
 
+export type WashingtonStatus = "found" | "none_found" | "not_loaded";
+
+export interface LobbyingQuarter {
+  year: number;
+  quarter: number;
+  own: number | null;
+  firms: number | null;
+  total: number | null;
+  basis: "own" | "firms" | "none";
+  own_reports: number;
+  firm_reports: number;
+  reports_without_amount: number;
+}
+
+export interface LobbyingReport {
+  uuid: string;
+  url: string;
+  filing_type: string;
+  year: number;
+  quarter: number;
+  posted_on: string;
+  registrant: string;
+  client: string;
+  own: boolean;
+  amount: number | null;
+  lobbyists: number;
+  covered_positions: number;
+  issues: string[];
+}
+
+export interface Lobbying {
+  status: WashingtonStatus;
+  periods: { year: number; quarter: number; read_on: string }[];
+  accessed_on: string | null;
+  quarters: LobbyingQuarter[];
+  issues: { code: string; name: string; reports: number }[];
+  firms: { name: string; reports: number; income: number | null }[];
+  latest: LobbyingReport[];
+  client_names: string[];
+  reports_total: number;
+  notice: string;
+}
+
+export interface Contracts {
+  status: WashingtonStatus;
+  fetched_on: string | null;
+  years: { fiscal_year: number; amount: number; unfinished: boolean }[];
+  agencies: { name: string; amount: number }[];
+  recipients: { name: string; uei: string | null; level: "P" | "R"; url: string }[];
+  notice: string;
+}
+
+export interface WashingtonResponse {
+  cik: number;
+  note: string;
+  lobbying: Lobbying;
+  contracts: Contracts | null;
+}
+
+/** The company's lobbying reports and federal contracts, as separate records. */
+export const getWashington = (cik: number, signal?: AbortSignal) =>
+  request<WashingtonResponse>(`/company/washington?cik=${encodeURIComponent(String(cik))}`, { signal });
+
 export interface FormDRole {
   accession: string;
   url: string;

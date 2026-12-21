@@ -32,6 +32,7 @@ import { hashFor, navigate, type Route } from "../router";
 import { ExternalLink, Loaded, ReceiptLink } from "../ui";
 import { useAsync } from "../useAsync";
 import { WatchButton } from "../WatchButton";
+import { WashingtonCard } from "../WashingtonCard";
 import { useWatchlist } from "../watchlist";
 
 type CompanyTab = "overview" | "insiders" | "holders" | "events" | "all";
@@ -525,6 +526,7 @@ export function Company({ route }: { route: Route }) {
                   </>
                 )}
                 <PrivateRaisesCard cik={c.cik} />
+                <WashingtonCard cik={c.cik} />
                 {members.data && members.data.total > 0 && (
                   <div className="card">
                     <h2>Members of Congress who traded it</h2>

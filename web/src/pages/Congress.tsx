@@ -14,6 +14,7 @@ import { count, money, today } from "../format";
 import { hashFor, type Route } from "../router";
 import { ExternalLink, Loaded } from "../ui";
 import { useAsync } from "../useAsync";
+import { WashingtonCard } from "../WashingtonCard";
 
 const OWNER: Record<string, string> = { SP: "Spouse", JT: "Joint", DC: "Child" };
 const PAGE = 50;
@@ -177,6 +178,10 @@ export function Congress({ route }: { route: Route }) {
   };
   const trades = useAsync((s) => getOfficialTrades(tradeFilter, s), [JSON.stringify(tradeFilter)]);
 
+  // One company chosen (by CIK, or by the ticker its trades are linked under).
+  const chosen =
+    Number(p.cik) || (p.ticker ? (trades.data?.trades.find((t) => t.issuer_cik)?.issuer_cik ?? 0) : 0);
+
   // Picking a company moves the list into view.
   const listRef = useRef<HTMLDivElement>(null);
   const first = useRef(true);
@@ -220,6 +225,7 @@ export function Congress({ route }: { route: Route }) {
         <Active since={since} owner={filters.owner || undefined} committee={filters.committee || undefined} onPick={(b) => go({ bioguide: b })} />
       )}
       {p.bioguide && <MemberSeats bioguide={p.bioguide} />}
+      {!p.bioguide && (p.cik || p.ticker) && chosen > 0 && <WashingtonCard cik={chosen} />}
 
       <div className="card" ref={listRef}>
         <form
