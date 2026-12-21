@@ -732,6 +732,8 @@ export interface RankMember {
 export interface RankedCompany {
   issuer_cik: number | null;
   ticker: string | null;
+  /** Every ticker reported for it, most trades first. */
+  tickers: string[];
   name: string;
   sector: string;
   sector_name: string;

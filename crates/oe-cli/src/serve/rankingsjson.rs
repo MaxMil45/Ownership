@@ -54,9 +54,14 @@ fn side(prefix: &str, count: &str, people: &str, f: &SideFigures) -> String {
 
 fn company(c: &CompanyRank) -> String {
     format!(
-        "{{\"issuer_cik\":{},\"ticker\":{},\"name\":{},\"sector\":{},\"sector_name\":{},\"sic_description\":{},{},{},\"latest\":{},\"top_buyers\":{},\"top_sellers\":{}}}",
+        "{{\"issuer_cik\":{},\"ticker\":{},\"tickers\":[{}],\"name\":{},\"sector\":{},\"sector_name\":{},\"sic_description\":{},{},{},\"latest\":{},\"top_buyers\":{},\"top_sellers\":{}}}",
         c.cik.map_or("null".into(), |v| v.to_string()),
         opt_str(c.ticker.as_deref()),
+        c.tickers
+            .iter()
+            .map(|t| json_string(t))
+            .collect::<Vec<_>>()
+            .join(","),
         json_string(&c.name),
         json_string(&c.sector),
         json_string(&c.sector_name),

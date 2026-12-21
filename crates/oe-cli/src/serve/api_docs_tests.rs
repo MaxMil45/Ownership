@@ -1547,6 +1547,7 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                 key: "cik:320193".into(),
                 cik: Some(320193),
                 ticker: Some("EXMP".into()),
+                tickers: vec!["EXMP".into()],
                 name: "Example Corp".into(),
                 sector: "D".into(),
                 sector_name: "Manufacturing".into(),

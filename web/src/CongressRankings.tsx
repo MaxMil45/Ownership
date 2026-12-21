@@ -177,19 +177,19 @@ export function RankingCard({
                             ) : (
                               displayName(c.name)
                             )}
-                            {c.ticker && (
-                              <>
+                            {c.tickers.map((t) => (
+                              <span key={t}>
                                 {" "}
                                 <button
                                   type="button"
                                   className="linkish ticker"
-                                  title="Show these trades below"
-                                  onClick={() => onPickCompany(key)}
+                                  title={`Show the trades reported as ${t} below`}
+                                  onClick={() => onPickCompany({ ticker: t })}
                                 >
-                                  {c.ticker}
+                                  {t}
                                 </button>
-                              </>
-                            )}
+                              </span>
+                            ))}
                             {!c.ticker && key.cik && (
                               <>
                                 {" "}

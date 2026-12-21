@@ -20,6 +20,7 @@ import {
 const company = (o: Partial<RankedCompany>): RankedCompany => ({
   issuer_cik: 1,
   ticker: "ABC",
+  tickers: ["ABC"],
   name: "Abc",
   sector: "D",
   sector_name: "Manufacturing",

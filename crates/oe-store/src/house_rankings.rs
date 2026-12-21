@@ -208,19 +208,28 @@ pub fn name_agrees(sec_name: &str, asset: &str) -> bool {
         return false;
     };
     let tokens = words(asset);
-    for i in 0..tokens.len() {
-        let mut joined = String::new();
-        for t in tokens.iter().skip(i).take(3) {
-            joined.push_str(t);
-            if joined == first {
-                return true;
-            }
-            if joined.len() >= first.len() {
-                break;
-            }
+    (0..tokens.len()).any(|i| word_at(&tokens, i, &first))
+}
+
+/// Whether the asset text begins with the company's name. Stricter than
+/// [`name_agrees`]: it decides when the list may replace a stored CIK (GOOG
+/// was stored under Google Inc., now Alphabet; but an old "GCI Liberty" is not
+/// today's "Liberty Capital", which took over its ticker).
+pub fn name_leads(sec_name: &str, asset: &str) -> bool {
+    first_significant_word(sec_name).is_some_and(|first| word_at(&words(asset), 0, &first))
+}
+
+/// Whether `first` is the word at `i`, or up to three words from there
+/// written together.
+fn word_at(tokens: &[String], i: usize, first: &str) -> bool {
+    let mut joined = String::new();
+    for t in tokens.iter().skip(i).take(3) {
+        joined.push_str(t);
+        if joined.len() >= first.len() {
+            break;
         }
     }
-    false
+    joined == first
 }
 
 /// Tickers written as in the SEC list: upper case, `.` as `-`.
@@ -268,8 +277,20 @@ pub struct Resolved {
     pub key: String,
 }
 
-/// The company of each trade: its CIK, else the ticker list's single company
-/// for the ticker when the name fits, else the ticker alone. Trades with
+/// The CIK of a trade: the stored one, unless the ticker list's single company
+/// for the ticker leads the asset text (the stored one is then a predecessor);
+/// with none stored, the list's company when its name fits.
+fn company_cik(raw: &RawTrade, sec: &SecIndex) -> Option<i64> {
+    let listed = raw.ticker.as_deref().and_then(|t| sec.get(t));
+    match (raw.issuer_cik, listed) {
+        (Some(_), Some((cik, name))) if name_leads(name, &raw.asset) => Some(*cik),
+        (Some(stored), _) => Some(stored),
+        (None, Some((cik, name))) if name_agrees(name, &raw.asset) => Some(*cik),
+        _ => None,
+    }
+}
+
+/// The company of each trade: its CIK (see `company_cik`), else the ticker alone. Trades with
 /// neither are counted in the second value and left out.
 pub fn resolve_companies(trades: Vec<(RawTrade, u32)>, sec: &SecIndex) -> (Vec<Resolved>, u64) {
     let mut out = Vec::with_capacity(trades.len());
@@ -280,10 +301,7 @@ pub fn resolve_companies(trades: Vec<(RawTrade, u32)>, sec: &SecIndex) -> (Vec<R
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty());
-        let cik = raw.issuer_cik.or_else(|| {
-            let (cik, name) = sec.get(ticker?)?;
-            name_agrees(name, &raw.asset).then_some(*cik)
-        });
+        let cik = company_cik(&raw, sec);
         let key = match (cik, ticker) {
             (Some(c), _) => format!("cik:{c}"),
             (None, Some(t)) => format!("ticker:{}", list_ticker(t)),
@@ -320,7 +338,10 @@ pub struct RankMember {
 pub struct CompanyRank {
     pub key: String,
     pub cik: Option<i64>,
+    /// The ticker reported most.
     pub ticker: Option<String>,
+    /// Every ticker reported for it (GOOGL, GOOG), most trades first.
+    pub tickers: Vec<String>,
     pub name: String,
     /// SIC division letter, or `?`.
     pub sector: String,
@@ -441,8 +462,10 @@ pub fn aggregate(
     for r in trades {
         let c = by.entry(r.key.clone()).or_default();
         c.cik = r.cik;
-        if c.asset_hint.is_empty() {
-            c.asset_hint = asset_name(&r.raw.asset);
+        // The shortest text: a page footer the PDF reader glued on only adds to it.
+        let hint = asset_name(&r.raw.asset);
+        if c.asset_hint.is_empty() || (!hint.is_empty() && hint.len() < c.asset_hint.len()) {
+            c.asset_hint = hint;
         }
         if let Some(t) = r.raw.ticker.as_deref().filter(|t| !t.trim().is_empty()) {
             *c.tickers.entry(t.trim().to_ascii_uppercase()).or_insert(0) += u64::from(r.n);
@@ -463,11 +486,9 @@ pub fn aggregate(
             Some((sic, _)) => sic_division(sic),
             None => ("?", "No industry code on file"),
         };
-        let ticker = c
-            .tickers
-            .iter()
-            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
-            .map(|(t, _)| t.clone());
+        let mut by_use: Vec<(&String, &u64)> = c.tickers.iter().collect();
+        by_use.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let tickers: Vec<String> = by_use.into_iter().map(|(t, _)| t.clone()).collect();
         let name = c
             .cik
             .and_then(|k| names.get(&k).cloned())
@@ -486,7 +507,8 @@ pub fn aggregate(
         companies.push(CompanyRank {
             key,
             cik: c.cik,
-            ticker,
+            ticker: tickers.first().cloned(),
+            tickers,
             name,
             sector: letter.to_string(),
             sector_name: sector_name.to_string(),
@@ -693,10 +715,9 @@ pub fn house_ranking(client: &mut Client, f: &RankingFilter) -> Result<Ranking, 
         })
         .collect();
 
-    // The ticker list, for the tickers of trades with no CIK.
+    // The SEC ticker list, for the tickers of these trades.
     let tickers: BTreeSet<String> = rows
         .iter()
-        .filter(|r| r.issuer_cik.is_none())
         .filter_map(|r| r.ticker.as_deref())
         .map(list_ticker)
         .filter(|t| !t.is_empty())
@@ -714,14 +735,7 @@ pub fn house_ranking(client: &mut Client, f: &RankingFilter) -> Result<Ranking, 
     let sec = SecIndex::from_rows(&sec_rows);
 
     // Companies named by a CIK: names and industry codes.
-    let mut ciks: BTreeSet<i64> = rows.iter().filter_map(|r| r.issuer_cik).collect();
-    for r in rows.iter().filter(|r| r.issuer_cik.is_none()) {
-        if let Some((cik, name)) = r.ticker.as_deref().and_then(|t| sec.get(t)) {
-            if name_agrees(name, &r.asset) {
-                ciks.insert(*cik);
-            }
-        }
-    }
+    let ciks: BTreeSet<i64> = rows.iter().filter_map(|r| company_cik(r, &sec)).collect();
     let ciks: Vec<i64> = ciks.into_iter().collect();
     let mut names: HashMap<i64, String> = HashMap::new();
     for r in client.query(
@@ -1081,6 +1095,41 @@ mod tests {
     }
 
     #[test]
+    fn the_list_replaces_a_predecessor_but_not_a_company_that_reused_the_ticker() {
+        let sec = SecIndex::from_rows(&[
+            ("GOOG".into(), 2, "Alphabet Inc.".into()),
+            ("GLIBA".into(), 4, "Liberty Capital Corp/NV".into()),
+        ]);
+        let trade = |ticker: &str, asset: &str, cik| {
+            let mut r = tx("1", 1, "A", Some(ticker), "P", "2026-05-01");
+            r.asset = asset.into();
+            r.issuer_cik = Some(cik);
+            company_cik(&r, &sec)
+        };
+        assert_eq!(trade("GOOG", "alphabet Inc. - Class C (gOOg)", 1), Some(2));
+        assert_eq!(trade("GOOG", "google INC Cl C (gOOg)", 1), Some(1));
+        assert_eq!(trade("GLIBA", "gCI Liberty, Inc. (gLIBA)", 3), Some(3));
+    }
+
+    #[test]
+    fn a_company_lists_every_ticker_it_was_reported_under() {
+        let mut a = tx("1", 1, "A", Some("GOOGL"), "P", "2026-05-01");
+        a.issuer_cik = Some(1);
+        let mut b = a.clone();
+        b.line_no = 2;
+        b.tx_date = "2026-05-02".into();
+        let mut c = a.clone();
+        c.line_no = 3;
+        c.ticker = Some("goog".into());
+        c.tx_date = "2026-05-03".into();
+        let (resolved, _) = resolve_companies(vec![(c, 1), (a, 1), (b, 1)], &SecIndex::default());
+        let (companies, _) = aggregate(&resolved, &HashMap::new(), &HashMap::new());
+        assert_eq!(companies.len(), 1);
+        assert_eq!(companies[0].ticker.as_deref(), Some("GOOGL"));
+        assert_eq!(companies[0].tickers, ["GOOGL", "GOOG"]);
+    }
+
+    #[test]
     fn rows_after_their_report_exchanges_unlinked_and_no_company_are_counted() {
         let ok = {
             let mut r = tx("1", 1, "A", Some("EXA"), "P", "2026-05-01");
@@ -1133,6 +1182,7 @@ mod tests {
             key: key.into(),
             cik: None,
             ticker: Some(key.into()),
+            tickers: vec![key.into()],
             name: key.into(),
             sector: sector.into(),
             sector_name: String::new(),

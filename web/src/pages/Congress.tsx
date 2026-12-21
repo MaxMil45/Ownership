@@ -85,7 +85,7 @@ function Active({ since, owner, committee, onPick }: { since?: string; owner?: s
   return (
     <div className="card">
       <h2>Most active traders</h2>
-      <div className="sub">Members with the most reported trades under the filters above.</div>
+      <div className="sub">Members with the most reported trades under the filters above, except industry.</div>
       <Loaded state={a}>
         {(d) =>
           d.members.length === 0 ? (
@@ -272,6 +272,7 @@ export function Congress({ route }: { route: Route }) {
               </h2>
               <div className="sub">
                 {count(t.total)} trades{since ? ` since ${since}` : ""}, newest first
+                {filters.sector ? " (the industry filter does not apply to this list)" : ""}
               </div>
               <div className="scroll-x">
                 <OfficialTradeTable trades={t.trades} member={!p.bioguide} />
