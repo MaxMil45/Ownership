@@ -280,14 +280,34 @@ pub struct Resolved {
 /// The CIK of a trade: the stored one, unless the ticker list's single company
 /// for the ticker leads the asset text (the stored one is then a predecessor);
 /// with none stored, the list's company when its name fits.
-fn company_cik(raw: &RawTrade, sec: &SecIndex) -> Option<i64> {
-    let listed = raw.ticker.as_deref().and_then(|t| sec.get(t));
-    match (raw.issuer_cik, listed) {
-        (Some(_), Some((cik, name))) if name_leads(name, &raw.asset) => Some(*cik),
+pub fn company_cik(
+    stored: Option<i64>,
+    ticker: Option<&str>,
+    asset: &str,
+    sec: &SecIndex,
+) -> Option<i64> {
+    let listed = ticker.and_then(|t| sec.get(t));
+    match (stored, listed) {
+        (Some(_), Some((cik, name))) if name_leads(name, asset) => Some(*cik),
         (Some(stored), _) => Some(stored),
-        (None, Some((cik, name))) if name_agrees(name, &raw.asset) => Some(*cik),
+        (None, Some((cik, name))) if name_agrees(name, asset) => Some(*cik),
         _ => None,
     }
+}
+
+fn trade_cik(raw: &RawTrade, sec: &SecIndex) -> Option<i64> {
+    company_cik(raw.issuer_cik, raw.ticker.as_deref(), &raw.asset, sec)
+}
+
+/// The whole SEC ticker list, to link the trades of a report load.
+pub fn sec_ticker_index(client: &mut Client) -> Result<SecIndex, StoreError> {
+    check_schema(client)?;
+    let rows: Vec<(String, i64, String)> = client
+        .query("SELECT ticker, cik, name FROM sec_company", &[])?
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .collect();
+    Ok(SecIndex::from_rows(&rows))
 }
 
 /// The company of each trade: its CIK (see `company_cik`), else the ticker alone. Trades with
@@ -301,7 +321,7 @@ pub fn resolve_companies(trades: Vec<(RawTrade, u32)>, sec: &SecIndex) -> (Vec<R
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty());
-        let cik = company_cik(&raw, sec);
+        let cik = trade_cik(&raw, sec);
         let key = match (cik, ticker) {
             (Some(c), _) => format!("cik:{c}"),
             (None, Some(t)) => format!("ticker:{}", list_ticker(t)),
@@ -735,7 +755,7 @@ pub fn house_ranking(client: &mut Client, f: &RankingFilter) -> Result<Ranking, 
     let sec = SecIndex::from_rows(&sec_rows);
 
     // Companies named by a CIK: names and industry codes.
-    let ciks: BTreeSet<i64> = rows.iter().filter_map(|r| company_cik(r, &sec)).collect();
+    let ciks: BTreeSet<i64> = rows.iter().filter_map(|r| trade_cik(r, &sec)).collect();
     let ciks: Vec<i64> = ciks.into_iter().collect();
     let mut names: HashMap<i64, String> = HashMap::new();
     for r in client.query(
@@ -1104,7 +1124,7 @@ mod tests {
             let mut r = tx("1", 1, "A", Some(ticker), "P", "2026-05-01");
             r.asset = asset.into();
             r.issuer_cik = Some(cik);
-            company_cik(&r, &sec)
+            trade_cik(&r, &sec)
         };
         assert_eq!(trade("GOOG", "alphabet Inc. - Class C (gOOg)", 1), Some(2));
         assert_eq!(trade("GOOG", "google INC Cl C (gOOg)", 1), Some(1));

@@ -132,7 +132,7 @@ pub fn officials_load(argv: &[String]) -> Result<(), String> {
 }
 
 /// Which reader version filled `house_transaction` (bump when it changes).
-const PTR_READER: &str = "oe-ptr 1 (2026-11-25)";
+const PTR_READER: &str = "oe-ptr 1, SEC ticker list (2026-12-21)";
 
 /// `oe ptr-load [--root data/officials/house]`: reads the transactions in
 /// every typed House report on disk (ADR 0011) and replaces the stored ones.
@@ -157,6 +157,9 @@ pub fn ptr_load(argv: &[String]) -> Result<(), String> {
             .and_modify(|v| *v = None)
             .or_insert(Some(cik as i64));
     }
+    // The SEC's current list fixes predecessors (GOOG under Google Inc.) and
+    // links companies whose ticker the forms leave ambiguous.
+    let listed = oe_store::sec_ticker_index(&mut client).map_err(|e| e.to_string())?;
     let (mut missing, mut unreadable, mut problems) = (0usize, 0usize, 0usize);
     let mut reads = Vec::with_capacity(wanted.len());
     for (doc, year) in &wanted {
@@ -184,10 +187,14 @@ pub fn ptr_load(argv: &[String]) -> Result<(), String> {
             .enumerate()
             .map(|(i, l)| oe_store::HouseTxRow {
                 line_no: i as i32 + 1,
-                issuer_cik: l
-                    .ticker
-                    .as_ref()
-                    .and_then(|t| by_ticker.get(t).copied().flatten()),
+                issuer_cik: oe_store::company_cik(
+                    l.ticker
+                        .as_ref()
+                        .and_then(|t| by_ticker.get(t).copied().flatten()),
+                    l.ticker.as_deref(),
+                    &l.asset,
+                    &listed,
+                ),
                 owner: l.owner,
                 asset: l.asset,
                 ticker: l.ticker,

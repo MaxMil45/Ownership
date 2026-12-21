@@ -128,10 +128,10 @@ pub use house::{
     OfficialTrade, OfficialTradeFilter,
 };
 pub use house_rankings::{
-    build_ranking, house_committee_choices, house_ranking, member_committees, nest_seats,
-    CommitteeChoice, CommitteeChoices, CompanyRank, LeftOut, MemberCommittee, MemberCommittees,
-    RankMember, RankOrder, RankSide, Ranking, RankingFilter, Seat, SectorRank, SideFigures,
-    MAX_RANK_LIMIT,
+    build_ranking, company_cik, house_committee_choices, house_ranking, member_committees,
+    nest_seats, sec_ticker_index, CommitteeChoice, CommitteeChoices, CompanyRank, LeftOut,
+    MemberCommittee, MemberCommittees, RankMember, RankOrder, RankSide, Ranking, RankingFilter,
+    Seat, SectorRank, SideFigures, MAX_RANK_LIMIT,
 };
 pub use leadership::{item_words, leadership_changes, LeadershipChange};
 pub use market_trades::{
