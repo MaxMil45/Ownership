@@ -694,17 +694,154 @@ export interface OfficialFilter {
   cik?: string;
   side?: string;
   since?: string;
+  /** self, spouse, joint or child. */
+  owner?: string;
+  /** A committee id: members seated on it at the snapshot date. */
+  committee?: string;
   limit?: number;
   offset?: number;
 }
 
 export const getOfficialTrades = (f: OfficialFilter, signal?: AbortSignal) =>
   request<OfficialTradesResponse>(`/officials/trades${eventsQuery(f)}`, { signal });
-export const getActiveMembers = (since: string | null, signal?: AbortSignal) =>
+export const getActiveMembers = (
+  f: { since?: string | null; owner?: string; committee?: string },
+  signal?: AbortSignal,
+) =>
   request<{ members: MemberActivity[] }>(
-    `/officials/active?limit=25${since ? `&since=${since}` : ""}`,
+    `/officials/active${eventsQuery({ limit: 25, since: f.since ?? undefined, owner: f.owner, committee: f.committee })}`,
     { signal },
   );
+
+/** One side of a company or sector in the rankings: the amounts are ranges added up. */
+export interface RankSideFigures {
+  trades: number;
+  members: number;
+  low: number;
+  high: number;
+  /** A top band has no upper end (or an amount is missing): `high` is "at least". */
+  open: boolean;
+}
+
+export interface RankMember {
+  bioguide: string;
+  name: string;
+  trades: number;
+}
+
+export interface RankedCompany {
+  issuer_cik: number | null;
+  ticker: string | null;
+  /** Every ticker reported for it, most trades first. */
+  tickers: string[];
+  name: string;
+  sector: string;
+  sector_name: string;
+  sic_description: string | null;
+  buys: number;
+  buyers: number;
+  buy_low: number;
+  buy_high: number;
+  buy_open: boolean;
+  sales: number;
+  sellers: number;
+  sale_low: number;
+  sale_high: number;
+  sale_open: boolean;
+  latest: string | null;
+  top_buyers: RankMember[];
+  top_sellers: RankMember[];
+}
+
+export interface RankedSector {
+  sector: string;
+  name: string;
+  companies: number;
+  buys: number;
+  buyers: number;
+  buy_low: number;
+  buy_high: number;
+  buy_open: boolean;
+  sales: number;
+  sellers: number;
+  sale_low: number;
+  sale_high: number;
+  sale_open: boolean;
+}
+
+export interface RankingResponse {
+  side: string;
+  order: string;
+  since: string | null;
+  until: string | null;
+  owner: string | null;
+  committee: string | null;
+  sector: string | null;
+  limit: number;
+  counted: number;
+  repeats_merged: number;
+  left_out: { no_company: number; after_report: number; exchanges: number; not_linked: number };
+  total_buys: number;
+  total_sales: number;
+  companies_total: number;
+  companies: RankedCompany[];
+  sectors: RankedSector[];
+  committee_as_of: string | null;
+  committee_note: string;
+  note: string;
+  use_limits: string;
+}
+
+export interface RankingFilterQuery {
+  side?: string;
+  order?: string;
+  since?: string;
+  until?: string;
+  owner?: string;
+  committee?: string;
+  sector?: string;
+  limit?: number;
+}
+
+export const getOfficialRankings = (f: RankingFilterQuery, signal?: AbortSignal) =>
+  request<RankingResponse>(`/officials/rankings${eventsQuery(f)}`, { signal });
+
+export interface CommitteeChoice {
+  id: string;
+  name: string;
+  chamber: string;
+  members: number;
+  traded: number;
+}
+
+export interface CommitteeChoicesResponse {
+  as_of: string | null;
+  committees: CommitteeChoice[];
+  note: string;
+  use_limits: string;
+}
+
+export interface CommitteeSeat {
+  id: string;
+  name: string;
+  chamber: string;
+  title: string | null;
+  rank: number | null;
+  side: string | null;
+}
+
+export interface MemberCommitteesResponse {
+  bioguide: string;
+  as_of: string | null;
+  committees: (CommitteeSeat & { subcommittees: CommitteeSeat[] })[];
+  note: string;
+  use_limits: string;
+}
+
+export const getCommitteeChoices = (signal?: AbortSignal) =>
+  request<CommitteeChoicesResponse>("/officials/committees", { signal });
+export const getMemberCommittees = (bioguide: string, signal?: AbortSignal) =>
+  request<MemberCommitteesResponse>(`/officials/committees${eventsQuery({ bioguide })}`, { signal });
 export const lookup = (name: string, signal?: AbortSignal) =>
   request<LookupResponse>("/lookup", {
     method: "POST",

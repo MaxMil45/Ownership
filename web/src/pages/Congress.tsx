@@ -1,6 +1,16 @@
-import { useEffect, useState } from "react";
-import { getActiveMembers, getOfficialTrades, type OfficialTrade } from "../api";
-import { count, daysBefore, money, today } from "../format";
+import { useEffect, useRef, useState } from "react";
+import { getActiveMembers, getCommitteeChoices, getOfficialRankings, getOfficialTrades, type OfficialTrade } from "../api";
+import { FilterBar, MemberSeats, RankingCard, SectorCard } from "../CongressRankings";
+import {
+  DEFAULT_TOP,
+  filterParams,
+  filterSummary,
+  periodSince,
+  rankingQuery,
+  readFilters,
+  type CongressFilters,
+} from "../congressText";
+import { count, money, today } from "../format";
 import { hashFor, type Route } from "../router";
 import { ExternalLink, Loaded } from "../ui";
 import { useAsync } from "../useAsync";
@@ -70,58 +80,53 @@ export function OfficialTradeTable({ trades, member = true }: { trades: Official
   );
 }
 
-function Active({ onPick }: { onPick: (b: string) => void }) {
-  const [year, setYear] = useState(true);
-  const since = year ? daysBefore(today(), 365) : null;
-  const a = useAsync((s) => getActiveMembers(since, s), [since]);
+function Active({ since, owner, committee, onPick }: { since?: string; owner?: string; committee?: string; onPick: (b: string) => void }) {
+  const a = useAsync((s) => getActiveMembers({ since, owner, committee }, s), [since, owner, committee]);
   return (
     <div className="card">
-      <div style={{ display: "flex", gap: 12, alignItems: "baseline", flexWrap: "wrap" }}>
-        <h2>Most active traders</h2>
-        <div className="seg" role="group" aria-label="Period">
-          <button type="button" aria-pressed={year} onClick={() => setYear(true)}>
-            Last 12 months
-          </button>
-          <button type="button" aria-pressed={!year} onClick={() => setYear(false)}>
-            Since 2014
-          </button>
-        </div>
-      </div>
+      <h2>Most active traders</h2>
+      <div className="sub">Members with the most reported trades under the filters above, except industry.</div>
       <Loaded state={a}>
-        {(d) => (
-          <table>
-            <thead>
-              <tr>
-                <th>Member</th>
-                <th className="num">Trades</th>
-                <th className="num">Buys</th>
-                <th className="num">Sales</th>
-                <th className="num">Reported value</th>
-                <th>Most traded</th>
-                <th>Latest</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.members.map((m) => (
-                <tr key={m.bioguide}>
-                  <td>
-                    <button type="button" className="linkish" onClick={() => onPick(m.bioguide)}>
-                      {m.name}
-                    </button>
-                  </td>
-                  <td className="num">{count(m.trades)}</td>
-                  <td className="num">{count(m.buys)}</td>
-                  <td className="num">{count(m.sales)}</td>
-                  <td className="num">
-                    {money(m.low_total)}–{money(m.high_total)}
-                  </td>
-                  <td>{m.top_tickers.join(", ")}</td>
-                  <td>{m.last_trade ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        {(d) =>
+          d.members.length === 0 ? (
+            <div className="empty">No member has trades under these filters.</div>
+          ) : (
+            <div className="scroll-x">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th className="num">Trades</th>
+                    <th className="num">Buys</th>
+                    <th className="num">Sales</th>
+                    <th className="num">Reported value</th>
+                    <th>Most traded</th>
+                    <th>Latest</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.members.map((m) => (
+                    <tr key={m.bioguide}>
+                      <td>
+                        <button type="button" className="linkish" onClick={() => onPick(m.bioguide)}>
+                          {m.name}
+                        </button>
+                      </td>
+                      <td className="num">{count(m.trades)}</td>
+                      <td className="num">{count(m.buys)}</td>
+                      <td className="num">{count(m.sales)}</td>
+                      <td className="num">
+                        {money(m.low_total)}–{money(m.high_total)}
+                      </td>
+                      <td>{m.top_tickers.join(", ")}</td>
+                      <td>{m.last_trade ?? ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        }
       </Loaded>
     </div>
   );
@@ -130,35 +135,98 @@ function Active({ onPick }: { onPick: (b: string) => void }) {
 export function Congress({ route }: { route: Route }) {
   const p = route.params;
   const page = Math.max(0, Number(p.page ?? "0") || 0);
+  const focused = Boolean(p.bioguide || p.ticker || p.cik);
+  const filters = readFilters(p, focused);
+  const day = today();
+  const since = periodSince(filters.period, day);
   const [ticker, setTicker] = useState(p.ticker ?? "");
   useEffect(() => setTicker(p.ticker ?? ""), [p.ticker]);
-  const filter = {
+
+  // The address holds every choice, so a view can be bookmarked or shared.
+  const link = (patch: Record<string, string | undefined>) =>
+    (window.location.hash = hashFor("/congress", { ...p, page: undefined, ...patch }));
+  // Choosing a member or company (or going back to everyone) keeps the period and the
+  // other filters you are looking at, whatever the page's default for that view is.
+  const go = (patch: Record<string, string | undefined>) => {
+    const to = { bioguide: p.bioguide, ticker: p.ticker, cik: p.cik, ...patch };
+    link({ ...filterParams(filters, Boolean(to.bioguide || to.ticker || to.cik)), ...patch });
+  };
+  const change = (patch: Partial<CongressFilters>) => {
+    // A new filter starts the list over; "show more" keeps its size.
+    const next = { ...filters, top: DEFAULT_TOP, ...patch };
+    link(filterParams(next, focused));
+  };
+  const hasFilter = filters.owner || filters.committee || filters.sector || p.period || p.rank || p.order || p.top;
+
+  const ranking = useAsync((s) => getOfficialRankings(rankingQuery(filters, day), s), [JSON.stringify(rankingQuery(filters, day))]);
+  const choices = useAsync((s) => getCommitteeChoices(s), []);
+  const committeeName = filters.committee
+    ? (choices.data?.committees.find((c) => c.id === filters.committee)?.name ?? filters.committee)
+    : null;
+
+  const tradeFilter = {
     bioguide: p.bioguide || undefined,
     ticker: p.ticker || undefined,
+    cik: !p.ticker && p.cik ? p.cik : undefined,
     side: p.side || undefined,
+    since,
+    owner: filters.owner || undefined,
+    committee: filters.committee || undefined,
     limit: PAGE,
     offset: page * PAGE,
   };
-  const trades = useAsync((s) => getOfficialTrades(filter, s), [JSON.stringify(filter)]);
-  const go = (next: Record<string, string | undefined>) =>
-    (window.location.hash = hashFor("/congress", { bioguide: p.bioguide, ticker: p.ticker, side: p.side, ...next, page: next.page }));
+  const trades = useAsync((s) => getOfficialTrades(tradeFilter, s), [JSON.stringify(tradeFilter)]);
+
+  // Picking a company moves the list into view.
+  const listRef = useRef<HTMLDivElement>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (p.ticker || p.cik) listRef.current?.scrollIntoView({ block: "start" });
+  }, [p.ticker, p.cik]);
 
   return (
     <>
       <div className="notice">
         Members of the House report each stock trade above $1,000 within 45 days, in ranges (for example
-        $1,001–$15,000), not exact amounts, including their spouse's and children's. Read from the reports the
-        House Clerk publishes; scanned paper reports are listed in Lookup but not read. These reports may not be
-        used commercially (5 U.S.C. 13107). Senators are not included yet.
+        $1,001–$15,000), not exact amounts, including their spouse's and children's. The rankings count trades as
+        reported, so they trail what happened by up to 45 days. Read from the reports the House Clerk publishes;
+        scanned paper reports are listed in Lookup but not read. These reports may not be used commercially
+        (5 U.S.C. 13107). Senators are not included yet.
       </div>
-      {!p.bioguide && !p.ticker && <Active onPick={(b) => go({ bioguide: b })} />}
+      <FilterBar
+        filters={filters}
+        choices={choices}
+        onChange={change}
+        onReset={() => link({ period: undefined, owner: undefined, committee: undefined, sector: undefined, rank: undefined, order: undefined, top: undefined })}
+        canReset={Boolean(hasFilter)}
+      />
+      {!p.bioguide && (
+        <>
+          <RankingCard
+            state={ranking}
+            filters={filters}
+            heading={filterSummary(filters, committeeName)}
+            onChange={change}
+            onPickCompany={(k) => go({ ticker: k.ticker, cik: k.cik, bioguide: undefined })}
+          />
+          <SectorCard state={ranking} filters={filters} onPickSector={(s) => change({ sector: s })} />
+        </>
+      )}
+      {!p.bioguide && !p.ticker && !p.cik && (
+        <Active since={since} owner={filters.owner || undefined} committee={filters.committee || undefined} onPick={(b) => go({ bioguide: b })} />
+      )}
+      {p.bioguide && <MemberSeats bioguide={p.bioguide} />}
 
-      <div className="card">
+      <div className="card" ref={listRef}>
         <form
           className="filters"
           onSubmit={(e) => {
             e.preventDefault();
-            go({ ticker: ticker.trim() || undefined });
+            go({ ticker: ticker.trim() || undefined, cik: undefined });
           }}
         >
           <label>
@@ -171,7 +239,7 @@ export function Congress({ route }: { route: Route }) {
               ["buy", "Buys"],
               ["sale", "Sales"],
             ].map(([v, l]) => (
-              <button key={v} type="button" aria-pressed={(p.side ?? "") === v} onClick={() => go({ side: v || undefined })}>
+              <button key={v} type="button" aria-pressed={(p.side ?? "") === v} onClick={() => link({ side: v || undefined })}>
                 {l}
               </button>
             ))}
@@ -179,11 +247,11 @@ export function Congress({ route }: { route: Route }) {
           <button className="primary" type="submit">
             Search
           </button>
-          {(p.bioguide || p.ticker || p.side) && (
-            <button type="button" onClick={() => (window.location.hash = hashFor("/congress"))}>
+          {focused || p.side ? (
+            <button type="button" onClick={() => go({ bioguide: undefined, ticker: undefined, cik: undefined, side: undefined })}>
               Everyone
             </button>
-          )}
+          ) : null}
         </form>
         <Loaded state={trades}>
           {(t) => (
@@ -196,20 +264,27 @@ export function Congress({ route }: { route: Route }) {
                       profile
                     </a>
                   </>
+                ) : p.ticker || p.cik ? (
+                  `Trades in ${p.ticker ?? `company ${p.cik}`}`
                 ) : (
                   "Latest trades"
                 )}
               </h2>
-              <div className="sub">{count(t.total)} trades, newest first</div>
-              <OfficialTradeTable trades={t.trades} member={!p.bioguide} />
+              <div className="sub">
+                {count(t.total)} trades{since ? ` since ${since}` : ""}, newest first
+                {filters.sector ? " (the industry filter does not apply to this list)" : ""}
+              </div>
+              <div className="scroll-x">
+                <OfficialTradeTable trades={t.trades} member={!p.bioguide} />
+              </div>
               <div className="pager">
-                <button type="button" disabled={page === 0} onClick={() => go({ page: page > 1 ? String(page - 1) : undefined })}>
+                <button type="button" disabled={page === 0} onClick={() => link({ page: page > 1 ? String(page - 1) : undefined })}>
                   Newer
                 </button>
                 <span className="muted" aria-live="polite">
                   {t.total === 0 ? "0" : `${page * PAGE + 1}–${Math.min(t.total, page * PAGE + t.trades.length)}`} of {count(t.total)}
                 </span>
-                <button type="button" disabled={(page + 1) * PAGE >= t.total} onClick={() => go({ page: String(page + 1) })}>
+                <button type="button" disabled={(page + 1) * PAGE >= t.total} onClick={() => link({ page: String(page + 1) })}>
                   Older
                 </button>
               </div>

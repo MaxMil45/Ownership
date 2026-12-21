@@ -28,6 +28,7 @@ pub mod forward;
 pub mod gate3;
 pub mod holders;
 pub mod house;
+pub mod house_rankings;
 pub mod lab;
 pub mod lab_recommend;
 pub mod leadership;
@@ -122,8 +123,15 @@ pub use forward::{
 pub use gate3::{gate3_coverage, gate3_sample, Gate3Coverage, Gate3Line};
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
-    house_reports_to_read, member_activity, official_trades, replace_house_transactions,
-    HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
+    house_reports_to_read, member_activity, member_activity_for, official_trades,
+    replace_house_transactions, HouseLoadReport, HouseRead, HouseTxRow, MemberActivity,
+    OfficialTrade, OfficialTradeFilter,
+};
+pub use house_rankings::{
+    build_ranking, house_committee_choices, house_ranking, member_committees, nest_seats,
+    CommitteeChoice, CommitteeChoices, CompanyRank, LeftOut, MemberCommittee, MemberCommittees,
+    RankMember, RankOrder, RankSide, Ranking, RankingFilter, Seat, SectorRank, SideFigures,
+    MAX_RANK_LIMIT,
 };
 pub use leadership::{item_words, leadership_changes, LeadershipChange};
 pub use market_trades::{
