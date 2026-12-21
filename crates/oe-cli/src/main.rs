@@ -11,6 +11,8 @@ mod bulkcmd;
 mod bulkformd;
 #[cfg(feature = "db")]
 mod bulknport;
+#[cfg(feature = "db")]
+mod contractscmd;
 mod dashboard;
 #[cfg(feature = "db")]
 mod dbcmd;
@@ -31,6 +33,8 @@ mod history_db;
 mod labbook;
 #[cfg(feature = "db")]
 mod labcmd;
+#[cfg(feature = "db")]
+mod ldacmd;
 #[cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
 mod leadershipcmd;
 #[cfg(feature = "net")]
@@ -379,6 +383,17 @@ USAGE:
         `oe registry-build` afterwards to link related persons. Needs OE_USER_AGENT unless
         --offline. See ADR 0019.
 
+    oe lda-reports [--year 2026 [--period third_quarter] | --since 2026-10-01] [--offline] [--no-load]
+                   [--refresh] [--dir data/lda]
+        Lobbying reports (Lobbying Disclosure Act) from lda.gov into data/lda/ and PostgreSQL, matched
+        to companies by exact name. Without --year or --since: the reports posted since the last run
+        (needs a first --year run). Without a key 15 requests a minute, about 75 minutes a quarter;
+        with OE_LDA_API_KEY 120. See ADR 0020.
+
+    oe federal-contracts [--limit N] [--offline] [--refresh] [--max-age-days 30] [--dir data/contracts]
+        Federal contract obligations (USAspending.gov) per matched company, by fiscal year and agency.
+        At most 2 requests a second; saved figures are reused for 30 days. See ADR 0020.
+
     oe sec-companies [--offline] [--file data/sec/company_tickers.json]
         The SEC's list of companies with a ticker (one request): names companies that file no
         Forms 3/4/5 (foreign issuers, ETF trusts), so 13F holdings of them can be linked and they
@@ -593,6 +608,10 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("bulk-form-d") => bulkformd::bulk_form_d(&args[1..]),
         #[cfg(feature = "db")]
+        Some("lda-reports") => ldacmd::lda_reports(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("federal-contracts") => contractscmd::federal_contracts(&args[1..]),
+        #[cfg(feature = "db")]
         Some("bulk-nport") => bulknport::bulk_nport(&args[1..]),
         #[cfg(feature = "db")]
         Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
@@ -666,6 +685,8 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("model-scorecard")
         | Some("bulk-13f")
         | Some("bulk-form-d")
+        | Some("lda-reports")
+        | Some("federal-contracts")
         | Some("bulk-nport")
         | Some("sec-companies")
         | Some("shares-outstanding")

@@ -60,6 +60,7 @@ pub mod sources;
 pub mod stamp;
 pub mod study;
 pub mod study_read;
+pub mod washington;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use as_of::{
@@ -236,6 +237,14 @@ pub use study::{
     Yardstick, MAX_CLUSTER_SHARE, METHOD, METHOD_V2, METHOD_V3, METHOD_V4, SCENARIOS, STUDIES,
 };
 pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
+pub use washington::{
+    company_washington, contract_run_age_days, drop_unlinked_recipients, fiscal_year_of,
+    lda_resume_day, link_clients, link_recipient_names, link_recipients, load_reports,
+    log_contract_run, log_sweep, name_link, replace_recipient, summarize_lobbying, Basis,
+    ContractRecipient, ContractRun, Contracts, CurrentReport, Firm, FiscalYear, IssueCount,
+    LdaLoadReport, LinkCounts, LinkedRecipient, LoadedPeriod, Lobbying, NameLink, QuarterFigure,
+    RecipientFigures, RecipientLinks, Sweep, Washington,
+};
 
 /// The database connection type, re-exported so callers need no driver dependency.
 pub use postgres::Client;
