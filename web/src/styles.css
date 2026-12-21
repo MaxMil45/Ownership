@@ -2774,3 +2774,79 @@ table.insider-trades td .muted {
 .interlock-people li {
   font-size: 13px;
 }
+
+/* ---- Congress rankings ----------------------------------------------------- */
+.scroll-x {
+  overflow-x: auto;
+}
+.congress-filters .filters {
+  align-items: flex-start;
+}
+.filter-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.inline-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.rank-table td .ticker {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.rank-bar {
+  height: 8px;
+  background: var(--wash);
+  border-radius: 4px;
+  overflow: hidden;
+  min-width: 120px;
+}
+.rank-bar > div {
+  height: 100%;
+}
+.bar-buy {
+  background: var(--buy);
+}
+.bar-sell {
+  background: var(--sell);
+}
+.legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: baseline;
+}
+.buy-swatch {
+  background: var(--buy);
+}
+.sell-swatch {
+  background: var(--sell);
+}
+.sector-table tr.picked td {
+  background: var(--wash);
+}
+.seat-list,
+.seat-list ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+@media (max-width: 720px) {
+  .congress-filters .seg {
+    flex-wrap: wrap;
+  }
+  .rank-bar {
+    min-width: 70px;
+  }
+}
+.congress-filters select {
+  max-width: min(340px, 100%);
+}
+.congress-filters label {
+  min-width: 0;
+  max-width: 100%;
+}
+.congress-filters select {
+  width: 100%;
+}
