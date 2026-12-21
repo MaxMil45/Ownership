@@ -1513,6 +1513,99 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         }]),
     );
 
+    let side = |trades, members, low, high, open| oe_store::SideFigures {
+        trades,
+        members,
+        low,
+        high,
+        open,
+    };
+    check_payload(
+        "/v1/officials/rankings",
+        &super::rankingsjson::ranking_json(&oe_store::Ranking {
+            filter: oe_store::RankingFilter {
+                since: Some("2025-01-01".into()),
+                until: Some("2025-12-31".into()),
+                owner: Some("spouse".into()),
+                committee: Some("HSAG".into()),
+                sector: Some("D".into()),
+                limit: 25,
+                ..Default::default()
+            },
+            counted: 3,
+            repeats_merged: 1,
+            left_out: oe_store::LeftOut {
+                no_company: 1,
+                after_report: 2,
+                exchanges: 3,
+                not_linked: 4,
+            },
+            total_buys: 2,
+            total_sales: 1,
+            companies_total: 1,
+            companies: vec![oe_store::CompanyRank {
+                key: "cik:320193".into(),
+                cik: Some(320193),
+                ticker: Some("EXMP".into()),
+                name: "Example Corp".into(),
+                sector: "D".into(),
+                sector_name: "Manufacturing".into(),
+                sic_description: Some("Electronic computers".into()),
+                buy: side(2, 2, 2002, 30000, true),
+                sale: side(1, 1, 1001, 15000, false),
+                latest: Some("2025-05-01".into()),
+                top_buyers: vec![oe_store::RankMember {
+                    bioguide: "P000197".into(),
+                    name: "Example Member".into(),
+                    trades: 2,
+                }],
+                top_sellers: vec![],
+            }],
+            sectors: vec![oe_store::SectorRank {
+                letter: "D".into(),
+                name: "Manufacturing".into(),
+                companies: 1,
+                buy: side(2, 2, 2002, 30000, true),
+                sale: side(1, 1, 1001, 15000, false),
+            }],
+            committee_as_of: Some("2026-11-24".into()),
+        }),
+    );
+    check_payload(
+        "/v1/officials/committees",
+        &super::rankingsjson::committee_choices_json(&oe_store::CommitteeChoices {
+            as_of: Some("2026-11-24".into()),
+            committees: vec![oe_store::CommitteeChoice {
+                id: "HSAG".into(),
+                name: "House Committee on Agriculture".into(),
+                chamber: "house".into(),
+                members: 50,
+                traded: 7,
+            }],
+        }),
+    );
+    let seat = |id: &str, parent: Option<&str>| oe_store::Seat {
+        id: id.into(),
+        parent_id: parent.map(str::to_string),
+        chamber: "house".into(),
+        name: "Example".into(),
+        title: Some("Chair".into()),
+        rank: Some(1),
+        side: Some("majority".into()),
+    };
+    // The member form shares the section with the list form.
+    check_payload(
+        "/v1/officials/committees",
+        &super::rankingsjson::member_committees_json(&oe_store::MemberCommittees {
+            bioguide: "P000197".into(),
+            as_of: Some("2026-11-24".into()),
+            committees: oe_store::nest_seats(vec![
+                seat("HSAG", None),
+                seat("HSAG03", Some("HSAG")),
+            ]),
+        }),
+    );
+
     let sample_model_run = oe_store::StoredModelRun {
         run_id: 1,
         model_id: "insider.next_buyer@1".into(),

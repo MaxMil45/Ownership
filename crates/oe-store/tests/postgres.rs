@@ -6942,3 +6942,279 @@ fn network_edges_windows_caps_and_interlocks() {
         .all(|c| c.connected == 1 && c.shared_people == 1));
     s.finish();
 }
+
+/// The House rankings: a repeat in another report counts once (lines within
+/// one report stay), whose account, committees of the latest snapshot only,
+/// rows with no company left out and counted, open top bands, the ticker
+/// list's company accepted or rejected by name, sectors that add up to the
+/// companies, and a trade dated after its report left out.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn house_rankings_count_repeats_once_and_use_the_latest_committee_snapshot() {
+    use oe_store::{RankOrder, RankSide, RankingFilter};
+    let mut s = Scratch::new("houserank");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO official (bioguide_id, first_name, last_name, official_full) VALUES
+           ('Z1', 'Zed', 'One', 'Zed One'), ('Z2', 'Zoe', 'Two', 'Zoe Two');
+         INSERT INTO committee (committee_id, parent_id, chamber, name) VALUES
+           ('HSAG', NULL, 'house', 'House Committee on Agriculture'),
+           ('HSAG03', 'HSAG', 'house', 'Nutrition'),
+           ('HSFA', NULL, 'house', 'House Committee on Foreign Affairs'),
+           ('SSAG', NULL, 'senate', 'Senate Committee on Agriculture');
+         INSERT INTO committee_membership (taken_on, committee_id, bioguide_id, rank, title, side) VALUES
+           ('2026-01-01', 'HSFA', 'Z1', 1, NULL, 'majority'),
+           ('2026-11-24', 'HSAG', 'Z1', 1, 'Chair', 'majority'),
+           ('2026-11-24', 'HSAG03', 'Z1', 2, NULL, 'majority'),
+           ('2026-11-24', 'HSFA', 'Z2', 3, NULL, 'minority');
+         INSERT INTO house_report (doc_id, year, filing_type, prefix, last_name, first_name, suffix, state_district, filed_on, scanned, source_url) VALUES
+           ('20000001', 2026, 'P', '', 'One', 'Zed', '', 'ZZ01', '2026-06-30', false, 'https://disclosures-clerk.house.gov/1.pdf'),
+           ('20000002', 2026, 'P', '', 'One', 'Zed', '', 'ZZ01', '2026-07-30', false, 'https://disclosures-clerk.house.gov/2.pdf'),
+           ('20000003', 2026, 'P', '', 'Two', 'Zoe', '', 'ZZ02', '2026-06-30', false, 'https://disclosures-clerk.house.gov/3.pdf');
+         INSERT INTO house_report_link (doc_id, bioguide_id, basis) VALUES
+           ('20000001', 'Z1', 't'), ('20000002', 'Z1', 't'), ('20000003', 'Z2', 't');
+         INSERT INTO sec_company (cik, ticker, name) VALUES
+           (900, 'XOM', 'ExxonMobil Holdings Corp'), (901, 'MDT', 'Medtronic plc'),
+           (902, 'DUP', 'Dup One Inc'), (903, 'DUP', 'Dup Two Inc');
+         INSERT INTO issuer_sic (cik, sic, sic_description, fetched_on) VALUES
+           (100, '3571', 'Electronic computers', '2026-12-01'),
+           (200, '6021', 'National commercial banks', '2026-12-01');
+         INSERT INTO house_transaction (doc_id, line_no, owner, asset, ticker, tx_type, tx_date, amount, amount_min, amount_max, issuer_cik) VALUES
+           -- the same spouse purchase twice in report 1 and once more in report 2
+           ('20000001', 1, 'SP', 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-01', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000001', 2, 'SP', 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-01', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000002', 1, 'SP', 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-01', '$1,001 - $15,000', 1001, 15000, 100),
+           -- the list's company, name fits; a reused ticker, name does not; an ambiguous ticker
+           ('20000001', 3, NULL, 'Exxon Mobil Corporation (XOM) [ST]', 'XOM', 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           ('20000001', 4, NULL, 'Mid Day Mining Ltd (MDT) [ST]', 'MDT', 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           ('20000001', 5, NULL, 'Dup One Inc (DUP) [ST]', 'DUP', 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           -- no company, after its report, an exchange
+           ('20000001', 6, NULL, 'US Treasury Bond', NULL, 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           ('20000001', 7, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'S', '2026-07-15', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000001', 8, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'E', '2026-05-03', '$1,001 - $15,000', 1001, 15000, 100),
+           -- the other member: own account, a sale, and an open top band
+           ('20000003', 1, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-04', '$15,001 - $50,000', 15001, 50000, 100),
+           ('20000003', 2, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'S', '2026-05-05', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000003', 3, NULL, 'Beta Bank (BETA) [ST]', 'BETA', 'P', '2026-05-06', 'Over $50,000,000', 50000001, NULL, 200);",
+    )
+    .unwrap();
+    let base = RankingFilter {
+        limit: 25,
+        ..Default::default()
+    };
+    let by_key = |r: &oe_store::Ranking, k: &str| r.companies.iter().find(|c| c.key == k).cloned();
+
+    let all = oe_store::house_ranking(c, &base).unwrap();
+    assert_eq!(all.committee_as_of.as_deref(), Some("2026-11-24"));
+    assert_eq!(all.repeats_merged, 1, "report 2 repeats a line of report 1");
+    assert_eq!(
+        (
+            all.left_out.no_company,
+            all.left_out.after_report,
+            all.left_out.exchanges,
+            all.left_out.not_linked
+        ),
+        (1, 1, 1, 0)
+    );
+    let alpha = by_key(&all, "cik:100").unwrap();
+    assert_eq!(
+        (alpha.buy.trades, alpha.buy.members),
+        (3, 2),
+        "two lines in one report stay; the repeat in report 2 adds none; plus Zoe's purchase"
+    );
+    assert_eq!(
+        (alpha.buy.low, alpha.buy.high, alpha.buy.open),
+        (2 * 1001 + 15001, 2 * 15000 + 50000, false)
+    );
+    assert_eq!(
+        (alpha.sale.trades, alpha.sale.members),
+        (1, 1),
+        "the sale dated after its report is out"
+    );
+    assert_eq!(alpha.sector, "D");
+    assert_eq!(alpha.name, "Alpha Corp");
+    assert_eq!(
+        alpha.sic_description.as_deref(),
+        Some("Electronic computers")
+    );
+    assert_eq!(alpha.top_buyers[0].bioguide, "Z1");
+
+    // The list's company is accepted when the name fits and rejected when it does not.
+    let xom = by_key(&all, "cik:900").expect("Exxon is found through the ticker list");
+    assert_eq!(xom.name, "ExxonMobil Holdings Corp");
+    assert!(
+        by_key(&all, "cik:901").is_none(),
+        "Medtronic's name is not in the asset text"
+    );
+    assert!(by_key(&all, "ticker:MDT").is_some_and(|m| m.cik.is_none()));
+    assert!(
+        by_key(&all, "ticker:DUP").is_some(),
+        "a ticker on two companies is not resolved"
+    );
+
+    // An open top band makes the total "at least".
+    let beta = by_key(&all, "cik:200").unwrap();
+    assert_eq!(
+        (beta.buy.low, beta.buy.high, beta.buy.open),
+        (50_000_001, 50_000_001, true)
+    );
+    assert_eq!(beta.sector, "H");
+
+    // Sector totals reconcile with the companies, including "no industry code".
+    let (sb, ss) = all
+        .sectors
+        .iter()
+        .fold((0, 0), |a, s| (a.0 + s.buy.trades, a.1 + s.sale.trades));
+    assert_eq!((sb, ss), (all.total_buys, all.total_sales));
+    assert!(all.sectors.iter().any(|s| s.letter == "?"));
+    let d_only = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            sector: Some("D".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(d_only.companies.len(), 1);
+    assert_eq!(
+        d_only.sectors.len(),
+        all.sectors.len(),
+        "sectors stay comparable"
+    );
+
+    // Whose account.
+    let spouse = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            owner: Some("spouse".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    let a = by_key(&spouse, "cik:100").unwrap();
+    assert_eq!((a.buy.trades, a.buy.members), (2, 1));
+    assert!(spouse.companies.iter().all(|c| c.key == "cik:100"));
+    let own = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            owner: Some("self".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(by_key(&own, "cik:100").unwrap().buy.trades, 1);
+
+    // Committees: the latest snapshot only. Zed sat on Foreign Affairs in January.
+    let ag = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            committee: Some("HSAG".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(by_key(&ag, "cik:100").unwrap().buy.members, 1);
+    assert!(
+        by_key(&ag, "cik:200").is_none(),
+        "Zoe is not on Agriculture"
+    );
+    let sub = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            committee: Some("HSAG03".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sub.counted, ag.counted,
+        "a subcommittee seats the same member"
+    );
+    let fa = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            committee: Some("HSFA".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    let fa_alpha = by_key(&fa, "cik:100").unwrap();
+    assert_eq!(
+        (fa_alpha.buy.trades, fa_alpha.buy.members),
+        (1, 1),
+        "only Zoe: Zed's January seat is not used"
+    );
+
+    // Dates, side and order.
+    let late = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            since: Some("2026-05-04".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        late.counted, 3,
+        "Zoe's three rows; Zed's later sale is dated after its report"
+    );
+    let sales = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            side: RankSide::Sale,
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(sales.companies_total, 1);
+    let value = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            order: RankOrder::Value,
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        value.companies[0].key, "cik:200",
+        "the largest lower end first"
+    );
+
+    // Trade list and member list take the same filters.
+    let mut trades = |g: fn(&mut oe_store::OfficialTradeFilter)| {
+        let mut f = oe_store::OfficialTradeFilter {
+            limit: 100,
+            ..Default::default()
+        };
+        g(&mut f);
+        oe_store::official_trades(c, &f).unwrap().0
+    };
+    assert_eq!(trades(|f| f.owner = Some("spouse".into())), 3);
+    assert_eq!(trades(|f| f.committee = Some("HSFA".into())), 3);
+    assert_eq!(trades(|f| f.committee = Some("HSAG".into())), 9);
+    let active = oe_store::member_activity_for(c, None, None, Some("HSFA"), 10).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].bioguide, "Z2");
+    let spouse_active = oe_store::member_activity_for(c, None, Some("spouse"), None, 10).unwrap();
+    assert_eq!(spouse_active[0].trades, 3);
+
+    // Committees to choose from and one member's seats.
+    let choices = oe_store::house_committee_choices(c).unwrap();
+    assert_eq!(choices.as_of.as_deref(), Some("2026-11-24"));
+    let ids: Vec<&str> = choices.committees.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["HSAG", "HSFA"],
+        "House committees, no subcommittee or Senate"
+    );
+    assert_eq!(
+        (choices.committees[0].members, choices.committees[0].traded),
+        (1, 1)
+    );
+    let mine = oe_store::member_committees(c, "Z1").unwrap();
+    assert_eq!(mine.committees.len(), 1, "January's seat is not shown");
+    assert_eq!(mine.committees[0].seat.title.as_deref(), Some("Chair"));
+    assert_eq!(mine.committees[0].subcommittees[0].id, "HSAG03");
+    s.finish();
+}

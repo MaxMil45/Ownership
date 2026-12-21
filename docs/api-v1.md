@@ -446,17 +446,51 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `cik`: integer issuer CIK.
   - `side`: `buy` or `sale` (`400` otherwise).
   - `since`: `YYYY-MM-DD` (`400` if invalid).
+  - `owner`: whose account the trade is in: `self`, `spouse`, `joint` or `child` (`400` otherwise).
+  - `committee`: a committee or subcommittee id such as `HSAG` (ASCII alphanumeric, max 10 chars; `400` otherwise). Selects members who sit on it at the date of the stored committee snapshot (`/v1/officials/committees` → `as_of`), not when they traded.
   - `limit`: integer clamped to `1..=500` (default `50`).
   - `offset`: integer clamped to `0..=1000000` (default `0`).
 - **Response (`200`):** `{total, limit, offset, trades: {bioguide, member, doc_id, line_no, filed_on, report_url, owner, asset, ticker, asset_type, tx_type, tx_date, amount, amount_min, amount_max, description, issuer_cik}[], use_limits}`.
 
 ### `GET /v1/officials/active`
 
-- **Auth:** Required. **Cached:** 10 minutes per `(since, limit)`.
+- **Auth:** Required. **Cached:** 10 minutes per `(since, limit, owner, committee)`.
 - **Query parameters (optional):**
   - `since`: `YYYY-MM-DD` (`400` if invalid).
+  - `owner`, `committee`: as in `/v1/officials/trades`; the counts and totals then cover only that kind of account or those members.
   - `limit`: integer clamped to `1..=200` (default `25`).
 - **Response (`200`):** `{"members": {bioguide, name, trades, buys, sales, low_total, high_total, first_trade, last_trade, top_tickers}[]}`.
+
+### `GET /v1/officials/rankings`
+
+Companies ranked by the trades House members reported, with a sector summary. Read from the reports at query time (no stored ranking). Facts only: it says what was reported, never why anyone traded, and a committee filter does not link a trade to a committee's work.
+
+- **Auth:** Required. **Cached:** 10 minutes per full set of parameters.
+- **Query parameters (all optional):**
+  - `side`: `buy` (default) or `sale`; the side the companies are ranked on (`400` otherwise). Exchanges are neither.
+  - `order`: `members` (default; distinct members on that side, then trades), `trades`, or `value` (sum of the ranges' lower ends, the only certain amount) (`400` otherwise). Ties break by trades, lower-end total, then company key, so the order is deterministic.
+  - `since`, `until`: `YYYY-MM-DD` dates of the trade, inclusive (`400` if invalid or `since` is after `until`).
+  - `owner`: `self`, `spouse`, `joint` or `child` (`400` otherwise).
+  - `committee`: a committee or subcommittee id (ASCII alphanumeric, max 10 chars; `400` otherwise). Members seated on it at `committee_as_of`, the latest stored snapshot (the only one), not when they traded.
+  - `sector`: one SIC division letter `A`..`J`, or `?` for companies with no industry code (`400` otherwise). It narrows `companies` only; `sectors` keeps every sector so they can be compared.
+  - `limit`: integer `1..=100` (default `25`; `400` otherwise).
+- **Response (`200`):**
+  - `side`, `order`, `since`, `until`, `owner`, `committee`, `sector`, `limit`: the filters as applied (`null` when unset).
+  - `counted`: trades that entered the ranking. `repeats_merged`: identical report lines (same member, account, asset, type, date and amount) that another report listed again and that were counted once; the largest count in any single report is kept, so identical lines within one report stay separate trades.
+  - `left_out`: `{no_company, after_report, exchanges, not_linked}`, rows that did not enter: no ticker and no CIK (bonds, funds), dated after the report that lists them, exchanges, and reports not linked to a member.
+  - `total_buys`, `total_sales`: trades of all companies (before `sector` and `limit`); they equal the sums over `sectors`.
+  - `companies_total`: companies with a trade on the ranked side (after `sector`, before `limit`).
+  - `companies`: `{issuer_cik, ticker, name, sector, sector_name, sic_description, buys, buyers, buy_low, buy_high, buy_open, sales, sellers, sale_low, sale_high, sale_open, latest, top_buyers, top_sellers}[]`. The company is its CIK, else the ticker list's single company for the ticker when its name fits the asset text, else the ticker alone (`issuer_cik` is `null`). `buyers` and `sellers` count distinct members. `*_low` and `*_high` add up the ranges' ends; `*_open` is `true` when a top band without an upper end (or a missing amount) is in the total, so `*_high` is "at least". `latest` is the newest trade date. `top_buyers`, `top_sellers`: `{bioguide, name, trades}[]`, up to three, most trades first.
+  - `sectors`: `{sector, name, companies, buys, buyers, buy_low, buy_high, buy_open, sales, sellers, sale_low, sale_high, sale_open}[]`, including `?` ("No industry code on file").
+  - `committee_as_of`: date of the committee snapshot (or `null`). `committee_note`, `note`, `use_limits`: texts to show with the numbers (trades are reported up to 45 days late, in ranges).
+
+### `GET /v1/officials/committees`
+
+- **Auth:** Required. **Cached:** 10 minutes per `bioguide`.
+- **Query parameters (optional):**
+  - `bioguide`: ASCII alphanumeric, max 10 chars (`400` if invalid). Without it the House and joint committees to filter by are listed; with it, that member's committees.
+- **Response (`200`), without `bioguide`:** `{as_of, committees: {id, name, chamber, members, traded}[], note, use_limits}`. `members` counts members seated on the committee or one of its subcommittees at `as_of` (the latest stored snapshot); `traded` those with at least one read stock trade.
+- **Response (`200`), with `bioguide`:** `{bioguide, as_of, committees: {id, name, chamber, title, rank, side, subcommittees: {id, name, chamber, title, rank, side}[]}[], note, use_limits}`. `title` is `Chair`, `Ranking Member` and so on when the data gives one; `side` is `majority` or `minority`. A committee is as of `as_of`, not necessarily when the member traded.
 
 ### `GET /v1/studies`
 

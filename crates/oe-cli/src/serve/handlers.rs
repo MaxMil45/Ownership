@@ -256,6 +256,8 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/review"),
     ("GET", "/v1/officials/trades"),
     ("GET", "/v1/officials/active"),
+    ("GET", "/v1/officials/rankings"),
+    ("GET", "/v1/officials/committees"),
     ("GET", "/v1/studies"),
     ("GET", "/v1/studies/cases"),
     ("GET", "/v1/studies/figures.csv"),
@@ -268,6 +270,31 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/lab/strategy"),
     ("GET", "/v1/lab/recommendations"),
 ];
+
+/// `owner` (self, spouse, joint, child) and `committee` (an id such as HSAG)
+/// of a query; a plain 400 when either is not valid.
+fn owner_and_committee(
+    p: &std::collections::HashMap<String, String>,
+) -> Result<(Option<String>, Option<String>), Response> {
+    let owner = match p.get("owner").map(|v| v.trim()) {
+        None | Some("") => None,
+        Some(v) if oe_store::house_rankings::owner_clause(v).is_some() => Some(v.to_string()),
+        Some(_) => {
+            return Err(Response::error(
+                400,
+                "owner must be self, spouse, joint or child",
+            ))
+        }
+    };
+    let committee = match p.get("committee").map(|v| v.trim()) {
+        None | Some("") => None,
+        Some(v) if v.len() <= 10 && v.bytes().all(|c| c.is_ascii_alphanumeric()) => {
+            Some(v.to_string())
+        }
+        Some(_) => return Err(Response::error(400, "committee must look like HSAG")),
+    };
+    Ok((owner, committee))
+}
 
 /// Today's date in New York, from the database's clock.
 fn eastern_today(client: &mut oe_store::Client) -> Result<String, oe_store::StoreError> {
@@ -426,6 +453,8 @@ impl Worker {
             ("GET", "/v1/holdings/changes") => self.holdings_changes(req),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
+            ("GET", "/v1/officials/rankings") => self.officials_rankings(req),
+            ("GET", "/v1/officials/committees") => self.officials_committees(req),
             ("GET", "/v1/studies") => {
                 let client = match self.db() {
                     Ok(c) => c,
@@ -868,12 +897,18 @@ impl Worker {
         if since.as_ref().is_some_and(|d| !is_date(d)) {
             return Response::error(400, "since must be a date YYYY-MM-DD");
         }
+        let (owner, committee) = match owner_and_committee(&p) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
         let f = oe_store::OfficialTradeFilter {
             bioguide,
             ticker,
             issuer_cik: p.get("cik").and_then(|v| v.parse().ok()),
             side,
             since,
+            owner,
+            committee,
             limit: p
                 .get("limit")
                 .and_then(|v| v.parse::<i64>().ok())
@@ -912,10 +947,135 @@ impl Worker {
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(25)
             .clamp(1, 200);
-        let key = format!("active|{}|{limit}", since.as_deref().unwrap_or(""));
+        let (owner, committee) = match owner_and_committee(&p) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let key = format!(
+            "active|{}|{limit}|{}|{}",
+            since.as_deref().unwrap_or(""),
+            owner.as_deref().unwrap_or(""),
+            committee.as_deref().unwrap_or("")
+        );
         self.cached(&key, |c| {
-            oe_store::member_activity(c, since.as_deref(), limit).map(|rows| activity_json(&rows))
+            oe_store::member_activity_for(
+                c,
+                since.as_deref(),
+                owner.as_deref(),
+                committee.as_deref(),
+                limit,
+            )
+            .map(|rows| activity_json(&rows))
         })
+    }
+
+    /// `side=buy|sale` (default buy), `order=members|trades|value` (default
+    /// members), `since`, `until`, `owner`, `committee`, `sector`, `limit`.
+    fn officials_rankings(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let side = match p.get("side").map(String::as_str) {
+            None | Some("") | Some("buy") => oe_store::RankSide::Buy,
+            Some("sale") => oe_store::RankSide::Sale,
+            Some(_) => return Response::error(400, "side must be buy or sale"),
+        };
+        let order = match p.get("order").map(String::as_str) {
+            None | Some("") | Some("members") => oe_store::RankOrder::Members,
+            Some("trades") => oe_store::RankOrder::Trades,
+            Some("value") => oe_store::RankOrder::Value,
+            Some(_) => return Response::error(400, "order must be members, trades or value"),
+        };
+        let mut dates = Vec::new();
+        for k in ["since", "until"] {
+            let v = p
+                .get(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+            if v.as_ref().is_some_and(|d| !is_date(d)) {
+                return Response::error(400, &format!("{k} must be a date YYYY-MM-DD"));
+            }
+            dates.push(v);
+        }
+        let until = dates.pop().flatten();
+        let since = dates.pop().flatten();
+        if let (Some(a), Some(b)) = (&since, &until) {
+            if a > b {
+                return Response::error(400, "since must not be after until");
+            }
+        }
+        let (owner, committee) = match owner_and_committee(&p) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let sector = match p.get("sector").map(|v| v.trim()) {
+            None | Some("") => None,
+            Some(v) if v.len() == 1 && (v == "?" || matches!(v.as_bytes()[0], b'A'..=b'J')) => {
+                Some(v.to_string())
+            }
+            Some(_) => return Response::error(400, "sector must be a letter A to J or ?"),
+        };
+        let limit = match p.get("limit") {
+            None => 25,
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if (1..=oe_store::MAX_RANK_LIMIT).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 100"),
+            },
+        };
+        let f = oe_store::RankingFilter {
+            since,
+            until,
+            side,
+            order,
+            owner,
+            committee,
+            sector,
+            limit,
+        };
+        let key = format!(
+            "rankings|{}|{}|{}|{}|{}|{}|{}|{}",
+            super::rankingsjson::side_word(f.side),
+            super::rankingsjson::order_word(f.order),
+            f.since.as_deref().unwrap_or(""),
+            f.until.as_deref().unwrap_or(""),
+            f.owner.as_deref().unwrap_or(""),
+            f.committee.as_deref().unwrap_or(""),
+            f.sector.as_deref().unwrap_or(""),
+            f.limit
+        );
+        self.cached(&key, |c| {
+            oe_store::house_ranking(c, &f).map(|r| super::rankingsjson::ranking_json(&r))
+        })
+    }
+
+    /// Without `bioguide`: the House and joint committees to choose from.
+    /// With it: that member's committees at the snapshot.
+    fn officials_committees(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let bioguide = p
+            .get("bioguide")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if bioguide
+            .as_ref()
+            .is_some_and(|b| b.len() > 10 || !b.bytes().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return Response::error(400, "bioguide must look like P000197");
+        }
+        match bioguide {
+            None => self.cached("committees|", |c| {
+                oe_store::house_committee_choices(c)
+                    .map(|x| super::rankingsjson::committee_choices_json(&x))
+            }),
+            Some(b) => self.cached(&format!("committees|{b}"), |c| {
+                oe_store::member_committees(c, &b)
+                    .map(|x| super::rankingsjson::member_committees_json(&x))
+            }),
+        }
     }
 
     fn prices(&mut self, req: &Request) -> Response {

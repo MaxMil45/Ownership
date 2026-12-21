@@ -3,6 +3,7 @@
 //! replaces them. Use is limited by 5 U.S.C. 13107 (no commercial use).
 
 use crate::db::{check_schema, StoreError};
+use crate::house_rankings::{owner_clause, COMMITTEE_CLAUSE};
 use crate::rows::copy_field;
 use postgres::types::ToSql;
 use postgres::Client;
@@ -175,6 +176,11 @@ pub struct OfficialTradeFilter {
     /// `buy` or `sale`.
     pub side: Option<String>,
     pub since: Option<String>,
+    /// `self`, `spouse`, `joint` or `child`: whose account the trade is in.
+    pub owner: Option<String>,
+    /// A committee or subcommittee id: members seated on it at the latest
+    /// stored snapshot (not when they traded).
+    pub committee: Option<String>,
     pub limit: i64,
     pub offset: i64,
 }
@@ -210,6 +216,12 @@ pub fn official_trades(
             Box::new(s.clone()),
             &mut clauses,
         );
+    }
+    if let Some(o) = f.owner.as_deref().and_then(owner_clause) {
+        clauses.push(o.into());
+    }
+    if let Some(c) = &f.committee {
+        add(COMMITTEE_CLAUSE, Box::new(c.clone()), &mut clauses);
     }
     match f.side.as_deref() {
         Some("buy") => clauses.push("t.tx_type = 'P'".into()),
@@ -299,14 +311,41 @@ pub fn member_activity(
     since: Option<&str>,
     limit: i64,
 ) -> Result<Vec<MemberActivity>, StoreError> {
+    member_activity_for(client, since, None, None, limit)
+}
+
+/// The same, for one kind of account (`self`, `spouse`, `joint`, `child`) and
+/// members seated on one committee at the latest stored snapshot.
+pub fn member_activity_for(
+    client: &mut Client,
+    since: Option<&str>,
+    owner: Option<&str>,
+    committee: Option<&str>,
+    limit: i64,
+) -> Result<Vec<MemberActivity>, StoreError> {
     check_schema(client)?;
     let since = since.unwrap_or("1900-01-01").to_string();
+    let mut extra = String::new();
+    if let Some(o) = owner.and_then(owner_clause) {
+        extra.push_str(" AND ");
+        extra.push_str(o);
+    }
+    let committee = committee.map(str::to_string);
+    if committee.is_some() {
+        extra.push_str(" AND ");
+        extra.push_str(&COMMITTEE_CLAUSE.replace('?', "$3"));
+    }
+    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&since, &limit];
+    if let Some(c) = &committee {
+        params.push(c);
+    }
     Ok(client
         .query(
+            &format!(
             "WITH t AS (
                  SELECT l.bioguide_id, t.* FROM house_transaction t
                  JOIN house_report_link l USING (doc_id)
-                 WHERE l.bioguide_id IS NOT NULL AND t.tx_date >= $1::text::date
+                 WHERE l.bioguide_id IS NOT NULL AND t.tx_date >= $1::text::date{extra}
              )
              SELECT t.bioguide_id,
                     coalesce(o.official_full, o.first_name || ' ' || o.last_name),
@@ -320,8 +359,8 @@ pub fn member_activity(
              FROM t JOIN official o USING (bioguide_id)
              GROUP BY t.bioguide_id, o.official_full, o.first_name, o.last_name
              ORDER BY count(*) DESC, t.bioguide_id
-             LIMIT $2",
-            &[&since, &limit],
+             LIMIT $2"),
+            &params,
         )?
         .iter()
         .map(|r| MemberActivity {
