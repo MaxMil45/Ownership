@@ -7,8 +7,9 @@
 //! study, a model or the Lab.
 
 use crate::db::{check_schema, StoreError};
-use crate::f13::{issuer_key, issuer_name_index};
+use crate::f13::{issuer_key, issuer_name_index, SHORT};
 use crate::rows::{copy_field, copy_opt_num};
+use oe_core::text::fold_accent;
 use oe_edgar::lda::Report;
 use oe_edgar::usaspending::Recipient;
 use postgres::Client;
@@ -41,16 +42,201 @@ pub enum NameLink {
     NoMatch,
 }
 
-/// The company whose name reduces to the same key as `name` (the 13F rules,
-/// exact key only). Text after "f/k/a", "on behalf of" or in brackets is not
-/// guessed at: the whole name must match.
-pub fn name_link(index: &HashMap<String, Option<i64>>, name: &str) -> NameLink {
+/// Legal forms (and leftovers) that end a company name without telling
+/// companies apart.
+const LEGAL: &[&str] = &[
+    "INC", "CORP", "CO", "LTD", "PLC", "LLC", "LLP", "LP", "NA", "SA", "NV", "AG", "SE", "THE",
+    "AND", "COM", "DE", "DEL", "NEW",
+];
+
+/// Words that also end a name, but name another entity of the same family.
+const FAMILY: &[&str] = &["HOLDING", "HOLDINGS", "HLDG", "HLDGS", "GROUP", "GRP"];
+
+/// Forms of an unincorporated company: often a private firm, so it must agree
+/// with the company's name in its [`FAMILY`] words too (`Citadel LLC` is not
+/// `Citadel Holding Corp`).
+const UNINCORPORATED: &[&str] = &["LLC", "LLP", "LP"];
+
+/// One spelling for each legal form, wherever it stands in a name.
+const SPELLINGS: &[(&str, &str)] = &[
+    ("INCORPORATED", "INC"),
+    ("CORPORATION", "CORP"),
+    ("COMPANY", "CO"),
+    ("COMPANIES", "COS"),
+    ("LIMITED", "LTD"),
+];
+
+/// A company name's words with only its ending dropped (legal form,
+/// "Holdings", "Group"), in order: `ExxonMobil Holdings Corp` and `EXXON
+/// MOBIL CORP` agree once run together, `Commerce Bank` and `Bank of
+/// Commerce` do not, nor `NY Sun Works` and `Sunworks`. [`issuer_key`] alone
+/// is made for 13F holdings, where a CUSIP vouches for the name; here the
+/// name is all there is.
+fn strict_words(name: &str, family: bool) -> Vec<String> {
+    let mut name = name.trim_end();
+    if let Some(body) = name.strip_suffix('\\') {
+        name = body.rfind('\\').map_or(body, |at| &body[..at]);
+    }
+    // The SEC's state suffix, with or without a space: `/DE/`, `INC / MA`.
+    let body = name.strip_suffix('/').unwrap_or(name);
+    if let Some((head, tail)) = body.rsplit_once('/') {
+        let tail = tail.trim();
+        if (1..=3).contains(&tail.len()) && tail.chars().all(|c| c.is_ascii_alphabetic()) {
+            name = head;
+        }
+    }
+    let name = name
+        .to_uppercase()
+        .replace(['&', '+'], " AND ")
+        .replace(".COM", " COM");
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for c in name.chars() {
+        let c = fold_accent(c);
+        if c.is_alphanumeric() {
+            word.extend(c.to_uppercase());
+        } else if !matches!(c, '.' | '\'' | '\u{2019}') && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    for w in &mut words {
+        for table in [SHORT, SPELLINGS] {
+            if let Some((_, to)) = table.iter().find(|(from, _)| from == w) {
+                *w = (*to).to_string();
+            }
+        }
+    }
+    if words.first().is_some_and(|w| w == "THE") {
+        words.remove(0);
+    }
+    loop {
+        if words.ends_with(&["NATIONAL".into(), "ASSOCIATION".into()]) {
+            words.truncate(words.len() - 2);
+        } else if words.last().is_some_and(|w| {
+            LEGAL.contains(&w.as_str()) || (family && FAMILY.contains(&w.as_str()))
+        }) {
+            words.pop();
+        } else {
+            return words;
+        }
+    }
+}
+
+/// [`strict_words`] run together, so `UNITEDHEALTH` and `UNITED HEALTH` agree.
+pub fn strict_name(name: &str) -> String {
+    strict_words(name, true).concat()
+}
+
+/// True when the name's last word (before any state suffix) is an
+/// unincorporated form.
+fn unincorporated(name: &str) -> bool {
+    let compact: String = name
+        .chars()
+        .filter(|c| !matches!(c, '.'))
+        .collect::<String>()
+        .to_uppercase();
+    compact
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .next_back()
+        .is_some_and(|w| UNINCORPORATED.contains(&w))
+}
+
+/// A name of one word (`Ceres`, `Circle`) is shared too easily to claim for a
+/// company that is gone: it links only to one the SEC's ticker list has now or
+/// that filed within this many years.
+pub const ONE_WORD_ACTIVE_YEARS: i32 = 3;
+
+/// The company names a record's name is matched against.
+#[derive(Debug, Default, Clone)]
+pub struct NameBook {
+    /// The 13F name index: key → company, `None` when ambiguous.
+    pub keys: HashMap<String, Option<i64>>,
+    /// Each company's names as [`strict_name`], current and former.
+    pub names: HashMap<i64, HashSet<String>>,
+    /// The same with [`FAMILY`] words kept.
+    pub full_names: HashMap<i64, HashSet<String>>,
+    /// Companies still there ([`ONE_WORD_ACTIVE_YEARS`]).
+    pub active: HashSet<i64>,
+}
+
+impl NameBook {
+    pub fn add_name(&mut self, cik: i64, name: &str) {
+        for (family, book) in [(true, &mut self.names), (false, &mut self.full_names)] {
+            let mut words = strict_words(name, family);
+            if words.is_empty() {
+                continue;
+            }
+            let names = book.entry(cik).or_default();
+            names.insert(words.concat());
+            // The SEC writes a company named after a person surname first
+            // (`SCHWAB CHARLES CORP`, `PRICE T ROWE GROUP INC`).
+            let end = words
+                .iter()
+                .position(|w| FAMILY.contains(&w.as_str()))
+                .unwrap_or(words.len());
+            if end > 1 {
+                words[..end].rotate_left(1);
+            }
+            names.insert(words.concat());
+        }
+    }
+}
+
+/// Reads the [`NameBook`] from the database.
+pub fn name_book(client: &mut Client) -> Result<NameBook, StoreError> {
+    let mut book = NameBook {
+        keys: issuer_name_index(client)?.names,
+        ..NameBook::default()
+    };
+    for row in client.query(
+        "SELECT DISTINCT issuer_cik, issuer_name FROM ownership_issuer
+         UNION SELECT cik, name FROM sec_company
+         UNION SELECT cik, name FROM issuer_alias",
+        &[],
+    )? {
+        book.add_name(row.get(0), row.get(1));
+    }
+    for row in client.query(
+        "SELECT cik FROM sec_company
+         UNION SELECT i.issuer_cik FROM ownership_issuer i JOIN filing f USING (accession)
+          WHERE f.accepted_at >= now() - make_interval(years => $1)",
+        &[&ONE_WORD_ACTIVE_YEARS],
+    )? {
+        book.active.insert(row.get(0));
+    }
+    Ok(book)
+}
+
+/// The company `name` is the name of: the 13F name key finds it, and one of
+/// that company's names must then agree word for word ([`strict_name`]). Text
+/// after "f/k/a", "on behalf of" or in brackets is not guessed at.
+pub fn name_link(book: &NameBook, name: &str) -> NameLink {
     let key = issuer_key(name);
     if key.len() < 2 {
         return NameLink::NoMatch;
     }
-    match index.get(&key) {
-        Some(Some(cik)) => NameLink::Company(*cik),
+    match book.keys.get(&key) {
+        Some(Some(cik)) => {
+            let family = !unincorporated(name);
+            let words = strict_words(name, family);
+            if words.len() < 2 && !book.active.contains(cik) {
+                return NameLink::NoMatch;
+            }
+            let strict = words.concat();
+            let names = if family {
+                &book.names
+            } else {
+                &book.full_names
+            };
+            match names.get(cik) {
+                Some(names) if names.contains(&strict) => NameLink::Company(*cik),
+                _ => NameLink::NoMatch,
+            }
+        }
         Some(None) => NameLink::Ambiguous,
         None => NameLink::NoMatch,
     }
@@ -250,13 +436,13 @@ pub struct LinkCounts {
 /// Rebuilds `lda_client_link` from every client name in the ledger; writes
 /// only when the links differ.
 pub fn link_clients(client: &mut Client) -> Result<LinkCounts, StoreError> {
-    let index = issuer_name_index(client)?.names;
+    let book = name_book(client)?;
     let mut counts = LinkCounts::default();
     let mut links: BTreeMap<String, i64> = BTreeMap::new();
     for row in client.query("SELECT DISTINCT client_name FROM lda_report", &[])? {
         let name: String = row.get(0);
         counts.names += 1;
-        match name_link(&index, &name) {
+        match name_link(&book, &name) {
             NameLink::Company(cik) => {
                 links.insert(name, cik);
             }
@@ -317,10 +503,7 @@ pub struct RecipientLinks {
 
 /// The recipients of levels `P` and `R` (a `C` is inside its parent) whose
 /// name matches one company.
-pub fn link_recipient_names(
-    index: &HashMap<String, Option<i64>>,
-    recipients: &[Recipient],
-) -> RecipientLinks {
+pub fn link_recipient_names(book: &NameBook, recipients: &[Recipient]) -> RecipientLinks {
     let mut out = RecipientLinks::default();
     let mut seen = HashSet::new();
     for r in recipients {
@@ -328,7 +511,7 @@ pub fn link_recipient_names(
             continue;
         }
         out.considered += 1;
-        match name_link(index, &r.name) {
+        match name_link(book, &r.name) {
             NameLink::Company(issuer_cik) => out.linked.push(LinkedRecipient {
                 recipient: r.clone(),
                 issuer_cik,
@@ -345,8 +528,7 @@ pub fn link_recipients(
     client: &mut Client,
     recipients: &[Recipient],
 ) -> Result<RecipientLinks, StoreError> {
-    let index = issuer_name_index(client)?.names;
-    Ok(link_recipient_names(&index, recipients))
+    Ok(link_recipient_names(&name_book(client)?, recipients))
 }
 
 /// One recipient's figures as fetched.
@@ -1027,15 +1209,84 @@ mod tests {
         assert_eq!(out.quarters[0].basis, Basis::None);
     }
 
-    fn index() -> HashMap<String, Option<i64>> {
-        [
+    fn index() -> NameBook {
+        let mut book = NameBook::default();
+        for (name, cik) in [
             ("Example Corp", Some(1)),
             ("Twin Industries Inc", None),
             ("Meridian", Some(3)),
-        ]
-        .into_iter()
-        .map(|(n, c)| (issuer_key(n), c))
-        .collect()
+        ] {
+            book.keys.insert(issuer_key(name), cik);
+            if let Some(cik) = cik {
+                book.add_name(cik, name);
+                book.active.insert(cik);
+            }
+        }
+        book
+    }
+
+    #[test]
+    fn a_shared_name_key_is_not_enough() {
+        // Invented names that reduce to the same 13F key as the company's.
+        for (company, other) in [
+            ("Sunzeta, Inc.", "NY Sun Zeta"),
+            ("Bank of Exampleton Holdings", "Exampleton Bank"),
+            ("AG Zenith Group III, Inc.", "Holdings Zenith Co., L.P."),
+        ] {
+            let mut book = NameBook::default();
+            book.keys.insert(issuer_key(company), Some(7));
+            book.add_name(7, company);
+            book.active.insert(7);
+            assert_eq!(issuer_key(company), issuer_key(other), "{other}");
+            assert_eq!(name_link(&book, other), NameLink::NoMatch, "{other}");
+            assert_eq!(name_link(&book, company), NameLink::Company(7));
+        }
+    }
+
+    #[test]
+    fn an_unincorporated_name_keeps_the_family_words() {
+        let mut book = NameBook::default();
+        book.keys.insert(issuer_key("Zenith Holding Corp"), Some(9));
+        book.add_name(9, "Zenith Holding Corp");
+        assert_eq!(name_link(&book, "Zenith"), NameLink::NoMatch, "gone");
+        book.active.insert(9);
+        assert_eq!(name_link(&book, "ZENITH, L.L.C."), NameLink::NoMatch);
+        assert_eq!(name_link(&book, "Zenith Holding LLC"), NameLink::Company(9));
+        assert_eq!(name_link(&book, "Zenith"), NameLink::Company(9));
+    }
+
+    #[test]
+    fn endings_and_spellings_do_not_matter() {
+        for (a, b) in [
+            ("ExxonMobil Holdings Corp", "EXXON MOBIL CORPORATION"),
+            ("US BANCORP \\DE\\", "U.S. Bancorp"),
+            (
+                "ZIONS BANCORPORATION, NATIONAL ASSOCIATION /UT/",
+                "Zions Bancorp",
+            ),
+            ("THE EXAMPLE & SONS CO.", "Example and Sons, LLC"),
+            ("MERCK & CO INC", "Merck and Co., Inc."),
+            ("W&T OFFSHORE INC", "W+T Offshore"),
+            ("AMAZON COM INC", "Amazon"),
+            ("LEGALZOOM.COM, INC.", "LegalZoom, Inc."),
+            (
+                "EXAMPLE PHARMACEUTICALS INC / MA",
+                "Example Pharmaceuticals",
+            ),
+            (
+                "EXAMPLE CORP OF AMERICA HOLDINGS",
+                "Example Corporation of America",
+            ),
+        ] {
+            assert_eq!(strict_name(a), strict_name(b), "{a} / {b}");
+        }
+        assert_eq!(strict_name("The Co, Inc."), "");
+        let mut book = NameBook::default();
+        book.add_name(8, "Group");
+        book.add_name(8, "Holdings Zenith Group");
+        book.keys.insert(issuer_key("DOE J Q GROUP INC"), Some(8));
+        book.add_name(8, "DOE J Q GROUP INC");
+        assert_eq!(name_link(&book, "J. Q. Doe Group"), NameLink::Company(8));
     }
 
     #[test]

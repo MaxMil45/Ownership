@@ -83,7 +83,7 @@ const NOISE: &[&str] = &[
 ];
 
 /// Short forms used in 13F names and their long forms in Form 4 names.
-const SHORT: &[(&str, &str)] = &[
+pub(crate) const SHORT: &[(&str, &str)] = &[
     ("INTL", "INTERNATIONAL"),
     ("MATLS", "MATERIALS"),
     ("TRANS", "TRANSPORT"),
