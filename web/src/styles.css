@@ -2858,6 +2858,7 @@ table.insider-trades td .muted {
 }
 .wash-bars .qbar {
   min-width: 14px;
+  max-width: 72px;
 }
 .wash-cols {
   margin-top: 8px;

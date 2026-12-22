@@ -59,7 +59,7 @@ export function lobbyingEmpty(l: Lobbying): string | null {
 export function contractsEmpty(c: Contracts): string | null {
   if (c.status === "found") return null;
   if (c.status === "not_loaded") return "Federal contracts are not loaded yet (oe federal-contracts).";
-  return "No contract recipient found under this name. Work under a subsidiary's or another name is missed.";
+  return "No confirmed contract recipient found under this name. Work under a subsidiary's or another name is missed.";
 }
 
 /** `Q3 2026` or `Q1 2025 to Q4 2026 (8 quarters)`. */

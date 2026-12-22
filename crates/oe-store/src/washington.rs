@@ -595,10 +595,81 @@ pub struct RecipientLinks {
     /// Recipients of levels `P` and `R` looked at.
     pub considered: u64,
     pub ambiguous: u64,
+    /// Matched by name, but the reviewed list says it is not that company.
+    pub refused: u64,
+    /// Matched by name and not on the reviewed list: not used.
+    pub to_review: Vec<LinkedRecipient>,
+}
+
+/// The reviewed recipients: id to (company, whether it is that company).
+///
+/// Among some 85,000 contractors, unrelated ones often carry a listed company's
+/// exact name (Gentex, Snap, American Apparel), and the service's parent
+/// records sometimes hold another group's businesses, so a name match is only
+/// a candidate.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct RecipientReview(HashMap<String, (i64, bool)>);
+
+/// The list in the repository, `registry/contract-recipients.tsv`.
+pub fn recipient_review() -> Result<RecipientReview, String> {
+    parse_recipient_review(include_str!("../../../registry/contract-recipients.tsv"))
+}
+
+/// Reads the list: a header, then `recipient_id, issuer_cik, link (yes/no), ...`
+/// separated by tabs; lines starting with `#` are comments.
+pub fn parse_recipient_review(text: &str) -> Result<RecipientReview, String> {
+    let mut out = HashMap::new();
+    let mut lines = text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'));
+    match lines.next() {
+        Some((_, l)) if l.starts_with("recipient_id\tissuer_cik\tlink\t") => {}
+        _ => return Err("contract recipients: no header line".into()),
+    }
+    for (i, l) in lines {
+        let bad = |what: &str| format!("contract recipients, line {}: {what}", i + 1);
+        let cells: Vec<&str> = l.split('\t').collect();
+        let [id, cik, link, basis, name, _state] = cells[..] else {
+            return Err(bad("six columns expected"));
+        };
+        if id.is_empty() || basis.is_empty() || name.is_empty() {
+            return Err(bad("id, basis and name are needed"));
+        }
+        let cik = cik.parse().map_err(|_| bad("not a CIK"))?;
+        let yes = match link {
+            "yes" => true,
+            "no" => false,
+            _ => return Err(bad("link must be yes or no")),
+        };
+        if out.insert(id.to_string(), (cik, yes)).is_some() {
+            return Err(bad("this recipient is listed twice"));
+        }
+    }
+    Ok(RecipientReview(out))
+}
+
+impl RecipientLinks {
+    /// Keeps only the links the reviewed list confirms for the same company.
+    pub fn reviewed(mut self, review: &RecipientReview) -> RecipientLinks {
+        for l in std::mem::take(&mut self.linked) {
+            match review.0.get(&l.recipient.id) {
+                Some((cik, yes)) if *cik == l.issuer_cik => {
+                    if *yes {
+                        self.linked.push(l);
+                    } else {
+                        self.refused += 1;
+                    }
+                }
+                _ => self.to_review.push(l),
+            }
+        }
+        self
+    }
 }
 
 /// The recipients of levels `P` and `R` (a `C` is inside its parent) whose
-/// name matches one company.
+/// name matches one company: candidates for [`RecipientLinks::reviewed`].
 pub fn link_recipient_names(book: &NameBook, recipients: &[Recipient]) -> RecipientLinks {
     let mut out = RecipientLinks::default();
     let mut seen = HashSet::new();
@@ -619,12 +690,14 @@ pub fn link_recipient_names(book: &NameBook, recipients: &[Recipient]) -> Recipi
     out
 }
 
-/// [`link_recipient_names`] with the database's company names.
+/// [`link_recipient_names`] with the database's company names, kept to what the
+/// reviewed list confirms.
 pub fn link_recipients(
     client: &mut Client,
     recipients: &[Recipient],
+    review: &RecipientReview,
 ) -> Result<RecipientLinks, StoreError> {
-    Ok(link_recipient_names(&name_book(client)?, recipients))
+    Ok(link_recipient_names(&name_book(client)?, recipients).reviewed(review))
 }
 
 /// One recipient's figures as fetched.
@@ -784,6 +857,15 @@ pub fn quarter_of_period(period: &str) -> Option<u32> {
         .iter()
         .position(|p| *p == period)
         .map(|i| i as u32 + 1)
+}
+
+/// The day a quarter's reports are due (`yyyy-mm-dd`): the 20th of the month
+/// after it.
+fn reports_due(year: i32, quarter: u32) -> String {
+    match quarter {
+        4 => format!("{}-01-20", year + 1),
+        q => format!("{year}-{:02}-20", q * 3 + 1),
+    }
 }
 
 /// One current report of the company (the latest posted for its registrant,
@@ -1044,17 +1126,24 @@ pub fn fiscal_year_of(day: &str) -> Option<i32> {
 fn lobbying(client: &mut Client, cik: i64, as_of: Option<&str>) -> Result<Lobbying, StoreError> {
     let mut periods = Vec::new();
     for r in client.query(
-        "SELECT year, period, max((started_at AT TIME ZONE 'America/New_York')::date)::text
+        // Runs that advance read everything posted since the sweeps before them.
+        "SELECT year, period, (greatest(max(started_at),
+                (SELECT max(started_at) FROM lda_sweep WHERE advances))
+                AT TIME ZONE 'America/New_York')::date::text
          FROM lda_sweep WHERE complete AND period IS NOT NULL
          GROUP BY year, period",
         &[],
     )? {
+        let (year, read_on): (i32, String) = (r.get(0), r.get(2));
         if let Some(quarter) = quarter_of_period(r.get(1)) {
-            periods.push(LoadedPeriod {
-                year: r.get(0),
-                quarter,
-                read_on: r.get(2),
-            });
+            // Before the deadline most reports are missing: not shown yet.
+            if read_on > reports_due(year, quarter) {
+                periods.push(LoadedPeriod {
+                    year,
+                    quarter,
+                    read_on,
+                });
+            }
         }
     }
     periods.sort_by_key(|p| (p.year, p.quarter));
@@ -1475,10 +1564,58 @@ mod tests {
     }
 
     #[test]
+    fn only_reviewed_recipients_are_linked() {
+        let head = "# a comment\nrecipient_id\tissuer_cik\tlink\tbasis\trecipient_name\tstate\n";
+        let row =
+            |id: &str, cik: i64, link: &str| format!("{id}\t{cik}\t{link}\tb\tEXAMPLE CORP\t\n");
+        let review = parse_recipient_review(&format!(
+            "{head}{}{}{}",
+            row("a-P", 1, "yes"),
+            row("b-P", 1, "no"),
+            row("c-P", 2, "yes")
+        ))
+        .unwrap();
+        let recipients = ["a-P", "b-P", "c-P", "d-P"].map(|id| recipient(id, "EXAMPLE CORP", "P"));
+        let out = link_recipient_names(&index(), &recipients).reviewed(&review);
+        let ids = |l: &[LinkedRecipient]| -> Vec<String> {
+            l.iter().map(|l| l.recipient.id.clone()).collect()
+        };
+        assert_eq!(ids(&out.linked), ["a-P"]);
+        assert_eq!(out.refused, 1);
+        // Confirmed for another company, or not seen before: not used.
+        assert_eq!(ids(&out.to_review), ["c-P", "d-P"]);
+
+        assert!(parse_recipient_review("").is_err());
+        for bad in [
+            row("a-P", 1, "maybe"),
+            "a-P\t1\tyes\n".to_string(),
+            row("a-P", 1, "yes") + &row("a-P", 1, "no"),
+        ] {
+            assert!(
+                parse_recipient_review(&format!("{head}{bad}")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_reviewed_list_in_the_repository_reads() {
+        let review = recipient_review().unwrap();
+        assert!(review.0.len() > 1_000);
+        assert!(review.0.values().any(|(_, yes)| !yes));
+    }
+
+    #[test]
     fn the_fiscal_year_starts_in_october() {
         assert_eq!(fiscal_year_of("2026-09-30"), Some(2026));
         assert_eq!(fiscal_year_of("2026-10-01"), Some(2027));
         assert_eq!(fiscal_year_of("x"), None);
+    }
+
+    #[test]
+    fn reports_are_due_twenty_days_after_the_quarter() {
+        assert_eq!(reports_due(2026, 3), "2026-10-20");
+        assert_eq!(reports_due(2026, 4), "2027-01-20");
     }
 
     #[test]

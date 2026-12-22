@@ -120,7 +120,7 @@ quarterly totals compared with the sites' own pages.
 | Contract recipient list | about 186 | 20 min | 185,509 listed (service: 185,510); 84,697 of level `P`/`R` |
 | Contract figures | 2 per recipient | 45 min for 1,597 | 1,728 fetched; 27,640 recipient-years and 6,323 agency rows kept |
 
-After the final rules: **1,895** client names link to **1,291** companies (13 names ambiguous) of 20,737
+With the name rules alone (corrected below for contracts): **1,895** client names link to **1,291** companies (13 names ambiguous) of 20,737
 client names; **1,382** recipients (1,380 `P`, 2 `R`) to **1,119** companies (14 ambiguous). The first, key-only
 rule had linked 2,080 names and 1,728 recipients.
 
@@ -137,8 +137,8 @@ under their own name (Electric Boat of General Dynamics, Optum of UnitedHealth, 
 
 **Hand checks.** Each tightening came from wrong links found in samples. On the final rules, fresh samples of
 20 random lobbying links, 20 random contract links, 40 links to companies under 100 holders and the 40
-largest contract recipients showed no wrong link. This is a check by the implementer, not an independent
-one, and a sample: a namesake with the same full name and ending cannot be told apart by name.
+largest contract recipients showed no wrong link to the implementer. **That did not hold for contracts**: see the
+review below.
 Known misses from the strictness: subsidiaries written `LLC` under a `Holdings` company (JPMorgan Chase
 Holdings, LPL Financial), one-word names of companies that are gone (DirecTV, LinkedIn), and short forms
 of small companies (`DroneShield LLC`).
@@ -155,3 +155,31 @@ and 0.998, Lockheed Martin 0.985 and 0.995.
 
 Only one quarter of lobbying is loaded (the maintainer runs the rest, `docs/how-to-run.md`). No subsidiary
 map, so lobbying under a subsidiary's name is missed. No individual awards.
+
+### Review before the merge (2026-12-22): contract links need a reviewed list
+
+A second look at all 1,382 contract links compared the state on each recipient's USAspending profile with the
+state in the company's SEC file, and read the names of the businesses under each parent. The name rules alone
+were wrong for about 1 link in 20:
+
+- **Namesakes.** With 84,697 contractors, exact names repeat, even those of well-known companies: Gentex
+  (Pennsylvania helmets, $1.3 billion, not the Michigan mirror maker), American Apparel (Alabama uniforms, $983 million),
+  NVE, Inc. (Virginia, $716 million), Tidewater, Snap, ATI, Matson and others.
+- **Parent records that hold another group.** Some of the service's parents carry a listed company's name and
+  someone else's businesses: Resideo with Honeywell's aerospace units, Altair with Siemens, Etsy with Nightwing, Univar with
+  Apollo's holdings. The amounts say nothing about the named company.
+
+No stricter name rule catches these, so a name match is now only a candidate. It is used when
+`registry/contract-recipients.tsv` (in the program, checked by tests) says `yes` for that recipient id and company. The list
+holds 1,382 decisions: 1,307 yes (679 because the home state agrees, 628 checked by hand from the name, place and
+subsidiaries), 75 no. A new match is not used; it goes to `data/contracts/to-review.tsv`. The state was used only
+for the check: no address is stored. After it: **1,306** recipients to **1,059** companies.
+
+The checker was the AI assistant, not an independent person, and "home state agrees" is strong but not
+proof. Parents without a stated place (about 440) rest on their name and subsidiaries. Borderline cases were
+refused, so some real figures are missing (Timken, Vontier and Clarivate, whose records are mixed). Lobbying links
+stay with the name rules: 85 random or doubtful ones and every link by a former name or an `LLC` ending were
+read with no wrong one found; there are far fewer clients (20,737) and most are the company itself.
+
+Also changed: a quarter of lobbying is shown only once read after its reports were due, since a quarter read early
+looks far too low, and `update.ps1` runs both sources last, without holding up the day when one of the sites is down.

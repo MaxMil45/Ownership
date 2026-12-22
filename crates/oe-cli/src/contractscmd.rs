@@ -241,6 +241,18 @@ fn figures_of(
     }
 }
 
+/// The unchecked matches as lines for `registry/contract-recipients.tsv`, with
+/// the decision left open.
+fn review_lines(links: &[oe_store::LinkedRecipient]) -> String {
+    let mut text = String::from("recipient_id\tissuer_cik\tlink\tbasis\trecipient_name\tstate\n");
+    for l in links {
+        let r = &l.recipient;
+        let name = r.name.replace(['\t', '\n', '\r'], " ");
+        text.push_str(&format!("{}\t{}\t?\t\t{name}\t\n", r.id, l.issuer_cik));
+    }
+    text
+}
+
 /// An ignored filter gives no error, so before a run one known recipient's
 /// answers must differ from everyone's.
 fn guard(f: &Fetcher, known: &Recipient, today: &str) -> Result<(), String> {
@@ -324,13 +336,25 @@ pub fn federal_contracts(argv: &[String]) -> Result<(), String> {
             list
         }
     };
-    let links = oe_store::link_recipients(&mut db, &recipients).map_err(|e| e.to_string())?;
+    let review = oe_store::recipient_review()?;
+    let links =
+        oe_store::link_recipients(&mut db, &recipients, &review).map_err(|e| e.to_string())?;
     println!(
-        "{} of {} parent or stand-alone recipients match one company ({} names ambiguous)",
+        "{} of {} parent or stand-alone recipients are a known company ({} names ambiguous, {} refused on review)",
         links.linked.len(),
         links.considered,
-        links.ambiguous
+        links.ambiguous,
+        links.refused
     );
+    let to_review = a.dir.join("to-review.tsv");
+    write_file(&to_review, &review_lines(&links.to_review))?;
+    if !links.to_review.is_empty() {
+        println!(
+            "{} new recipient(s) have a company's name and are not used until checked: see {}",
+            links.to_review.len(),
+            to_review.display()
+        );
+    }
     let mut todo = links.linked.clone();
     if let Some(n) = a.limit {
         todo.truncate(n);

@@ -8,7 +8,7 @@ use oe_store::{Contracts, CurrentReport, Lobbying, Washington};
 pub(crate) const SEPARATE_NOTE: &str = "These are separate public records. Nothing here links any trade to a contract or a lobbying report.";
 /// The terms of LDA.gov require this statement.
 pub(crate) const LDA_NOTICE: &str = "The Senate Office of Public Records cannot vouch for the data or analyses derived from these data after the data have been retrieved from LDA.gov.";
-pub(crate) const CONTRACTS_NOTICE: &str = "Contract obligations as USAspending.gov totals them; it revises them at any time. Defense contract data is published about 90 days late.";
+pub(crate) const CONTRACTS_NOTICE: &str = "Contract obligations as USAspending.gov totals them; it revises them at any time and groups businesses under a parent in its own way, which can lag behind sales and purchases. Defense contract data is published about 90 days late.";
 
 fn status(loaded: bool, found: bool) -> &'static str {
     match (found, loaded) {

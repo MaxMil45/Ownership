@@ -7426,18 +7426,28 @@ fn contract_recipients_skip_children_and_a_repeat_writes_nothing() {
         level: level.into(),
         amount: 5.0,
     };
+    let review = oe_store::parse_recipient_review(
+        "recipient_id\tissuer_cik\tlink\tbasis\trecipient_name\tstate\n\
+         a-P\t101\tyes\tinvented\tEXAMPLE WIDGETS INC\t\n\
+         d-P\t101\tno\tinvented\tEXAMPLE WIDGETS INC\t\n",
+    )
+    .unwrap();
     let links = oe_store::link_recipients(
         &mut s.client,
         &[
             recipient("a-P", "EXAMPLE WIDGETS INC", "P"),
             recipient("b-C", "EXAMPLE WIDGETS INC", "C"),
             recipient("c-R", "TWIN INDUSTRIES", "R"),
+            recipient("d-P", "EXAMPLE WIDGETS INC", "P"),
+            recipient("e-P", "EXAMPLE WIDGETS INC", "P"),
         ],
+        &review,
     )
     .unwrap();
+    assert_eq!((links.refused, links.to_review.len()), (1, 1));
     assert_eq!(
         (links.considered, links.linked.len(), links.ambiguous),
-        (2, 1, 1)
+        (4, 1, 1)
     );
     let figures = oe_store::RecipientFigures {
         recipient: links.linked[0].clone(),

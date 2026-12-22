@@ -240,10 +240,11 @@ pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
 pub use washington::{
     company_washington, contract_run_age_days, drop_unlinked_recipients, fiscal_year_of,
     lda_resume_day, link_clients, link_recipient_names, link_recipients, load_reports,
-    log_contract_run, log_sweep, name_book, name_link, replace_recipient, strict_name,
-    summarize_lobbying, Basis, ContractRecipient, ContractRun, Contracts, CurrentReport, Firm,
-    FiscalYear, IssueCount, LdaLoadReport, LinkCounts, LinkedRecipient, LoadedPeriod, Lobbying,
-    NameBook, NameLink, QuarterFigure, RecipientFigures, RecipientLinks, Sweep, Washington,
+    log_contract_run, log_sweep, name_book, name_link, parse_recipient_review, recipient_review,
+    replace_recipient, strict_name, summarize_lobbying, Basis, ContractRecipient, ContractRun,
+    Contracts, CurrentReport, Firm, FiscalYear, IssueCount, LdaLoadReport, LinkCounts,
+    LinkedRecipient, LoadedPeriod, Lobbying, NameBook, NameLink, QuarterFigure, RecipientFigures,
+    RecipientLinks, RecipientReview, Sweep, Washington,
 };
 
 /// The database connection type, re-exported so callers need no driver dependency.

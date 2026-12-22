@@ -232,13 +232,6 @@ try {
     Say "private offerings (Form D data sets)"
     & $oe bulk-form-d | Select-Object -Last 1
     Check-DbStep "bulk-form-d"
-    # Only tops up what a first sweep (run by you, see docs/how-to-run.md) read.
-    Say "lobbying reports posted since the last run (lda.gov)"
-    & $oe lda-reports --if-swept | Select-Object -Last 3
-    Check-DbStep "lda-reports"
-    Say "federal contracts (USAspending, at most once every 30 days)"
-    & $oe federal-contracts --max-age-days 30 | Select-Object -Last 3
-    Check-DbStep "federal-contracts"
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding --if-changed | Select-Object -Last 1
     Check-DbStep "shares-outstanding"
@@ -305,6 +298,19 @@ try {
     Check-DbStep "lab paper"
     & $oe lab mark | Select-Object -Last 3
     Check-DbStep "lab mark"
+
+    # Lobbying and contracts (ADR 0020) come last: nothing else reads them, the
+    # monthly contracts run takes about an hour, and when one of these sites is
+    # down the day still counts as up to date.
+    if (-not $Quick) {
+        # Only tops up what a first sweep (run by you, see docs/how-to-run.md) read.
+        Say "lobbying reports posted since the last run (lda.gov)"
+        & $oe lda-reports --if-swept | Select-Object -Last 3
+        if ($LASTEXITCODE -ne 0) { Say "lobbying reports: not updated (see above); the next run tries again" }
+        Say "federal contracts (USAspending, at most once every 30 days; then about an hour)"
+        & $oe federal-contracts --max-age-days 30 | Select-Object -Last 3
+        if ($LASTEXITCODE -ne 0) { Say "federal contracts: not updated (see above); the next run goes on from here" }
+    }
 
     # The rebuilds above analyze the tables they refill; this last pass also sets
     # the visibility maps after the day's loads (the first one, after db-load,

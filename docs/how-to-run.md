@@ -293,7 +293,7 @@ The first sweep is yours to run, in your own PowerShell window (a stopped run go
 & $oe lda-reports --offline                            # only relink client names to companies
 ```
 
-After a first sweep, `& $oe lda-reports` (no range) reads what was posted since the last run; `scripts\update.ps1` does that. A period is used only when the number of reports kept equals the number the service states. **Terms:** cite the date of access, do not present changed content as LDA.gov's, and do not get around the request limits. The app repeats the statement its terms require.
+After a first sweep, `& $oe lda-reports` (no range) reads what was posted since the last run; `scripts\update.ps1` does that (last, and not with `-Quick`; a failure there does not hold up the day). A quarter is shown only once it has been read after its reports were due (the 20th of the month after it), because before that most are missing. A period is used only when the number of reports kept equals the number the service states. **Terms:** cite the date of access, do not present changed content as LDA.gov's, and do not get around the request limits. The app repeats the statement its terms require.
 
 **Federal contracts** (`https://api.usaspending.gov/api/v2/`, no key):
 
@@ -303,7 +303,9 @@ After a first sweep, `& $oe lda-reports` (no range) reads what was posted since 
 & $oe federal-contracts --offline       # load again from data\contracts\
 ```
 
-A full run takes about an hour (20 minutes for the recipient list, 45 for the figures of about 1,400 companies' recipients, measured 2026-12-22); a stopped run goes on from what it saved. It reads the list of about 186,000 contract recipients (saved for 30 days, without DUNS numbers), matches parents and stand-alone recipients to companies by name (strict rules, ADR 0020), then reads each match's obligations by fiscal year (contract awards only) and top agencies. Figures are dated by the day fetched; the service revises them, so they are never used in a study, a model or the Lab. `scripts\update.ps1` runs it at most once every 30 days.
+A full run takes about an hour (20 minutes for the recipient list, 45 for the figures of about 1,400 companies' recipients, measured 2026-12-22); a stopped run goes on from what it saved. It reads the list of about 186,000 contract recipients (saved for 30 days, without DUNS numbers), matches parents and stand-alone recipients to companies by name (strict rules, ADR 0020), keeps those confirmed in `registry\contract-recipients.tsv`, then reads each match's obligations by fiscal year (contract awards only) and top agencies. Figures are dated by the day fetched; the service revises them, so they are never used in a study, a model or the Lab. `scripts\update.ps1` runs it at most once every 30 days, last, and not with `-Quick`.
+
+**New recipients need a check.** Many contractors share a listed company's exact name, so a new match is not used. It is written to `data\contracts\to-review.tsv`. Open `https://www.usaspending.gov/recipient/<recipient_id>/latest`, compare the home state and the subsidiaries with the company's, then add the line to `registry\contract-recipients.tsv` with `yes` or `no`, a short basis and the state. Rebuild (`scripts\start.ps1` does) and run `& $oe federal-contracts`.
 
 Both send the plain product User-Agent, never your name and email (those are for the SEC only).
 
