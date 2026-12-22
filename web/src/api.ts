@@ -2321,3 +2321,139 @@ export const getInterlocks = (cik: number, signal?: AbortSignal) =>
 
 export const getNetworkLeaders = (limit = 25, signal?: AbortSignal) =>
   request<LeadersResponse>(`/network/leaders?limit=${encodeURIComponent(String(limit))}`, { signal });
+
+// ---- proxy voting records (GET /v1/votes/*, Form N-PX) ---------------------
+
+/** Shares voted on one matter, or a group of matters, by funds or managers. */
+export interface VoteTally {
+  /** `null` for a group of matters: report counts cannot be added. */
+  reports: number | null;
+  reports_against: number | null;
+  reports_against_mgmt: number | null;
+  for: number;
+  against: number;
+  abstain: number;
+  withhold: number;
+  other: number;
+  with_mgmt: number;
+  against_mgmt: number;
+}
+
+export type VoteGroupId = "say_on_pay" | "directors" | "shareholder" | "other";
+
+export interface VoteMatter {
+  matter_id: number;
+  wording: string;
+  categories: string[];
+  by_holder: boolean | null;
+  group: VoteGroupId;
+  funds: VoteTally | null;
+  managers: VoteTally | null;
+}
+
+export interface VoteMeeting {
+  date: string;
+  fund_reports: number;
+  manager_reports: number;
+  groups: { group: VoteGroupId; matters: number; funds: VoteTally; managers: VoteTally }[];
+  matters: VoteMatter[];
+  matters_total: number;
+}
+
+export interface CompanyVotesResponse {
+  cik: number;
+  name: string | null;
+  note: string;
+  coverage: { season: number; fund_reports: number; manager_reports: number; last_filed: string }[];
+  seasons: number[];
+  season: number | null;
+  meetings: VoteMeeting[];
+}
+
+export interface MatterVoter {
+  filer_cik: number;
+  filer_name: string;
+  kind: "fund" | "manager";
+  series_id: string | null;
+  series_name: string | null;
+  for: number;
+  against: number;
+  abstain: number;
+  withhold: number;
+  other: number;
+  against_mgmt: number;
+  with_mgmt: number;
+  mgmt_unknown: boolean;
+  known_on: string;
+  url: string;
+}
+
+export interface MatterVotesResponse {
+  matter_id: number;
+  cik: number;
+  name: string | null;
+  meeting_date: string;
+  wording: string;
+  note: string;
+  voters_total: number;
+  voters: MatterVoter[];
+}
+
+export interface FilerVote {
+  matter_id: number;
+  cik: number;
+  name: string | null;
+  date: string;
+  wording: string;
+  for: number;
+  against: number;
+  abstain: number;
+  withhold: number;
+  other: number;
+  against_mgmt: number;
+  with_mgmt: number;
+}
+
+export interface FilerVotes {
+  filer_cik: number;
+  filer_name: string;
+  kind: "fund" | "manager";
+  series_id: string | null;
+  series_name: string | null;
+  note: string;
+  seasons: number[];
+  season: number;
+  meetings_total: number;
+  matters_total: number;
+  against_mgmt_total: number;
+  meetings: {
+    cik: number;
+    name: string | null;
+    ticker: string | null;
+    date: string;
+    matters: number;
+    against_mgmt_matters: number;
+  }[];
+  against_mgmt: FilerVote[];
+  company: FilerVote[];
+  filings: { url: string; filed_on: string; amendment: boolean; mgmt_unknown: boolean }[];
+}
+
+export const getCompanyVotes = (cik: number, of: { season?: number; meeting?: string }, signal?: AbortSignal) =>
+  request<CompanyVotesResponse>(
+    `/votes/company?cik=${cik}${of.meeting ? `&meeting=${of.meeting}` : of.season ? `&season=${of.season}` : ""}`,
+    { signal },
+  );
+export const getMatterVotes = (id: number, againstOnly: boolean, signal?: AbortSignal) =>
+  request<MatterVotesResponse>(`/votes/matter?id=${id}${againstOnly ? "&side=against_management" : ""}`, { signal });
+export const getFilerVotes = (
+  of: { series: string } | { cik: number },
+  q: { season?: number; offset?: number; company?: number },
+  signal?: AbortSignal,
+) => {
+  const p = new URLSearchParams("series" in of ? { series: of.series } : { cik: String(of.cik) });
+  if (q.season) p.set("season", String(q.season));
+  if (q.offset) p.set("offset", String(q.offset));
+  if (q.company) p.set("company", String(q.company));
+  return request<{ votes: FilerVotes | null }>(`/votes/fund?${p}`, { signal });
+};

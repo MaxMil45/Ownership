@@ -229,6 +229,34 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `contracts`: `{status, fetched_on, years, agencies, recipients, notice}`. `status` is `not_loaded` (no full run yet), `none_found` or `found`. `fetched_on` is the oldest day the shown figures were fetched: they are today's totals on that day and revised by the source. `years`: `{fiscal_year, amount, unfinished}[]` (the US fiscal year starts on 1 October; `unfinished` marks the year that was not over when fetched), contract awards only (no grants, loans or umbrella vehicles), from FY2008. `agencies`: `{name, amount}[]` over all years, the largest of each matched recipient's top ten. `recipients`: `{name, uei, level, url}[]` matched under this name and confirmed on the reviewed list `registry/contract-recipients.tsv` (`P` a parent with its subsidiaries, `R` neither).
 - **Errors:** `400` for a bad or extra parameter.
 
+### `GET /v1/votes/company`
+
+- **Auth:** Required. Cached 10 minutes. Added 2026-12-22 (additive).
+- **Purpose:** How funds and institutional managers voted at one company's shareholder meetings, from Form N-PX (ADR 0021). Facts as filed; no grade and no judgement of a vote.
+- **Query parameters:** `cik` (required, positive integer); at most one of `season` (the year of the 30 June that ends it, `2000`-`2099`) or `meeting` (`YYYY-MM-DD`, one meeting with all its matters). Without either, the latest season that has at least a tenth as many reports as the fullest one. `400` otherwise.
+- **Response (`200`):** `{cik, name, note, coverage, seasons, season, meetings}`. `note` says what the figures are. `coverage`: `{season, fund_reports, manager_reports, last_filed}[]`, what is loaded in all, per season. `seasons` are those with votes for this company; `season` is the one shown (`null` when none). `meetings`, newest first: `{date, fund_reports, manager_reports, groups, matters, matters_total}`. `fund_reports` counts fund series reports and `manager_reports` manager reports.
+  - `groups`: `{group, matters, funds, managers}[]`, `group` being `say_on_pay`, `directors`, `shareholder` (proposed by a shareholder, whatever its category) or `other`.
+  - `matters`: at most 25 (all with `meeting`), most reported first: `{matter_id, wording, categories, by_holder, group, funds, managers}`. `wording` is one filer's text; two wordings of one proposal stay two matters. `categories` are the form's own.
+  - `funds` and `managers` are never added. Each is `{reports, reports_against, reports_against_mgmt, for, against, abstain, withhold, other, with_mgmt, against_mgmt}` (`null` for a matter that kind did not vote; the three report counts are `null` in `groups`). Figures are shares; `with_mgmt` and `against_mgmt` count only filings whose recommendation column is usable. `reports_against_mgmt` counts the reports with more shares against management than with it. `other` covers choices like "1 YEAR" on a say-on-pay frequency.
+- An unknown company gives no meetings, not an error. Only companies matched to the SEC's list are found, so a company filers name another way is missed.
+- **Errors:** `400` for a bad or extra parameter.
+
+### `GET /v1/votes/matter`
+
+- **Auth:** Required. Not cached. Added 2026-12-22 (additive).
+- **Purpose:** Who voted how on one matter.
+- **Query parameters:** `id` (required, a `matter_id`); `side` (`all`, default, or `against_management`).
+- **Response (`200`):** `{matter_id, cik, name, meeting_date, wording, note, voters_total, voters}`. `voters`: at most 100, the most shares first: `{filer_cik, filer_name, kind, series_id, series_name, for, against, abstain, withhold, other, against_mgmt, with_mgmt, mgmt_unknown, known_on, url}`. `kind` is `fund` or `manager`; `series_id` and `series_name` are null for a manager. `mgmt_unknown` says the filing's recommendation column is not usable. `known_on` is the US Eastern date the filing became public and `url` its index on sec.gov.
+- **Errors:** `400` for a bad parameter; `404` for an unknown matter.
+
+### `GET /v1/votes/fund`
+
+- **Auth:** Required. Cached 10 minutes. Added 2026-12-22 (additive).
+- **Purpose:** How one fund series or one manager voted in a season.
+- **Query parameters:** exactly one of `series` (an N-PORT series id, `S` and nine digits) or `cik` (the filer, as a 13F manager's CIK); `season` (the year of the report period, default the latest loaded), `company` (a company CIK: every matter there), `offset` (meetings to skip, `0`-`100000`).
+- **Response (`200`):** `{votes}`, `null` when nothing is loaded for this filer. Otherwise `{filer_cik, filer_name, kind, series_id, series_name, note, seasons, season, meetings_total, matters_total, against_mgmt_total, meetings, against_mgmt, company, filings}`. The totals count meetings and matters of matched companies; `against_mgmt_total` counts matters where most of the shares in at least one report (a fund's, or the manager's) went against management; some funds split their votes, so a smaller part against does not count. `meetings`: 25 from `offset`, newest first: `{cik, name, ticker, date, matters, against_mgmt_matters}`. `against_mgmt`: at most 100 of those matters, newest meeting first; `company`: every matter at `company` (at most 500). Both hold `{matter_id, cik, name, date, wording, for, against, abstain, withhold, other, against_mgmt, with_mgmt}`. `filings`: the reports counted `{url, filed_on, amendment, mgmt_unknown}`; a report a later restatement replaced is not listed.
+- **Errors:** `400` for a bad or extra parameter.
+
 ### `GET /v1/filing`
 
 - **Auth:** Required. Not cached. Added 2026-12-11 (additive).

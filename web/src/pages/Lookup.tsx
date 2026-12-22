@@ -13,6 +13,7 @@ import {
 import { OfficialTradeTable } from "./Congress";
 import { inShort, kindLabel, oneLine } from "../describe";
 import { FundHoldings } from "../Holdings";
+import { FilerVotesCard } from "../NpxVotes";
 import { InvestorNotices } from "../InvestorNotices";
 import { InvestorFormD } from "../PrivateRaises";
 import { InvestorPanel } from "../InvestorPanel";
@@ -247,6 +248,7 @@ function CandidateCard({
       )}
 
       {fundCik !== null && <FundHoldings cik={fundCik} />}
+      {fundCik !== null && <FilerVotesCard of={{ cik: fundCik }} />}
 
       {insiderCiks.map((cik) => (
         <Patterns key={cik} cik={cik} />

@@ -45,6 +45,7 @@ pub mod models;
 pub mod network;
 pub mod notices;
 pub mod nport;
+pub mod npx;
 pub mod officials;
 pub mod other;
 pub mod people;
@@ -184,6 +185,11 @@ pub use nport::{
     company_funds, find_funds, fund_series, link_fund_holdings, load_nport_set, nport_sets,
     rebuild_nport_current, ticker_index, CompanyFunds, FundRow, FundSeries, NportLoadReport,
     SeriesHolding,
+};
+pub use npx::{
+    clear_npx, company_votes, count_securities, filer_votes, link_securities, load_npx_filings,
+    matter_votes, npx_coverage, npx_loaded, rebuild_npx, CompanyVotes, FilerVotes, MatterVotes,
+    NpxLinks, NpxLoadReport, SeasonCoverage, SecurityNames, VotesOf,
 };
 pub use oe_core::sha256_hex;
 pub use officials::{

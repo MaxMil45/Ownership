@@ -12,6 +12,121 @@ use oe_alerts::render::{json_number, json_string};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+struct CompanyVotesQuery {
+    cik: i64,
+    season: Option<i32>,
+    meeting: Option<String>,
+}
+
+const COMPANY_VOTES_USAGE: &str =
+    "expected ?cik=<the company's CIK>[&season=<year>|&meeting=<YYYY-MM-DD>]";
+
+fn positive_id(v: Option<&String>) -> Option<i64> {
+    v.and_then(|c| c.trim().parse::<i64>().ok())
+        .filter(|c| *c > 0)
+}
+
+fn season_param(v: Option<&String>) -> Result<Option<i32>, ()> {
+    v.map(|s| {
+        s.trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|y| (2000..2100).contains(y))
+            .ok_or(())
+    })
+    .transpose()
+}
+
+fn company_votes_query(query: &str) -> Result<CompanyVotesQuery, &'static str> {
+    let p = query_params(query)?;
+    let known = p
+        .keys()
+        .all(|k| matches!(k.as_str(), "cik" | "season" | "meeting"));
+    let meeting = p.get("meeting").map(|d| d.trim().to_string());
+    let season = season_param(p.get("season")).map_err(|_| COMPANY_VOTES_USAGE)?;
+    let cik = positive_id(p.get("cik")).filter(|_| known);
+    let Some(cik) = cik else {
+        return Err(COMPANY_VOTES_USAGE);
+    };
+    if meeting.as_deref().is_some_and(|d| !is_date(d)) || (meeting.is_some() && season.is_some()) {
+        return Err(COMPANY_VOTES_USAGE);
+    }
+    Ok(CompanyVotesQuery {
+        cik,
+        season,
+        meeting,
+    })
+}
+
+/// The matter and whether only votes against management are wanted.
+fn matter_query(query: &str) -> Result<(i32, bool), &'static str> {
+    const USAGE: &str = "expected ?id=<matter_id>[&side=all|against_management]";
+    let p = query_params(query)?;
+    let known = p.keys().all(|k| matches!(k.as_str(), "id" | "side"));
+    let id = positive_id(p.get("id"))
+        .and_then(|i| i32::try_from(i).ok())
+        .filter(|_| known)
+        .ok_or(USAGE)?;
+    match p.get("side").map(String::as_str) {
+        None | Some("all") => Ok((id, false)),
+        Some("against_management") => Ok((id, true)),
+        Some(_) => Err(USAGE),
+    }
+}
+
+struct FundVotesQuery {
+    of: oe_store::VotesOf,
+    season: Option<i32>,
+    company: Option<i64>,
+    offset: i64,
+}
+
+fn fund_votes_query(query: &str) -> Result<FundVotesQuery, &'static str> {
+    const USAGE: &str = "expected ?series=<S000000000> or ?cik=<filer CIK>, with optional season, company and offset";
+    let p = query_params(query)?;
+    let known = p.keys().all(|k| {
+        matches!(
+            k.as_str(),
+            "series" | "cik" | "season" | "company" | "offset"
+        )
+    });
+    let series = p.get("series").map(|s| s.trim().to_string());
+    let of = match (series, p.get("cik")) {
+        (Some(s), None)
+            if s.len() == 10
+                && s.starts_with('S')
+                && s[1..].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            oe_store::VotesOf::Series(s)
+        }
+        (None, Some(c)) => oe_store::VotesOf::Filer(positive_id(Some(c)).ok_or(USAGE)?),
+        _ => return Err(USAGE),
+    };
+    let season = season_param(p.get("season")).map_err(|_| USAGE)?;
+    let company = match p.get("company") {
+        Some(c) => Some(positive_id(Some(c)).ok_or(USAGE)?),
+        None => None,
+    };
+    let offset = match p.get("offset") {
+        Some(o) => o
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|o| (0..=100_000).contains(o))
+            .ok_or(USAGE)?,
+        None => 0,
+    };
+    if !known {
+        return Err(USAGE);
+    }
+    Ok(FundVotesQuery {
+        of,
+        season,
+        company,
+        offset,
+    })
+}
+
 /// The `/v1/events` filter from the query string, checked.
 pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
     let params = query_params(query)?;
@@ -234,6 +349,9 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/company/context"),
     ("GET", "/v1/company/washington"),
     ("GET", "/v1/companies"),
+    ("GET", "/v1/votes/company"),
+    ("GET", "/v1/votes/matter"),
+    ("GET", "/v1/votes/fund"),
     ("GET", "/v1/filing"),
     ("GET", "/v1/trades"),
     ("GET", "/v1/history"),
@@ -433,6 +551,9 @@ impl Worker {
             ("GET", "/v1/company/context") => self.company_context(req),
             ("GET", "/v1/company/washington") => self.company_washington(req),
             ("GET", "/v1/companies") => self.companies(req),
+            ("GET", "/v1/votes/company") => self.votes_company(req),
+            ("GET", "/v1/votes/matter") => self.votes_matter(req),
+            ("GET", "/v1/votes/fund") => self.votes_fund(req),
             ("GET", "/v1/filing") => self.filing(req),
             ("GET", "/v1/trades") => self.trades(req),
             ("GET", "/v1/history") => self.cached("history", |c| {
@@ -615,6 +736,53 @@ impl Worker {
         self.cached(&format!("washington:{cik}"), |c| {
             oe_store::company_washington(c, cik, None)
                 .map(|w| super::washingtonjson::washington_json(&w))
+        })
+    }
+
+    /// `?cik=[&season=|&meeting=]`: how funds and managers voted at one
+    /// company's meetings (Form N-PX, ADR 0021).
+    fn votes_company(&mut self, req: &Request) -> Response {
+        let q = match company_votes_query(&req.query) {
+            Ok(q) => q,
+            Err(m) => return Response::error(400, m),
+        };
+        self.cached(&format!("votes:{}", req.query), |c| {
+            let v = oe_store::company_votes(c, q.cik, q.season, q.meeting.as_deref(), 25)?;
+            let coverage = oe_store::npx_coverage(c)?;
+            Ok(super::votesjson::company_votes_json(&v, &coverage))
+        })
+    }
+
+    /// `?id=[&side=against_management]`: who voted how on one matter.
+    fn votes_matter(&mut self, req: &Request) -> Response {
+        let (id, against) = match matter_query(&req.query) {
+            Ok(q) => q,
+            Err(m) => return Response::error(400, m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::matter_votes(client, id, against, 100) {
+            Ok(Some(m)) => Response::json(200, super::votesjson::matter_votes_json(&m)),
+            Ok(None) => Response::error(404, "no such matter"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?series=|cik=[&season=&company=&offset=]`: how one fund series or
+    /// manager voted in a season.
+    fn votes_fund(&mut self, req: &Request) -> Response {
+        let q = match fund_votes_query(&req.query) {
+            Ok(q) => q,
+            Err(m) => return Response::error(400, m),
+        };
+        self.cached(&format!("votesfund:{}", req.query), |c| {
+            let v = oe_store::filer_votes(c, &q.of, q.season, q.company, q.offset, 25)?;
+            Ok(match v {
+                Some(v) => format!("{{\"votes\":{}}}", super::votesjson::filer_votes_json(&v)),
+                None => "{\"votes\":null}".to_string(),
+            })
         })
     }
 

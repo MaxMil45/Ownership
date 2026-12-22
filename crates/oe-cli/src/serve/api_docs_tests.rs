@@ -1440,6 +1440,121 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         &crate::serve::washingtonjson::washington_json(&washington_sample()),
     );
 
+    let tally = oe_store::npx::Tally {
+        reports: 2,
+        for_: 10.0,
+        ..Default::default()
+    };
+    let matter = oe_store::npx::Matter {
+        matter_no: 1,
+        wording: "Say on pay".into(),
+        categories: vec!["SECTION 14A SAY-ON-PAY VOTES"],
+        by_holder: Some(false),
+        group: "say_on_pay",
+        funds: Some(tally.clone()),
+        managers: None,
+    };
+    check_payload(
+        "/v1/votes/company",
+        &crate::serve::votesjson::company_votes_json(
+            &oe_store::CompanyVotes {
+                cik: 99,
+                name: Some("Example Corp".into()),
+                seasons: vec![2026],
+                season: Some(2026),
+                meetings: vec![oe_store::npx::summarise_meeting(
+                    "2026-05-14".into(),
+                    2,
+                    0,
+                    vec![matter],
+                    25,
+                )],
+            },
+            &[oe_store::SeasonCoverage {
+                season: 2026,
+                fund_reports: 1,
+                manager_reports: 1,
+                last_filed: "2026-08-31".into(),
+            }],
+        ),
+    );
+    check_payload(
+        "/v1/votes/matter",
+        &crate::serve::votesjson::matter_votes_json(&oe_store::MatterVotes {
+            matter_no: 1,
+            cik: 99,
+            name: Some("Example Corp".into()),
+            meeting_date: "2026-05-14".into(),
+            wording: "Say on pay".into(),
+            voters_total: 1,
+            voters: vec![oe_store::npx::Voter {
+                filer_cik: 1100,
+                filer_name: "Example Trust".into(),
+                kind: "fund".into(),
+                series_id: Some("S000000001".into()),
+                series_name: Some("Example ETF".into()),
+                for_: 10.0,
+                against: 0.0,
+                abstain: 0.0,
+                withhold: 0.0,
+                other: 0.0,
+                against_mgmt: 0.0,
+                with_mgmt: 10.0,
+                mgmt_unknown: false,
+                known_on: "2026-08-20".into(),
+                url: "https://www.sec.gov/".into(),
+            }],
+        }),
+    );
+    let vote = oe_store::npx::FilerVote {
+        matter_no: 1,
+        cik: 99,
+        name: Some("Example Corp".into()),
+        date: "2026-05-14".into(),
+        wording: "Say on pay".into(),
+        for_: 0.0,
+        against: 10.0,
+        abstain: 0.0,
+        withhold: 0.0,
+        other: 0.0,
+        against_mgmt: 10.0,
+        with_mgmt: 0.0,
+    };
+    check_payload(
+        "/v1/votes/fund",
+        &format!(
+            "{{\"votes\":{}}}",
+            crate::serve::votesjson::filer_votes_json(&oe_store::FilerVotes {
+                filer_cik: 1100,
+                filer_name: "Example Trust".into(),
+                kind: "fund".into(),
+                series_id: Some("S000000001".into()),
+                series_name: Some("Example ETF".into()),
+                seasons: vec![2026],
+                season: 2026,
+                meetings_total: 1,
+                matters_total: 1,
+                against_mgmt_total: 1,
+                meetings: vec![oe_store::npx::FilerMeeting {
+                    cik: 99,
+                    name: Some("Example Corp".into()),
+                    ticker: Some("EXM".into()),
+                    date: "2026-05-14".into(),
+                    matters: 1,
+                    against_mgmt_matters: 1,
+                }],
+                against_mgmt: vec![vote.clone()],
+                company: vec![vote],
+                filings: vec![oe_store::npx::FilerReport {
+                    url: "https://www.sec.gov/".into(),
+                    filed_on: "2026-08-20".into(),
+                    amendment: false,
+                    mgmt_unknown: false,
+                }],
+            })
+        ),
+    );
+
     check_payload(
         "/v1/company/private-raises",
         &private_raises_json(&oe_store::PrivateRaises {
