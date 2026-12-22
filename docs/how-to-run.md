@@ -381,6 +381,17 @@ API: `GET /v1/holdings/managers`, `/v1/holdings/compare?cik=1067983` (and `compa
 
 It keeps each fund's stock held in shares (no bonds, cash or derivatives) and links it to its company; no CUSIPs are stored. Company pages then show "Mutual funds and ETFs that hold it", and `#/fund?id=` one fund's holdings. A fund's shares are also in its manager's 13F, so never add the two cards together. `scripts\update.ps1` runs it. Decision and measurements: [ADR 0014](adr/0014-n-port.md).
 
+### Proxy voting records (Form N-PX)
+
+```powershell
+& $oe npx                  # first run: every structured N-PX filing since 2024 (about 34,000; 2 hours and 3 GB of disk)
+& $oe npx --max 2000       # at most 2,000 new filings this run (a random part of what is left)
+& $oe npx --relink         # empty the tables and load the kept files again (new names or link rules)
+& $oe npx --offline        # load what is kept without asking the SEC
+```
+
+Each filing is downloaded once; only a reduced compressed copy is kept in `data\npx\` (no addresses, phones or people's names), and the download can be stopped and run again. Only votes on companies matched to the SEC's list are loaded; `data\npx\linked.tsv` and `refused.tsv` say what was and was not matched, and are worth a look after a run. Company pages then show "How funds and managers voted", fund and manager pages "How it voted". `scripts\update.ps1` runs it after a first load. Funds report every vote, managers only say-on-pay, and the two are never added. Decision and measurements: [ADR 0021](adr/0021-n-px-proxy-votes.md).
+
 `oe registry-build` also ties Form 144 sellers and Item 408 plan holders to the insider they are (by the filer's SEC number, or by exact name among the company's Form 3/4/5 owners) and prints how many it matched, left for review or could not match.
 
 `oe investor` also lists the investors named together with it in filings (joint filers, 13D/G group members and co-reporters). That says they reported together, not that one is the other.
@@ -528,6 +539,7 @@ The database is about **43 GB** (2026-12-11, 81 tables). Where it goes:
 | Form 13F holdings: `f13_holding` 12 GB, `f13_holding_member` 5.4 GB, `f13_link_override` 0.7 GB | 18 GB | Yes, from the kept zips in `data/13f` (`oe bulk-13f`, about 6 minutes a quarter) |
 | `f13_position` (derived from the holdings) | 12 GB | Yes: `oe bulk-13f --rebuild` (about 3 minutes for 5 data sets) |
 | Form N-PORT: `nport_holding` | 3.4 GB | Yes: `oe bulk-nport` |
+| Form N-PX votes: `npx_vote`, `npx_matter`, `npx_matter_total` | 5 GB | Yes, from the kept files in `data/npx`: `oe npx --relink` |
 | Prices and what happened after: `price_daily` 1.5 GB, `outcome` 0.4 GB | 1.9 GB | Yes, from your Stooq file: `oe prices-import`, `oe outcomes-build` |
 | The ledger: `insider_transaction` 1.3 GB, `filing` 0.9 GB, `filing_owner`, `ownership_issuer`, `ownership_filing`, Form 144, 13D/G and the rest | about 4 GB | Reloadable from the SEC, but it is the record: back it up |
 | Evidence and models: `study_case` 0.5 GB, `model_score` 0.7 GB, runs and figures | 1.4 GB | Studies yes (`oe study all`); a model's **spent lockbox window cannot be rebuilt**, so back it up |

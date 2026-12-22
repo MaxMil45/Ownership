@@ -22,6 +22,6 @@ rankings, sorting, export and network views those products have. Decided 2026-12
 | 5 | DONE 2026-12-21. Congress rankings: most bought/sold tickers, sectors, self/spouse filter, committees beside trades, `since` filter | `feat/congress-rankings` | A3 |
 | 6 | DONE 2026-12-21 (ADR 0020; the first lobbying sweeps beyond 2026 Q3 are the maintainer's). Lobbying (Senate LDA) and federal contracts (USAspending) per company, next to Congress trades | `feat/lobbying-contracts` | B (ADR first) |
 | 7 | DONE 2026-12-22. Funds: fund search, quarter-to-quarter compare, cross-company biggest new positions/adds | `feat/fund-moves` | A4 |
-| 8 | N-PX: how funds voted, on fund and company pages (structured from 2024) | `feat/npx-votes` | B (ADR first) |
+| 8 | DONE 2026-12-22 (ADR 0021). N-PX: how funds voted, on fund and company pages (structured from 2024) | `feat/npx-votes` | B (ADR first) |
 
 Not doing (earlier decisions): short interest, FEC donor data, Senate trades (until M4).
