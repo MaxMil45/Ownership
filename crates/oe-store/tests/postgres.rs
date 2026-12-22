@@ -108,7 +108,8 @@ fn migrate_is_idempotent() {
             "0043_price_raw_close_index",
             "0044_open_market_index",
             "0045_form_d",
-            "0046_washington"
+            "0046_washington",
+            "0047_fund_moves"
         ]
     );
     assert!(
@@ -7502,5 +7503,331 @@ fn contract_recipients_skip_children_and_a_repeat_writes_nothing() {
         .unwrap()
         .get(0);
     assert_eq!(bad, 0);
+    s.finish();
+}
+
+/// (manager CIK, filing date, quarter end, lines of (issuer, class, shares, price)).
+type Invented13f<'a> = (i64, &'a str, &'a str, Vec<(&'a str, &'a str, u64, u64)>);
+
+/// Loads invented 13F filings for `fund_moves_...`: one original holdings report
+/// per (manager, quarter), each line `(issuer, class, shares, price)`, linked to
+/// the issuer CIK given by name.
+fn load_13f_quarters(
+    client: &mut Client,
+    set: &str,
+    reports: &[Invented13f],
+    ciks: &[(&str, i64)],
+    // (issuer, quarter end) pairs the load leaves unlinked.
+    lost: &[(&str, &str)],
+    restatement: bool,
+) {
+    let mut sub =
+        String::from("ACCESSION_NUMBER\tFILING_DATE\tSUBMISSIONTYPE\tCIK\tPERIODOFREPORT\n");
+    let mut cover = String::from(
+        "ACCESSION_NUMBER\tISAMENDMENT\tAMENDMENTNO\tAMENDMENTTYPE\tFILINGMANAGER_NAME\tREPORTTYPE\n",
+    );
+    let summary = "ACCESSION_NUMBER\tTABLEENTRYTOTAL\tTABLEVALUETOTAL\n";
+    let mut info = String::from(
+        "ACCESSION_NUMBER\tNAMEOFISSUER\tTITLEOFCLASS\tCUSIP\tPUTCALL\tVALUE\tSSHPRNAMT\tSSHPRNAMTTYPE\tFIGI\tVOTING_AUTH_SOLE\tVOTING_AUTH_SHARED\tVOTING_AUTH_NONE\n",
+    );
+    for (n, (cik, filed, period, lines)) in reports.iter().enumerate() {
+        let acc = format!("{:010}-{}-{n:06}", cik, if restatement { 27 } else { 26 });
+        let (form, amend) = if restatement {
+            ("13F-HR/A", "Y\t1\tRESTATEMENT")
+        } else {
+            ("13F-HR", "N\t\t")
+        };
+        sub += &format!("{acc}\t{filed}\t{form}\t{cik}\t{period}\n");
+        cover += &format!("{acc}\t{amend}\tInvented Manager {cik}\t13F HOLDINGS REPORT\n");
+        for (issuer, class, shares, price) in lines {
+            info += &format!(
+                "{acc}\t{issuer}\t{class}\t{}{:06}\t\t{}\t{shares}\tSH\t\t0\t0\t0\n",
+                &issuer[..3],
+                issuer.len(),
+                shares * price
+            );
+        }
+    }
+    let read = oe_bulk::f13::read_tables(&sub, &cover, summary, &info).unwrap();
+    let links: Vec<Option<i64>> = read
+        .holdings
+        .iter()
+        .map(|h| {
+            // The accession ends with the report's place in the list.
+            let n: usize = h.accession[h.accession.len() - 6..].parse().unwrap();
+            let gone = lost.contains(&(h.issuer_name.as_str(), reports[n].2));
+            ciks.iter()
+                .filter(|_| !gone)
+                .find(|(name, _)| *name == h.issuer_name)
+                .map(|(_, cik)| *cik)
+        })
+        .collect();
+    let index = oe_store::issuer_name_index(client).unwrap();
+    let ds = oe_bulk::f13::DataSet::parse(set).unwrap();
+    oe_store::load_data_set(client, &ds, "x", &read, &links, &index.sec_only).unwrap();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn fund_moves_compare_quarters_and_count_across_managers() {
+    let mut s = Scratch::new("f13moves");
+    migrate(&mut s.client).unwrap();
+    let ciks = [
+        ("ALPHA CORP", 101),
+        ("BETA CORP", 102),
+        ("GAMMA CORP", 103),
+        ("DELTA CORP", 104),
+        ("EPSILON CORP", 105),
+        ("EPSILON CORP INC", 999),
+    ];
+    let (q4, q1, q2) = ("31-DEC-2025", "31-MAR-2026", "30-JUN-2026");
+    let (f4, f1, f2) = ("13-FEB-2026", "14-MAY-2026", "14-AUG-2026");
+    let mut reports = Vec::new();
+    // 3001..3006 report both quarters. BETA splits 2-for-1 for all of them
+    // (and 3006 buys half as much again on top).
+    for m in 3001..=3006i64 {
+        let mut before = vec![
+            ("ALPHA CORP", "COM", 100, 10),
+            ("BETA CORP", "COM", 100, 20),
+        ];
+        let mut after = vec![("BETA CORP", "COM", if m == 3006 { 300 } else { 200 }, 10)];
+        match m {
+            // Only the class is written another way: not a new position.
+            3001 => {
+                after.push(("ALPHA CORP", "COM SHS", 100, 10));
+                before.push(("MYSTERY FUND", "COM", 10, 10));
+                after.push(("MYSTERY FUND", "COM", 10, 10));
+            }
+            3004 => {}
+            3005 => after.push(("ALPHA CORP", "COM", 50, 10)),
+            _ => after.push(("ALPHA CORP", "COM", 100, 10)),
+        }
+        if m == 3002 || m == 3003 {
+            after.push(("GAMMA CORP", "COM", 40, 5));
+        }
+        if m <= 3005 {
+            after.push(("DELTA CORP", "COM", 1000 + (m - 3000) as u64, 7));
+        }
+        reports.push((m, f1, q1, before));
+        reports.push((m, f2, q2, after));
+    }
+    // EPSILON loses its company link in the later quarter (a data set linked
+    // differently): the same name is taken as the same company.
+    for r in &mut reports {
+        if (3001..=3006).contains(&r.0) {
+            r.3.push(("EPSILON CORP", "COM", 10, 10));
+        }
+    }
+    // One filer's line linked to the wrong company does not stop that.
+    for r in &mut reports {
+        if r.0 == 3006 && r.2 == q1 {
+            r.3.push(("EPSILON CORP INC", "COM", 1, 10));
+        }
+    }
+    // Only the later quarter, only the earlier one, and a quarter missed.
+    reports.push((3007, f2, q2, vec![("GAMMA CORP", "COM", 40, 5)]));
+    reports.push((3008, f1, q1, vec![("ALPHA CORP", "COM", 100, 10)]));
+    reports.push((3009, f4, q4, vec![("ALPHA CORP", "COM", 100, 10)]));
+    reports.push((3009, f2, q2, vec![("ALPHA CORP", "COM", 100, 10)]));
+    reports.push((3001, f4, q4, vec![("ALPHA CORP", "COM", 100, 10)]));
+    load_13f_quarters(
+        &mut s.client,
+        "01jan2026-28feb2026",
+        &reports,
+        &ciks,
+        &[("EPSILON CORP", q2)],
+        false,
+    );
+    let built = oe_store::rebuild_positions(&mut s.client).unwrap();
+    assert_eq!(
+        built.compared_quarters, 1,
+        "the quarter most managers did not file is not compared"
+    );
+
+    // One manager, side by side.
+    use oe_store::{CompareProblem, MoveKind};
+    let c = oe_store::manager_compare(&mut s.client, 3001, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (c.from.as_deref(), c.to.as_deref(), c.problem),
+        (Some("2026-03-31"), Some("2026-06-30"), None)
+    );
+    assert!(c.splits_unchecked.is_empty());
+    let row = |cik: Option<i64>| c.rows.iter().find(|r| r.issuer_cik == cik).unwrap();
+    assert_eq!(c.rows.len(), 5);
+    let epsilon = row(Some(105));
+    assert_eq!(
+        (epsilon.kind, epsilon.matched_by_name),
+        (MoveKind::Unchanged, true),
+        "a lost link is not a close and a new position"
+    );
+    assert_eq!(row(Some(101)).kind, MoveKind::Unchanged);
+    assert_eq!(row(Some(101)).class_before.as_deref(), Some("COM"));
+    assert_eq!(row(Some(102)).kind, MoveKind::Unchanged);
+    assert_eq!(row(Some(102)).split_factor, Some(2.0));
+    assert_eq!(row(Some(104)).kind, MoveKind::New);
+    assert_eq!(row(None).kind, MoveKind::Unchanged, "unlinked rows stay");
+
+    let problem = |c: &mut Client, m: i64| {
+        oe_store::manager_compare(c, m, None, None)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        problem(&mut s.client, 3007).problem,
+        Some(CompareProblem::OneQuarter)
+    );
+    let skipped = problem(&mut s.client, 3009);
+    assert_eq!(
+        (skipped.from.as_deref(), skipped.problem),
+        (Some("2026-03-31"), Some(CompareProblem::NoEarlierReport)),
+        "the quarter before is missing, so nothing is called new"
+    );
+    let gap = oe_store::manager_compare(&mut s.client, 3009, Some("2025-12-31"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(gap.problem, Some(CompareProblem::Gap));
+    assert_eq!(gap.missing, ["2026-03-31"]);
+    assert!(gap.rows.is_empty(), "nothing is compared across a gap");
+    let none =
+        oe_store::manager_compare(&mut s.client, 3007, Some("2026-03-31"), Some("2026-06-30"))
+            .unwrap()
+            .unwrap();
+    assert_eq!(none.problem, Some(CompareProblem::NoEarlierReport));
+    assert!(none.rows.is_empty());
+    assert!(oe_store::manager_compare(&mut s.client, 424242, None, None)
+        .unwrap()
+        .is_none());
+
+    // Across managers: only the six that filed both quarters.
+    let moves = |c: &mut Client, kind: MoveKind| {
+        oe_store::company_moves(
+            c,
+            &oe_store::MoveFilter {
+                kind,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let new = moves(&mut s.client, MoveKind::New);
+    let q = new.quarter.clone().unwrap();
+    assert_eq!(
+        (q.period.as_str(), q.prev_period.as_str()),
+        ("2026-06-30", "2026-03-31")
+    );
+    assert_eq!(
+        (q.managers_both, q.managers_only_now, q.managers_only_prev),
+        (6, 2, 1)
+    );
+    assert_eq!((q.companies, q.unlinked_positions, q.splits), (6, 1, 1));
+    assert_eq!(q.matched_by_name, 6);
+    let counts: Vec<(i64, i32)> = new.rows.iter().map(|r| (r.issuer_cik, r.new_n)).collect();
+    assert_eq!(counts, [(104, 5), (103, 2)], "3007 is not counted for 103");
+    let closed = moves(&mut s.client, MoveKind::Closed);
+    assert_eq!(
+        closed.rows.len(),
+        2,
+        "ALPHA, and the company of the wrongly linked line"
+    );
+    assert_eq!(
+        (
+            closed.rows[0].issuer_cik,
+            closed.rows[0].closed_n,
+            closed.rows[0].closed_value
+        ),
+        (101, 1, 1000.0),
+        "3008 sold nothing that is counted; a renamed class is not a close"
+    );
+    let trimmed = moves(&mut s.client, MoveKind::Trimmed);
+    assert_eq!(
+        (trimmed.rows[0].issuer_cik, trimmed.rows[0].trimmed_n),
+        (101, 1)
+    );
+    let added = moves(&mut s.client, MoveKind::Added);
+    assert_eq!(added.rows.len(), 1, "a split alone is not an addition");
+    let beta = &added.rows[0];
+    assert_eq!(
+        (beta.issuer_cik, beta.added_n, beta.split_adjusted),
+        (102, 1, true)
+    );
+    assert_eq!(beta.added_value, 1000.0);
+    assert_eq!(beta.largest.as_ref().map(|l| l.0), Some(3006));
+
+    // Single positions: only companies five managers reported (not GAMMA).
+    let top = oe_store::position_moves(&mut s.client, &oe_store::MoveFilter::default()).unwrap();
+    assert_eq!(top.rows.len(), 5);
+    assert!(top.rows.iter().all(|r| r.issuer_cik == 104));
+    assert_eq!(top.rows[0].filer_cik, 3005);
+
+    // The list of managers: the latest complete quarter, or a name search.
+    let list =
+        oe_store::manager_list(&mut s.client, None, oe_store::ManagerSort::Value, 50, 0).unwrap();
+    assert_eq!(
+        (list.period.as_deref(), list.total),
+        (Some("2026-06-30"), 8)
+    );
+    assert!(list
+        .rows
+        .windows(2)
+        .all(|w| w[0].value_usd >= w[1].value_usd));
+    let found = oe_store::manager_list(
+        &mut s.client,
+        Some("manager 3008"),
+        oe_store::ManagerSort::Name,
+        50,
+        0,
+    )
+    .unwrap();
+    assert_eq!(found.total, 1);
+    assert_eq!(found.rows[0].period, "2026-03-31");
+
+    // A later data set restates one report: the incremental rebuild gives what
+    // a full one does.
+    let restated = vec![(
+        3002,
+        "20-NOV-2026",
+        q2,
+        vec![
+            ("ALPHA CORP", "COM", 100, 10),
+            ("BETA CORP", "COM", 200, 10),
+        ],
+    )];
+    load_13f_quarters(
+        &mut s.client,
+        "01nov2026-31jan2027",
+        &restated,
+        &ciks,
+        &[],
+        true,
+    );
+    oe_store::rebuild_positions_for(&mut s.client, &["01nov2026-31jan2027".to_string()]).unwrap();
+    let snapshot = |c: &mut Client| -> Vec<String> {
+        c.query(
+            "SELECT 'c' || (to_jsonb(x) - 'built_at')::text FROM f13_company_move x
+             UNION ALL SELECT 't' || to_jsonb(x)::text FROM f13_top_move x
+             UNION ALL SELECT 's' || to_jsonb(x)::text FROM f13_split x
+             UNION ALL SELECT 'p' || (to_jsonb(x) - 'built_at')::text FROM f13_move_period x
+             UNION ALL SELECT 'm' || to_jsonb(x)::text FROM f13_manager_quarter x
+             ORDER BY 1",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect()
+    };
+    let incremental = snapshot(&mut s.client);
+    let new = moves(&mut s.client, MoveKind::New);
+    assert_eq!(
+        new.rows
+            .iter()
+            .map(|r| (r.issuer_cik, r.new_n))
+            .collect::<Vec<_>>(),
+        [(104, 4), (103, 1)]
+    );
+    oe_store::build_moves(&mut s.client).unwrap();
+    assert_eq!(snapshot(&mut s.client), incremental);
     s.finish();
 }

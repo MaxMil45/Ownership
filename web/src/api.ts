@@ -521,8 +521,12 @@ export const getInsiderTrades = (f: InsiderTradeFilter, signal?: AbortSignal) =>
   request<InsiderTradesResponse>(`/insider-trades${eventsQuery(f)}`, { signal });
 
 /** Downloads the CSV for these filters (at most 10,000 rows) through the same sign-in as every other call. */
-export async function downloadInsiderCsv(f: InsiderTradeFilter): Promise<void> {
-  const { url, headers } = endpoint(`/insider-trades.csv${eventsQuery({ ...f, limit: undefined, offset: undefined })}`, {});
+export const downloadInsiderCsv = (f: InsiderTradeFilter): Promise<void> =>
+  downloadCsv(`/insider-trades.csv${eventsQuery({ ...f, limit: undefined, offset: undefined })}`, "insider-trades.csv");
+
+/** Fetches a CSV of the API with the sign-in of every other call and hands it to the browser to save. */
+async function downloadCsv(path: string, filename: string): Promise<void> {
+  const { url, headers } = endpoint(path, {});
   let res: Response;
   try {
     res = await fetch(url, { headers, credentials: "same-origin" });
@@ -543,12 +547,163 @@ export async function downloadInsiderCsv(f: InsiderTradeFilter): Promise<void> {
   const href = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = href;
-  a.download = "insider-trades.csv";
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
+
+// ---- the Funds pages (13F managers) -----------------------------------------
+
+export interface ManagerRow {
+  cik: number;
+  name: string;
+  period: string;
+  positions: number;
+  value_usd: number;
+  quarters: number;
+}
+
+export interface ManagersResponse {
+  period: string | null;
+  total: number;
+  managers: ManagerRow[];
+}
+
+export interface ManagersFilter {
+  q?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const getManagers = (f: ManagersFilter, signal?: AbortSignal) =>
+  request<ManagersResponse>(`/holdings/managers${eventsQuery(f)}`, { signal });
+
+export type MoveKind = "new" | "added" | "trimmed" | "closed" | "unchanged" | "not_comparable";
+
+export interface CompareRow {
+  issuer_cik: number | null;
+  issuer_name: string;
+  ticker: string | null;
+  class_title: string;
+  class_before: string | null;
+  change: MoveKind;
+  shares_from: number | null;
+  shares_to: number | null;
+  value_from_usd: number | null;
+  value_to_usd: number | null;
+  value_change_usd: number;
+  share_change_pct: number | null;
+  split_factor: number | null;
+  traded_estimate_usd: number | null;
+  matched_by_name: boolean;
+}
+
+export interface Comparison {
+  cik: number;
+  name: string;
+  from: string | null;
+  to: string | null;
+  problem: "one_quarter" | "no_earlier_report" | "no_later_report" | "gap" | null;
+  missing: string[];
+  quarters: { period: string; positions: number; value_usd: number }[];
+  splits_unchecked: string[];
+  other_lines: number;
+  counts: Record<MoveKind, number>;
+  unlinked: { positions: number; value_to_usd: number };
+  total: number;
+  rows: CompareRow[];
+}
+
+export interface CompareFilter {
+  cik: number;
+  from?: string;
+  to?: string;
+  kind?: string;
+  q?: string;
+  sort?: string;
+  order?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const getCompare = (f: CompareFilter, signal?: AbortSignal) =>
+  request<{ compare: Comparison | null }>(`/holdings/compare${eventsQuery(f)}`, { signal });
+
+/** Every row of the comparison (not just the page shown) as a CSV file. */
+export const downloadCompareCsv = (f: CompareFilter): Promise<void> =>
+  downloadCsv(`/holdings/compare.csv${eventsQuery({ ...f, limit: undefined, offset: undefined })}`, "fund-compare.csv");
+
+export interface MoveQuarter {
+  period: string;
+  prev_period: string;
+  managers_both: number;
+  managers_only_now: number;
+  managers_only_prev: number;
+  companies: number;
+  unlinked_positions: number;
+  unlinked_value_usd: number;
+  linked_value_usd: number;
+  suspect_left_out: number;
+  splits: number;
+  matched_by_name: number;
+}
+
+export interface MovesResponse<Row> {
+  quarter: MoveQuarter | null;
+  periods: string[];
+  total: number;
+  rows: Row[];
+}
+
+export interface CompanyMoveRow {
+  issuer_cik: number;
+  issuer_name: string;
+  ticker: string | null;
+  holders_prev: number;
+  holders_now: number;
+  new_managers: number;
+  added_managers: number;
+  trimmed_managers: number;
+  closed_managers: number;
+  new_value_usd: number;
+  added_value_usd: number;
+  trimmed_value_usd: number;
+  closed_value_usd: number;
+  value_usd: number;
+  largest: { cik: number; name: string } | null;
+  split_adjusted: boolean;
+}
+
+export interface PositionMoveRow {
+  cik: number;
+  manager: string;
+  issuer_cik: number;
+  issuer_name: string;
+  ticker: string | null;
+  value_prev_usd: number;
+  value_now_usd: number;
+  amount_usd: number;
+  split_adjusted: boolean;
+}
+
+export interface MovesFilter {
+  period?: string;
+  kind?: string;
+  by?: string;
+  min_managers?: string;
+  min_value?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const getCompanyMoves = (f: MovesFilter, signal?: AbortSignal) =>
+  request<MovesResponse<CompanyMoveRow>>(`/holdings/moves${eventsQuery(f)}`, { signal });
+
+export const getPositionMoves = (f: MovesFilter, signal?: AbortSignal) =>
+  request<MovesResponse<PositionMoveRow>>(`/holdings/moves/positions${eventsQuery(f)}`, { signal });
 
 export const getEvents = (f: EventFilter, signal?: AbortSignal) =>
   request<EventsResponse>(`/events${eventsQuery(f)}`, { signal });

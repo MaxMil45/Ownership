@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getSources, getStatus, loadSettings, SERVED } from "./api";
 import { summarize } from "./healthText";
 import { Company } from "./pages/Company";
+import { FundCompare } from "./pages/FundCompare";
+import { FundMoves } from "./pages/FundMoves";
+import { Funds } from "./pages/Funds";
 import { Fund } from "./pages/Fund";
 import { Congress } from "./pages/Congress";
 import { DataHealth } from "./pages/DataHealth";
@@ -29,7 +32,8 @@ const NAV: { path: string; label: string; also?: string[] }[] = [
   { path: "/", label: "Home" },
   { path: "/events", label: "Screener" },
   { path: "/insiders", label: "Insider trades" },
-  { path: "/company", label: "Companies", also: ["/fund", "/filing"] },
+  { path: "/company", label: "Companies", also: ["/filing"] },
+  { path: "/funds", label: "Funds", also: ["/funds/compare", "/funds/moves", "/fund"] },
   { path: "/network", label: "Network" },
   { path: "/congress", label: "Congress" },
   { path: "/lab", label: "Lab" },
@@ -78,6 +82,24 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     intro:
       "Who sits on whose board, who holds what, and who files together, one or two hops out, plus companies that share directors or officers. Every connection comes from a public SEC or House filing and links to it; people are joined only through the registry.",
     terms: ["interlock", "form4", "13f", "13d", "formd", "ptr"],
+  },
+  "/funds": {
+    title: "Funds",
+    intro:
+      "Investment managers that file Form 13F, by name or by size, and the mutual funds and ETFs that report their holdings. Facts from the filings, not advice.",
+    terms: ["13f", "fund", "nport"],
+  },
+  "/funds/compare": {
+    title: "Compare quarters",
+    intro:
+      "One manager's stock holdings at two quarter ends side by side: what is new, closed, added to, trimmed or unchanged, as the 13F reports state it.",
+    terms: ["13f", "position_change"],
+  },
+  "/funds/moves": {
+    title: "Moves across managers",
+    intro:
+      "For one quarter against the one before: the companies the most 13F managers newly reported, added to, trimmed or closed. Counts and dollars from filings, not picks.",
+    terms: ["13f", "position_change"],
   },
   "/fund": {
     title: "Fund",
@@ -253,6 +275,9 @@ export function App() {
         {path === "/insiders" && <InsiderTrades route={route} />}
         {path === "/company" && <Company route={route} />}
         {path === "/network" && <Network route={route} />}
+        {path === "/funds" && <Funds route={route} />}
+        {path === "/funds/compare" && <FundCompare route={route} />}
+        {path === "/funds/moves" && <FundMoves route={route} />}
         {path === "/fund" && <Fund route={route} />}
         {path === "/congress" && <Congress route={route} />}
         {path === "/lookup" && <Lookup route={route} />}

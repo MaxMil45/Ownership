@@ -170,6 +170,11 @@ USAGE:
         preferred, in shares), linked to companies like 13F holdings; the newest 8 quarters by
         default. --relink loads data sets already loaded again from the kept zips.
 
+    oe f13-moves
+        Compare every complete 13F quarter with the one before, from the positions already loaded:
+        what managers opened, added to, trimmed and closed (the Funds pages). `oe bulk-13f` does
+        this itself; run it once after upgrading. About 16 minutes for 2019 to 2026.
+
     oe f13-members [--dir data/13f] [--since YEAR] [--redo]
         Whose accounts each line of a combination report is for (BlackRock's report names its
         included managers and says which one each line belongs to), from the kept 13F zips, so
@@ -637,6 +642,8 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("f13-members") => bulk13f::f13_members(&args[1..]),
         #[cfg(feature = "db")]
+        Some("f13-moves") => bulk13f::f13_moves(&args[1..]),
+        #[cfg(feature = "db")]
         Some("registry-build") => registrycmd::registry_build(&args[1..]),
         #[cfg(feature = "db")]
         Some("gate3-check") => gate3cmd::gate3_check(&args[1..]),
@@ -698,6 +705,7 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("company-directory")
         | Some("f13-families")
         | Some("f13-members")
+        | Some("f13-moves")
         | Some("registry-build")
         | Some("gate3-check")
         | Some("registry-sample")

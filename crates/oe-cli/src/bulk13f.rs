@@ -161,6 +161,10 @@ fn rebuild(c: &mut oe_store::Client, touched: &[String], full: bool) -> Result<(
         b.rescaled,
         b.suspect
     );
+    println!(
+        "compared {} quarter(s) with the one before for the Funds pages",
+        b.compared_quarters
+    );
     Ok(())
 }
 
@@ -448,6 +452,30 @@ pub fn f13_members(argv: &[String]) -> Result<(), String> {
         "{} data set(s) read, {rows} line part(s); the other {} skipped",
         read,
         sets.len() - read
+    );
+    Ok(())
+}
+
+/// `oe f13-moves`: compares every complete 13F quarter with the one before
+/// again from the positions already loaded, for the Funds pages. `oe bulk-13f`
+/// does this itself; this fills the tables after upgrading without loading
+/// anything again. Safe to repeat.
+pub fn f13_moves(argv: &[String]) -> Result<(), String> {
+    if let Some(a) = argv.first() {
+        return Err(format!("unexpected argument {a:?}"));
+    }
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL is not set (see `oe db-status`)".to_string())?;
+    let mut client = oe_store::connect(&url).map_err(|e| e.to_string())?;
+    let t = std::time::Instant::now();
+    let r = oe_store::build_moves(&mut client).map_err(|e| e.to_string())?;
+    println!(
+        "{} manager-quarter(s); {} quarter(s) compared with the one before, {} company row(s), {} share split(s) read ({:.0} s)",
+        r.manager_quarters,
+        r.quarters,
+        r.companies,
+        r.splits,
+        t.elapsed().as_secs_f64()
     );
     Ok(())
 }

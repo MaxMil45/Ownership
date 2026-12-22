@@ -198,6 +198,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0046_washington",
         include_str!("../../../migrations/0046_washington.sql"),
     ),
+    (
+        "0047_fund_moves",
+        include_str!("../../../migrations/0047_fund_moves.sql"),
+    ),
 ];
 
 #[derive(Debug)]

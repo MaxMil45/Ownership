@@ -1,6 +1,10 @@
 //! API route handlers and database worker state.
 
 use super::auth::{app_link, Config};
+use super::fundsjson::{
+    company_moves_json, compare_json, compare_query, managers_json, managers_query, moves_query,
+    position_moves_json,
+};
 use super::http::{is_date, query_params, Request, Response};
 use super::json::*;
 use super::{CACHE_FOR, LOOKUP_LIMIT, MAX_CACHE_BYTES, MAX_CACHE_ENTRIES, MAX_NAME};
@@ -243,6 +247,11 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/holdings/profile"),
     ("GET", "/v1/holdings/family"),
     ("GET", "/v1/holdings/changes"),
+    ("GET", "/v1/holdings/managers"),
+    ("GET", "/v1/holdings/compare"),
+    ("GET", "/v1/holdings/compare.csv"),
+    ("GET", "/v1/holdings/moves"),
+    ("GET", "/v1/holdings/moves/positions"),
     ("GET", "/v1/holders"),
     ("GET", "/v1/network"),
     ("GET", "/v1/network/interlocks"),
@@ -453,6 +462,11 @@ impl Worker {
             ("GET", "/v1/funds/series") => self.funds_series(req),
             ("GET", "/v1/funds/search") => self.funds_search(req),
             ("GET", "/v1/holdings/changes") => self.holdings_changes(req),
+            ("GET", "/v1/holdings/managers") => self.holdings_managers(req),
+            ("GET", "/v1/holdings/compare") => self.holdings_compare(req),
+            ("GET", "/v1/holdings/compare.csv") => self.holdings_compare_csv(req),
+            ("GET", "/v1/holdings/moves") => self.holdings_moves(req),
+            ("GET", "/v1/holdings/moves/positions") => self.holdings_move_positions(req),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
             ("GET", "/v1/officials/rankings") => self.officials_rankings(req),
@@ -1178,6 +1192,102 @@ impl Worker {
                 Some(h) => Ok(company_holders_json(&h)),
                 None => Ok("{\"holders\":null}".into()),
             }
+        })
+    }
+
+    /// The 13F managers, largest first, or those a name search finds.
+    fn holdings_managers(&mut self, req: &Request) -> Response {
+        let f = match managers_query(&req.query) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("managers:{}", req.query);
+        self.cached(&key, |client| {
+            oe_store::manager_list(client, f.text.as_deref(), f.sort, f.limit, f.offset)
+                .map(|l| managers_json(&l))
+        })
+    }
+
+    /// One manager's two quarters side by side.
+    fn holdings_compare(&mut self, req: &Request) -> Response {
+        let f = match compare_query(&req.query, false) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("compare:{}", req.query);
+        self.cached(&key, |client| {
+            let Some(c) =
+                oe_store::manager_compare(client, f.cik, f.from.as_deref(), f.to.as_deref())?
+            else {
+                return Ok("{\"compare\":null}".into());
+            };
+            let found = oe_store::select_rows(&c.rows, &f.view);
+            let mut page: Vec<oe_store::CompareRow> = found
+                .iter()
+                .skip(f.offset)
+                .take(f.limit)
+                .map(|r| (*r).clone())
+                .collect();
+            oe_store::add_tickers(client, &mut page)?;
+            Ok(compare_json(&c, found.len(), &page))
+        })
+    }
+
+    fn holdings_compare_csv(&mut self, req: &Request) -> Response {
+        let f = match compare_query(&req.query, true) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let found = oe_store::manager_compare(client, f.cik, f.from.as_deref(), f.to.as_deref())
+            .and_then(|c| match c {
+                Some(mut c) if c.problem.is_none() => {
+                    oe_store::add_tickers(client, &mut c.rows)?;
+                    Ok(Some(c))
+                }
+                _ => Ok(None),
+            });
+        match found {
+            Ok(Some(c)) => Response {
+                status: 200,
+                content_type: "text/csv; charset=utf-8",
+                body: oe_store::compare_csv(&c, &oe_store::select_rows(&c.rows, &f.view))
+                    .into_bytes(),
+                headers: Vec::new(),
+            }
+            .with(
+                "Content-Disposition",
+                "attachment; filename=\"fund-compare.csv\"".to_string(),
+            ),
+            Ok(None) => Response::error(404, "these two quarters cannot be compared"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// Companies by how many managers opened, added, trimmed or closed them.
+    fn holdings_moves(&mut self, req: &Request) -> Response {
+        let f = match moves_query(&req.query, false) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("moves:{}", req.query);
+        self.cached(&key, |client| {
+            oe_store::company_moves(client, &f).map(|p| company_moves_json(&p))
+        })
+    }
+
+    /// The largest single new positions and additions.
+    fn holdings_move_positions(&mut self, req: &Request) -> Response {
+        let f = match moves_query(&req.query, true) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("move-positions:{}", req.query);
+        self.cached(&key, |client| {
+            oe_store::position_moves(client, &f).map(|p| position_moves_json(&p))
         })
     }
 

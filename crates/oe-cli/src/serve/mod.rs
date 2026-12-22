@@ -60,6 +60,7 @@ const LOOKUP_LIMIT: usize = 10;
 mod api_docs_tests;
 pub(crate) mod auth;
 pub(crate) mod contextjson;
+pub(crate) mod fundsjson;
 pub(crate) mod handlers;
 pub(crate) mod http;
 pub(crate) mod json;

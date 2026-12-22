@@ -350,6 +350,15 @@ Shares only (options and bonds are left out) and without share counts marked as 
 
 API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` (both take `period=YYYY-MM-DD` and `limit`), `GET /v1/holdings/periods`.
 
+**The Funds pages.** The app's Funds page finds a manager by name (or lists the largest), compares any two of their loaded quarters (new, closed, added, trimmed, unchanged; CSV) and ranks, for one quarter against the one before, the companies the most managers newly reported, added to, trimmed or closed, and the largest single new positions and additions. The lists count only managers that filed both quarters, only quarters most managers have filed, stock only; securities linked to no company are counted apart, and a share split is allowed for only where it shows plainly in at least five managers' reports. The figures are kept in tables that `bulk-13f` rebuilds with the positions. Every quarter a new data set adds filings to is compared again, and late filings reach far back, so loading one can take up to the full fill time longer. **For data loaded before this version, fill them once:**
+
+```powershell
+& $oe db-migrate
+& $oe f13-moves              # no download; reads the loaded positions (about 16 minutes for 27 compared quarters, 2020 to 2026)
+```
+
+API: `GET /v1/holdings/managers`, `/v1/holdings/compare?cik=1067983` (and `compare.csv`), `/v1/holdings/moves`, `/v1/holdings/moves/positions`.
+
 ### Investor registry
 
 ```powershell
