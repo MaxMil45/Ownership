@@ -64,6 +64,10 @@ const SPELLINGS: &[(&str, &str)] = &[
     ("COMPANY", "CO"),
     ("COMPANIES", "COS"),
     ("LIMITED", "LTD"),
+    ("HOLDING", "HOLDINGS"),
+    ("HLDG", "HOLDINGS"),
+    ("HLDGS", "HOLDINGS"),
+    ("GRP", "GROUP"),
 ];
 
 /// A company name's words with only its ending dropped (legal form,
@@ -72,7 +76,7 @@ const SPELLINGS: &[(&str, &str)] = &[
 /// Commerce` do not, nor `NY Sun Works` and `Sunworks`. [`issuer_key`] alone
 /// is made for 13F holdings, where a CUSIP vouches for the name; here the
 /// name is all there is.
-fn strict_words(name: &str, family: bool) -> Vec<String> {
+fn all_words(name: &str) -> Vec<String> {
     let mut name = name.trim_end();
     if let Some(body) = name.strip_suffix('\\') {
         name = body.rfind('\\').map_or(body, |at| &body[..at]);
@@ -112,6 +116,12 @@ fn strict_words(name: &str, family: bool) -> Vec<String> {
     if words.first().is_some_and(|w| w == "THE") {
         words.remove(0);
     }
+    words
+}
+
+/// [`all_words`] with the ending dropped.
+fn strict_words(name: &str, family: bool) -> Vec<String> {
+    let mut words = all_words(name);
     loop {
         if words.ends_with(&["NATIONAL".into(), "ASSOCIATION".into()]) {
             words.truncate(words.len() - 2);
@@ -144,43 +154,77 @@ fn unincorporated(name: &str) -> bool {
         .is_some_and(|w| UNINCORPORATED.contains(&w))
 }
 
-/// A name of one word (`Ceres`, `Circle`) is shared too easily to claim for a
-/// company that is gone: it links only to one the SEC's ticker list has now or
-/// that filed within this many years.
+/// A name of one word (`Ceres`, `Atlas`, `Index`) is shared too easily: it
+/// links only when it is a company's present name and the company is in the
+/// SEC's ticker list or filed within this many years.
 pub const ONE_WORD_ACTIVE_YEARS: i32 = 3;
+
+/// A company at least this many 13F managers hold is known well enough that a
+/// former name of it, or its name without "Holdings" or "Group", still means
+/// it. For the rest the old names of shell companies (`Tech Scan`) and names
+/// like `Alpha Technology Group` belong to unrelated firms too.
+pub const WIDELY_HELD: i64 = 100;
+
+/// A name last used before this day links nothing: the contract records start
+/// in fiscal year 2008.
+pub const FORMER_NAME_SINCE: &str = "2008-01-01";
 
 /// The company names a record's name is matched against.
 #[derive(Debug, Default, Clone)]
 pub struct NameBook {
     /// The 13F name index: key → company, `None` when ambiguous.
     pub keys: HashMap<String, Option<i64>>,
-    /// Each company's names as [`strict_name`], current and former.
+    /// Each company's names as [`strict_name`], present and former.
     pub names: HashMap<i64, HashSet<String>>,
     /// The same with [`FAMILY`] words kept.
     pub full_names: HashMap<i64, HashSet<String>>,
-    /// Companies still there ([`ONE_WORD_ACTIVE_YEARS`]).
+    /// The present names as written ([`all_words`]), endings kept.
+    pub exact: HashMap<i64, HashSet<String>>,
+    /// The present names alone (both forms).
+    pub present: HashMap<i64, HashSet<String>>,
+    /// Companies in the ticker list or with a recent filing.
     pub active: HashSet<i64>,
+    /// Companies with [`WIDELY_HELD`] managers.
+    pub widely_held: HashSet<i64>,
+}
+
+/// The spellings a company name is known by: as written, and with the first
+/// word moved behind the others, since the SEC writes a company named after a
+/// person surname first (`SCHWAB CHARLES CORP`, `PRICE T ROWE GROUP INC`).
+fn spellings(name: &str, family: bool) -> Vec<String> {
+    let mut words = strict_words(name, family);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let written = words.concat();
+    let end = words
+        .iter()
+        .position(|w| FAMILY.contains(&w.as_str()))
+        .unwrap_or(words.len());
+    if end > 1 {
+        words[..end].rotate_left(1);
+    }
+    vec![written, words.concat()]
 }
 
 impl NameBook {
+    /// A name the company had or has.
     pub fn add_name(&mut self, cik: i64, name: &str) {
         for (family, book) in [(true, &mut self.names), (false, &mut self.full_names)] {
-            let mut words = strict_words(name, family);
-            if words.is_empty() {
-                continue;
-            }
-            let names = book.entry(cik).or_default();
-            names.insert(words.concat());
-            // The SEC writes a company named after a person surname first
-            // (`SCHWAB CHARLES CORP`, `PRICE T ROWE GROUP INC`).
-            let end = words
-                .iter()
-                .position(|w| FAMILY.contains(&w.as_str()))
-                .unwrap_or(words.len());
-            if end > 1 {
-                words[..end].rotate_left(1);
-            }
-            names.insert(words.concat());
+            book.entry(cik).or_default().extend(spellings(name, family));
+        }
+    }
+
+    /// The name the company has now (or had last).
+    pub fn add_present(&mut self, cik: i64, name: &str) {
+        self.add_name(cik, name);
+        self.exact
+            .entry(cik)
+            .or_default()
+            .insert(all_words(name).concat());
+        for family in [true, false] {
+            let names = self.present.entry(cik).or_default();
+            names.extend(spellings(name, family));
         }
     }
 }
@@ -192,20 +236,42 @@ pub fn name_book(client: &mut Client) -> Result<NameBook, StoreError> {
         ..NameBook::default()
     };
     for row in client.query(
-        "SELECT DISTINCT issuer_cik, issuer_name FROM ownership_issuer
-         UNION SELECT cik, name FROM sec_company
-         UNION SELECT cik, name FROM issuer_alias",
-        &[],
+        "SELECT i.issuer_cik, i.issuer_name
+           FROM ownership_issuer i JOIN filing f USING (accession)
+          WHERE f.accepted_at >= $1::text::date
+         UNION SELECT cik, name FROM issuer_alias
+          WHERE to_on IS NULL OR to_on >= $1::text::date",
+        &[&FORMER_NAME_SINCE],
     )? {
         book.add_name(row.get(0), row.get(1));
     }
+    // The ticker list's name, and the one on the latest ownership filing.
     for row in client.query(
-        "SELECT cik FROM sec_company
-         UNION SELECT i.issuer_cik FROM ownership_issuer i JOIN filing f USING (accession)
-          WHERE f.accepted_at >= now() - make_interval(years => $1)",
+        "SELECT cik, name, true FROM sec_company
+         UNION ALL
+         SELECT cik, name, accepted_at >= now() - make_interval(years => $1) FROM (
+             SELECT DISTINCT ON (i.issuer_cik) i.issuer_cik AS cik, i.issuer_name AS name,
+                    f.accepted_at
+               FROM ownership_issuer i JOIN filing f USING (accession)
+              ORDER BY i.issuer_cik, f.accepted_at DESC) latest",
         &[&ONE_WORD_ACTIVE_YEARS],
     )? {
-        book.active.insert(row.get(0));
+        let cik: i64 = row.get(0);
+        book.add_present(cik, row.get(1));
+        if row.get(2) {
+            book.active.insert(cik);
+        }
+    }
+    for row in client.query(
+        "SELECT issuer_cik FROM f13_position
+          WHERE issuer_cik IS NOT NULL AND period = (
+                SELECT period FROM f13_period
+                 WHERE managers * 2 >= (SELECT max(managers) FROM f13_period)
+                 ORDER BY period DESC LIMIT 1)
+          GROUP BY issuer_cik HAVING count(DISTINCT filer_cik) >= $1",
+        &[&WIDELY_HELD],
+    )? {
+        book.widely_held.insert(row.get(0));
     }
     Ok(book)
 }
@@ -220,12 +286,43 @@ pub fn name_link(book: &NameBook, name: &str) -> NameLink {
     }
     match book.keys.get(&key) {
         Some(Some(cik)) => {
-            let family = !unincorporated(name);
+            let widely = book.widely_held.contains(cik);
+            // "Holdings" and "Group" count unless the company is well known,
+            // and always for an unincorporated name.
+            let family = widely && !unincorporated(name);
             let words = strict_words(name, family);
-            if words.len() < 2 && !book.active.contains(cik) {
+            let strict = words.concat();
+            let present = book.present.get(cik).is_some_and(|n| n.contains(&strict));
+            let allowed = match (words.len() < 2, present) {
+                (true, present) => present && book.active.contains(cik),
+                (false, true) => true,
+                (false, false) => widely,
+            };
+            if !allowed {
                 return NameLink::NoMatch;
             }
-            let strict = words.concat();
+            if words.len() < 2 {
+                let written = all_words(name);
+                // `Compass Group PLC` is not `Compass, Inc.`: a "Group" or
+                // "Holdings" the company does not have is another firm.
+                if written.iter().any(|w| FAMILY.contains(&w.as_str()))
+                    && !book
+                        .full_names
+                        .get(cik)
+                        .is_some_and(|n| n.contains(&strict_words(name, false).concat()))
+                {
+                    return NameLink::NoMatch;
+                }
+                // Nor is `Team Corporation` the little known `Team, Inc.`.
+                if !widely
+                    && !book
+                        .exact
+                        .get(cik)
+                        .is_some_and(|n| n.contains(&written.concat()))
+                {
+                    return NameLink::NoMatch;
+                }
+            }
             let names = if family {
                 &book.names
             } else {
@@ -1217,7 +1314,7 @@ mod tests {
         ] {
             book.keys.insert(issuer_key(name), cik);
             if let Some(cik) = cik {
-                book.add_name(cik, name);
+                book.add_present(cik, name);
                 book.active.insert(cik);
             }
         }
@@ -1234,7 +1331,7 @@ mod tests {
         ] {
             let mut book = NameBook::default();
             book.keys.insert(issuer_key(company), Some(7));
-            book.add_name(7, company);
+            book.add_present(7, company);
             book.active.insert(7);
             assert_eq!(issuer_key(company), issuer_key(other), "{other}");
             assert_eq!(name_link(&book, other), NameLink::NoMatch, "{other}");
@@ -1246,12 +1343,53 @@ mod tests {
     fn an_unincorporated_name_keeps_the_family_words() {
         let mut book = NameBook::default();
         book.keys.insert(issuer_key("Zenith Holding Corp"), Some(9));
-        book.add_name(9, "Zenith Holding Corp");
+        book.add_present(9, "Zenith Holding Corp");
         assert_eq!(name_link(&book, "Zenith"), NameLink::NoMatch, "gone");
         book.active.insert(9);
         assert_eq!(name_link(&book, "ZENITH, L.L.C."), NameLink::NoMatch);
         assert_eq!(name_link(&book, "Zenith Holding LLC"), NameLink::Company(9));
+        assert_eq!(
+            name_link(&book, "Zenith"),
+            NameLink::NoMatch,
+            "little known"
+        );
+        book.widely_held.insert(9);
         assert_eq!(name_link(&book, "Zenith"), NameLink::Company(9));
+    }
+
+    #[test]
+    fn a_one_word_name_is_not_claimed_by_a_former_name() {
+        let mut book = NameBook::default();
+        book.keys.insert(issuer_key("Zenith"), Some(4));
+        book.add_name(4, "Zenith Holdings Inc");
+        book.add_present(4, "Example Pharmaceuticals Inc");
+        book.active.insert(4);
+        book.widely_held.insert(4);
+        assert_eq!(name_link(&book, "ZENITH GROUP, LTD."), NameLink::NoMatch);
+    }
+
+    #[test]
+    fn a_former_name_links_only_for_a_widely_held_company() {
+        let mut book = NameBook::default();
+        book.keys.insert(issuer_key("Zenith Example"), Some(4));
+        book.add_name(4, "Zenith Example Inc");
+        book.add_present(4, "Other Name Corp");
+        assert_eq!(name_link(&book, "Zenith Example"), NameLink::NoMatch);
+        book.widely_held.insert(4);
+        assert_eq!(name_link(&book, "Zenith Example"), NameLink::Company(4));
+    }
+
+    #[test]
+    fn a_one_word_name_needs_the_same_ending_or_a_widely_held_company() {
+        let mut book = NameBook::default();
+        book.keys.insert(issuer_key("Zenith Inc"), Some(5));
+        book.add_present(5, "Zenith, Inc.");
+        book.active.insert(5);
+        assert_eq!(name_link(&book, "ZENITH INC"), NameLink::Company(5));
+        assert_eq!(name_link(&book, "Zenith Corporation"), NameLink::NoMatch);
+        book.widely_held.insert(5);
+        assert_eq!(name_link(&book, "Zenith Corporation"), NameLink::Company(5));
+        assert_eq!(name_link(&book, "Zenith Group PLC"), NameLink::NoMatch);
     }
 
     #[test]
@@ -1281,10 +1419,10 @@ mod tests {
         }
         assert_eq!(strict_name("The Co, Inc."), "");
         let mut book = NameBook::default();
-        book.add_name(8, "Group");
-        book.add_name(8, "Holdings Zenith Group");
+        book.add_present(8, "Group");
+        book.add_present(8, "Holdings Zenith Group");
         book.keys.insert(issuer_key("DOE J Q GROUP INC"), Some(8));
-        book.add_name(8, "DOE J Q GROUP INC");
+        book.add_present(8, "DOE J Q GROUP INC");
         assert_eq!(name_link(&book, "J. Q. Doe Group"), NameLink::Company(8));
     }
 
@@ -1300,8 +1438,9 @@ mod tests {
             "Example",
         ] {
             if other == "Example" {
-                // The legal form is not part of the key.
-                assert_eq!(name_link(&i, other), NameLink::Company(1));
+                // One word without the company's ending: another firm may
+                // have it.
+                assert_eq!(name_link(&i, other), NameLink::NoMatch);
             } else {
                 assert_eq!(name_link(&i, other), NameLink::NoMatch, "{other}");
             }
