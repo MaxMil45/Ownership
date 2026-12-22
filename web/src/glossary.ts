@@ -132,6 +132,18 @@ export const GLOSSARY: GlossaryEntry[] = [
       "N-PORT data sets. The same shares also appear in the fund manager's 13F, so the two must never be added.",
   },
   {
+    id: "npx",
+    term: "Form N-PX",
+    group: "filings",
+    short: "A fund's or manager's yearly record of how it voted at shareholder meetings.",
+    long:
+      "Funds report every proxy vote they cast in the twelve months to 30 June; institutional investment managers " +
+      "report only their say-on-pay votes. Filed by 31 August, structured from the 2024 season. Each line states " +
+      "the matter, how many shares voted which way, and whether that was for or against management's " +
+      "recommendation. The category and wording are the filer's own, and two filers may word one matter " +
+      "differently.",
+  },
+  {
     id: "proxy",
     term: "Contested proxy",
     group: "filings",

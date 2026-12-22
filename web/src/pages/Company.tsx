@@ -33,6 +33,7 @@ import { ExternalLink, Loaded, ReceiptLink } from "../ui";
 import { useAsync } from "../useAsync";
 import { WatchButton } from "../WatchButton";
 import { WashingtonCard } from "../WashingtonCard";
+import { CompanyVotesCard } from "../NpxVotes";
 import { useWatchlist } from "../watchlist";
 
 type CompanyTab = "overview" | "insiders" | "holders" | "events" | "all";
@@ -511,6 +512,7 @@ export function Company({ route }: { route: Route }) {
                 <CompanyHolders cik={c.cik} />
                 <CompanyFunds cik={c.cik} />
                 <OwnershipOverTime cik={c.cik} />
+                <CompanyVotesCard cik={c.cik} />
               </>
             )}
 

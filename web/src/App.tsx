@@ -75,7 +75,7 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     title: "Companies",
     intro:
       "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events. Then vs. now replays its insider filings as they stood on any past day.",
-    terms: ["insider", "open_market", "form4", "13f", "ptr", "then_now", "lda", "obligation"],
+    terms: ["insider", "open_market", "form4", "13f", "npx", "ptr", "then_now", "lda", "obligation"],
   },
   "/network": {
     title: "Network & board interlocks",
@@ -103,8 +103,8 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
   },
   "/fund": {
     title: "Fund",
-    intro: "One mutual fund or ETF: the stock it held at its latest Form N-PORT report.",
-    terms: ["nport"],
+    intro: "One mutual fund or ETF: the stock it held at its latest Form N-PORT report, and how it voted.",
+    terms: ["nport", "npx"],
   },
   "/congress": {
     title: "Members of Congress",
