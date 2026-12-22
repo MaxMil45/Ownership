@@ -254,8 +254,17 @@ pub fn bulk_13f(argv: &[String]) -> Result<(), String> {
                 index = Some(oe_store::issuer_name_index(c).map_err(|e| e.to_string())?);
             }
             let idx: &oe_store::IssuerIndex = index.as_ref().expect("built above");
-            let links =
-                oe_store::link_holdings_checked(&read.holdings, &idx.names, &idx.outstanding);
+            let quarters = read
+                .filings
+                .iter()
+                .map(|f| (f.accession.as_str(), f.period))
+                .collect();
+            let links = oe_store::link_holdings_checked(
+                &read.holdings,
+                &idx.names,
+                &idx.outstanding,
+                &quarters,
+            );
             let linked_value: f64 = read
                 .holdings
                 .iter()
