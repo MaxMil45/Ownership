@@ -231,6 +231,21 @@ fn specs() -> Vec<Spec> {
             ),
         },
         Spec {
+            key: "npx",
+            label: "Proxy voting records (Form N-PX)",
+            expect_days: 45,
+            lag: "Filed by 31 August for the meetings of the twelve months to 30 June; \
+                  few arrive at other times.",
+            coverage: "Structured filings from the 2024 season loaded with oe npx; only \
+                       votes on companies matched to the SEC's list. Managers report \
+                       say-on-pay votes only.",
+            sql: format!(
+                "SELECT count(*), min(filed_on)::text, max(filed_on)::text, {}, \
+                 'latest season ' || extract(year FROM max(period))::text FROM npx_filing",
+                utc("max(loaded_at)")
+            ),
+        },
+        Spec {
             key: "house",
             label: "House members' trade reports",
             expect_days: 21,

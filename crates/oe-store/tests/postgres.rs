@@ -109,7 +109,8 @@ fn migrate_is_idempotent() {
             "0044_open_market_index",
             "0045_form_d",
             "0046_washington",
-            "0047_fund_moves"
+            "0047_fund_moves",
+            "0048_npx_votes"
         ]
     );
     assert!(
@@ -7829,5 +7830,297 @@ fn fund_moves_compare_quarters_and_count_across_managers() {
     );
     oe_store::build_moves(&mut s.client).unwrap();
     assert_eq!(snapshot(&mut s.client), incremental);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn proxy_votes_are_summed_and_a_restatement_replaces_its_series() {
+    use oe_bulk::npx::{FilerKind, NpxFiling, Shares, VoteRow, CAT_DIRECTORS, CAT_SAY_ON_PAY};
+    let mut s = Scratch::new("npx");
+    migrate(&mut s.client).unwrap();
+    s.client
+        .batch_execute(
+            "INSERT INTO sec_company (cik, ticker, name)
+             VALUES (3001, 'INVR', 'Invented Robotics Corp');",
+        )
+        .unwrap();
+    let meeting: oe_core::Date = "2026-05-14".parse().unwrap();
+    let row =
+        |name: &str, key: &str, cat: u16, by_holder: bool, series: Option<&str>, x: Shares| {
+            VoteRow {
+                cusip: "000000AA1".into(),
+                issuer_name: name.into(),
+                meeting,
+                wording: key.to_uppercase(),
+                key: key.into(),
+                categories: cat,
+                by_holder: Some(by_holder),
+                series: series.map(str::to_string),
+                shares: x,
+            }
+        };
+    let for_with = |n: f64| Shares {
+        for_: n,
+        with_mgmt: n,
+        ..Shares::default()
+    };
+    let against_against = |n: f64| Shares {
+        against: n,
+        against_mgmt: n,
+        ..Shares::default()
+    };
+    let filing = |acc: &str, form: &str, kind: FilerKind, accepted: &str, rows: Vec<VoteRow>| {
+        let fund = kind == FilerKind::Fund;
+        NpxFiling {
+            accession: acc.into(),
+            form: form.into(),
+            cik: if fund { 1100 } else { 2200 },
+            filer_name: if fund {
+                "Invented Index Trust".into()
+            } else {
+                "Made Up Capital".into()
+            },
+            kind,
+            report_type: None,
+            period: "2026-06-30".parse().unwrap(),
+            filed_on: accepted[..10].parse().unwrap(),
+            accepted: accepted.into(),
+            amendment_type: (form == "N-PX/A").then(|| "RESTATEMENT".to_string()),
+            amendment_no: (form == "N-PX/A").then_some(1),
+            series: if fund {
+                vec![("S000000001".into(), "Invented 500 ETF".into())]
+            } else {
+                Vec::new()
+            },
+            table_rows: rows.len() as u64,
+            rows,
+            bad_rows: 0,
+            mgmt_suspect: false,
+        }
+    };
+    let s1 = Some("S000000001");
+    let mut stranger = row("Unknown Holding", "other", 0, false, s1, for_with(5.0));
+    stranger.cusip = "999999ZZ9".into();
+    let original = filing(
+        "0000000001-26-000001",
+        "N-PX",
+        FilerKind::Fund,
+        "2026-08-20T10:00:00",
+        vec![
+            row(
+                "Invented Robotics Corp",
+                "director",
+                CAT_DIRECTORS,
+                false,
+                s1,
+                for_with(100.0),
+            ),
+            row(
+                "Invented Robotics Corp",
+                "pay",
+                CAT_SAY_ON_PAY,
+                false,
+                s1,
+                against_against(50.0),
+            ),
+            row(
+                "Invented Robotics Corp",
+                "report",
+                0,
+                true,
+                s1,
+                for_with(10.0),
+            ),
+            stranger,
+        ],
+    );
+    let manager = filing(
+        "0000000002-26-000002",
+        "N-PX",
+        FilerKind::Manager,
+        "2026-08-21T10:00:00",
+        vec![
+            row(
+                "Invented Robotics Corp",
+                "pay",
+                CAT_SAY_ON_PAY,
+                false,
+                None,
+                for_with(200.0),
+            ),
+            VoteRow {
+                meeting: "2047-05-14".parse().unwrap(),
+                ..row(
+                    "Invented Robotics Corp",
+                    "mistyped date",
+                    CAT_SAY_ON_PAY,
+                    false,
+                    None,
+                    for_with(1.0),
+                )
+            },
+        ],
+    );
+    let book = oe_store::name_book(&mut s.client).unwrap();
+    let mut names = oe_store::SecurityNames::default();
+    for f in [&original, &manager] {
+        oe_store::count_securities(&mut names, f);
+    }
+    let links = oe_store::link_securities(&names, &book);
+    let first = [original.clone(), manager.clone()];
+    let r = oe_store::load_npx_filings(&mut s.client, &first, &links).unwrap();
+    assert_eq!((r.filings, r.votes, r.unlinked), (2, 5, 1));
+    oe_store::rebuild_npx(&mut s.client).unwrap();
+
+    let v = oe_store::company_votes(&mut s.client, 3001, None, None, 25).unwrap();
+    // The meeting typed as 2047 is kept but is not offered as a season.
+    assert_eq!((v.season, v.seasons.clone()), (Some(2026), vec![2026]));
+    let m = &v.meetings[0];
+    assert_eq!(
+        (m.fund_reports, m.manager_reports, m.matters_total),
+        (1, 1, 3)
+    );
+    let pay = m.matters.iter().find(|x| x.group == "say_on_pay").unwrap();
+    let funds = pay.funds.as_ref().unwrap();
+    assert_eq!(
+        (
+            funds.reports_against_mgmt,
+            funds.against,
+            funds.against_mgmt
+        ),
+        (1, 50.0, 50.0)
+    );
+    // Funds and managers are kept apart.
+    assert_eq!(pay.managers.as_ref().unwrap().for_, 200.0);
+    assert!(m.matters.iter().any(|x| x.group == "shareholder"));
+    let who = oe_store::matter_votes(&mut s.client, pay.matter_no, false, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(who.voters_total, 2);
+    assert_eq!(who.voters[0].filer_cik, 2200, "most shares first");
+    let against = oe_store::matter_votes(&mut s.client, pay.matter_no, true, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(against.voters_total, 1);
+    assert_eq!(
+        against.voters[0].series_name.as_deref(),
+        Some("Invented 500 ETF")
+    );
+    let pay_no = pay.matter_no;
+
+    // A restatement of the series replaces the original's votes.
+    let restated = filing(
+        "0000000001-26-000003",
+        "N-PX/A",
+        FilerKind::Fund,
+        "2026-09-01T10:00:00",
+        vec![row(
+            "Invented Robotics Corp",
+            "pay",
+            CAT_SAY_ON_PAY,
+            false,
+            s1,
+            // A small part against: not a vote against management.
+            Shares {
+                against: 1.0,
+                against_mgmt: 1.0,
+                ..for_with(50.0)
+            },
+        )],
+    );
+    let all = [original, manager, restated];
+    let r = oe_store::load_npx_filings(&mut s.client, &all, &links).unwrap();
+    assert_eq!((r.filings, r.votes), (1, 1), "loaded filings are skipped");
+    let built = oe_store::rebuild_npx(&mut s.client).unwrap();
+    assert_eq!(built.superseded, 1);
+    let v = oe_store::company_votes(&mut s.client, 3001, Some(2026), None, 25).unwrap();
+    let m = &v.meetings[0];
+    assert_eq!((m.fund_reports, m.matters_total), (1, 1));
+    let pay = &m.matters[0];
+    assert_eq!(pay.matter_no, pay_no);
+    let funds = pay.funds.as_ref().unwrap();
+    assert_eq!(
+        (funds.for_, funds.against, funds.reports_against_mgmt),
+        (50.0, 1.0, 0)
+    );
+    let split = oe_store::matter_votes(&mut s.client, pay_no, true, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(split.voters_total, 0);
+
+    let series = oe_store::filer_votes(
+        &mut s.client,
+        &oe_store::VotesOf::Series("S000000001".into()),
+        None,
+        Some(3001),
+        0,
+        25,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (
+            series.season,
+            series.meetings_total,
+            series.matters_total,
+            series.against_mgmt_total
+        ),
+        (2026, 1, 1, 0)
+    );
+    assert_eq!(series.meetings[0].ticker.as_deref(), None);
+    assert_eq!(series.company.len(), 1);
+    assert_eq!(series.filings.len(), 1, "the replaced report is not listed");
+    let by_cik = oe_store::filer_votes(
+        &mut s.client,
+        &oe_store::VotesOf::Filer(2200),
+        Some(2026),
+        None,
+        0,
+        25,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((by_cik.kind.as_str(), by_cik.matters_total), ("manager", 1));
+    assert!(oe_store::filer_votes(
+        &mut s.client,
+        &oe_store::VotesOf::Filer(9),
+        None,
+        None,
+        0,
+        25
+    )
+    .unwrap()
+    .is_none());
+    let c = oe_store::npx_coverage(&mut s.client).unwrap();
+    assert_eq!(
+        (c[0].season, c[0].fund_reports, c[0].manager_reports),
+        (2026, 2, 1)
+    );
+    assert_eq!(oe_store::npx_loaded(&mut s.client).unwrap().len(), 3);
+    oe_store::clear_npx(&mut s.client).unwrap();
+    assert!(oe_store::npx_loaded(&mut s.client).unwrap().is_empty());
+    // A series id of all zeros must not collide with the filer's own line.
+    let row = VoteRow {
+        cusip: "000000AA1".into(),
+        issuer_name: "Invented Robotics Corp".into(),
+        meeting,
+        wording: "DIRECTOR".into(),
+        key: "director".into(),
+        categories: CAT_DIRECTORS,
+        by_holder: None,
+        series: Some("S000000000".into()),
+        shares: Shares {
+            for_: 1.0,
+            ..Shares::default()
+        },
+    };
+    let mut zero = all[0].clone();
+    zero.rows = vec![row];
+    oe_store::load_npx_filings(&mut s.client, &[zero], &links).unwrap();
+    assert_eq!(
+        oe_store::rebuild_npx(&mut s.client).unwrap().matters_summed,
+        1
+    );
     s.finish();
 }

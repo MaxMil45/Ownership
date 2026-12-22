@@ -18,6 +18,7 @@ pub mod f13;
 pub mod form_d;
 pub mod gzip;
 pub mod nport;
+pub mod npx;
 pub mod zip;
 
 use oe_core::{

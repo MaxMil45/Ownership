@@ -120,7 +120,7 @@ fn all_words(name: &str) -> Vec<String> {
 }
 
 /// [`all_words`] with the ending dropped.
-fn strict_words(name: &str, family: bool) -> Vec<String> {
+pub(crate) fn strict_words(name: &str, family: bool) -> Vec<String> {
     let mut words = all_words(name);
     loop {
         if words.ends_with(&["NATIONAL".into(), "ASSOCIATION".into()]) {
