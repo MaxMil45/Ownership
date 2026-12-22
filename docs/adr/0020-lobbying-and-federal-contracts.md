@@ -90,3 +90,68 @@ quarterly totals compared with the sites' own pages.
   with the maintainer's name and email.
 - The first lobbying sweep is a long job (about 5 hours for a year without a key, 40 minutes with one): run by the
   maintainer in their own window.
+
+## Addendum (2026-12-22): after the first real runs
+
+### Where the build differs from the decisions
+
+- **Linking is stricter than decision 6.** The 13F key alone was not safe: with no CUSIP behind it, it
+  joined `Commerce Bank` to Bank of Commerce Holdings, `NY Sun Works` to Sunworks, `Compass Group PLC` to
+  Compass, Inc., `The Index Group` to a former name of DXP and `American Construction Co.` to General Steel. The
+  key still finds the candidate, and now one of the company's names must also agree word for word, with only
+  endings dropped (legal form; `Holdings` and `Group` for a widely held company with a corporate form) and the SEC's
+  surname-first order accepted. Then: a **former name** counts only if used since 2008 and only for a company with
+  100 or more 13F holders; a **one-word name** must be a present name of a company listed or filing within 3
+  years, must not carry a `Holdings`/`Group` the company lacks, and, below 100 holders, must have the same
+  ending. The rules are in `oe_store::washington` with unit tests. The holder count and the recent-filing window
+  read the database at link time, so links can change between runs; they are derived rows.
+  The rule names stay `@1` (nothing was released).
+- Contract figures are fetched six recipients at a time under the same 2 requests a second (one at a time
+  would have taken hours: an uncached query takes 20 to 30 s on the service).
+- The recipient list is cached page by page under `data/contracts/list/`.
+- Flags added: `lda-reports --since, --refresh, --if-swept, --dir`; `federal-contracts --max-age-days,
+  --refresh, --dir`.
+
+### Measurement
+
+| | Requests | Time | Rows |
+| --- | --- | --- | --- |
+| LDA, 2026 third quarter, anonymous | about 1,100 | 78 min | 27,516 reports (the service's count), 50,766 activities |
+| Contract recipient list | about 186 | 20 min | 185,509 listed (service: 185,510); 84,697 of level `P`/`R` |
+| Contract figures | 2 per recipient | 45 min for 1,597 | 1,728 fetched; 27,640 recipient-years and 6,323 agency rows kept |
+
+After the final rules: **1,895** client names link to **1,291** companies (13 names ambiguous) of 20,737
+client names; **1,382** recipients (1,380 `P`, 2 `R`) to **1,119** companies (14 ambiguous). The first, key-only
+rule had linked 2,080 names and 1,728 recipients.
+
+**The 100 largest lobbying clients** (that quarter): 35 linked, 28% of their money. Most of the rest are trade
+associations, non-profits and private firms, which have no company page. About 22 are a listed company or
+a foreign parent under another form and are missed by design: `... and various subsidiaries` (Meta,
+Verizon), service subsidiaries (Amazon.com Services, Google Client Services, AT&T Services, Johnson &
+Johnson Services), bracketed or former names (CVS Health, Cigna, UPS), US arms of foreign groups (Genentech,
+Novo Nordisk, Toyota, GSK, Bayer).
+
+**The 100 largest contract recipients** (levels `P`/`R`, by the last 12 months): 37 linked, 64% of their
+money. Unlinked: private companies, universities and laboratory operators, joint ventures, and subsidiaries
+under their own name (Electric Boat of General Dynamics, Optum of UnitedHealth, Humana Government Business).
+
+**Hand checks.** Each tightening came from wrong links found in samples. On the final rules, fresh samples of
+20 random lobbying links, 20 random contract links, 40 links to companies under 100 holders and the 40
+largest contract recipients showed no wrong link. This is a check by the implementer, not an independent
+one, and a sample: a namesake with the same full name and ending cannot be told apart by name.
+Known misses from the strictness: subsidiaries written `LLC` under a `Holdings` company (JPMorgan Chase
+Holdings, LPL Financial), one-word names of companies that are gone (DirecTV, LinkedIn), and short forms
+of small companies (`DroneShield LLC`).
+
+**Totals against the sites.** Lobbying, 2026 third quarter, from a separate query of lda.gov by client name
+(own expenses / outside firms' income): Lockheed Martin 4,090,000 / 480,000 (13 firms), Microsoft 2,440,000 /
+920,000 (19), Boeing 2,700,000 / 510,000 (11): all equal to the app. Contracts, fiscal 2024 and 2025 against the
+site's recipient profile (which also counts grants and other awards): Microsoft 1.000 and 1.000, Boeing 0.999
+and 0.998, Lockheed Martin 0.985 and 0.995.
+
+`GET /v1/company/washington` on the full database: 27 to 53 ms the first time, about 1 ms cached.
+
+### Not done
+
+Only one quarter of lobbying is loaded (the maintainer runs the rest, `docs/how-to-run.md`). No subsidiary
+map, so lobbying under a subsidiary's name is missed. No individual awards.

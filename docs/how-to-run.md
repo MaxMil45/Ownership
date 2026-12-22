@@ -278,7 +278,7 @@ Downloads the SEC's Form D data sets into `data\form_d\` (once each) and loads e
 
 The company page card "Washington: lobbying and federal contracts" shows two separate public records (ADR 0020). Nothing links either to a trade.
 
-**Lobbying reports** (Lobbying Disclosure Act, `https://lda.gov/api/v1/`). Each quarter is about 27,000 reports, about 1,100 requests: about 75 minutes without a key, about 10 minutes with one. A free key (120 requests a minute instead of 15) is registered at lda.gov; you set it yourself:
+**Lobbying reports** (Lobbying Disclosure Act, `https://lda.gov/api/v1/`). Each quarter is about 27,000 reports, about 1,100 requests: about 80 minutes without a key (78 measured), about 10 minutes with one (a year is four of these). A free key (120 requests a minute instead of 15) is registered at lda.gov; you set it yourself:
 
 ```powershell
 $env:OE_LDA_API_KEY = "<your key>"     # optional; never printed, never part of a URL
@@ -303,7 +303,7 @@ After a first sweep, `& $oe lda-reports` (no range) reads what was posted since 
 & $oe federal-contracts --offline       # load again from data\contracts\
 ```
 
-It reads the list of about 186,000 contract recipients (saved for 30 days, without DUNS numbers), matches parents and stand-alone recipients to companies by exact name, then reads each match's obligations by fiscal year (contract awards only) and top agencies. Figures are dated by the day fetched; the service revises them, so they are never used in a study, a model or the Lab. `scripts\update.ps1` runs it at most once every 30 days.
+A full run takes about an hour (20 minutes for the recipient list, 45 for the figures of about 1,400 companies' recipients, measured 2026-12-22); a stopped run goes on from what it saved. It reads the list of about 186,000 contract recipients (saved for 30 days, without DUNS numbers), matches parents and stand-alone recipients to companies by name (strict rules, ADR 0020), then reads each match's obligations by fiscal year (contract awards only) and top agencies. Figures are dated by the day fetched; the service revises them, so they are never used in a study, a model or the Lab. `scripts\update.ps1` runs it at most once every 30 days.
 
 Both send the plain product User-Agent, never your name and email (those are for the SEC only).
 
