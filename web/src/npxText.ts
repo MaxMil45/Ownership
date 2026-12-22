@@ -30,10 +30,6 @@ export const forShare = (t: Shares): number | null => share(t.for, votedShares(t
 export const againstShare = (t: Shares): number | null => share(t.against + t.withhold, votedShares(t));
 
 /**
- * The part of the shares that went against management's recommendation, over
- * the shares where the filing said which way that was.
- */
-/**
  * How one report's vote stood to management's recommendation. A report can
  * split its shares (some fund families let investors choose), so only a
  * majority is called "against management".
@@ -43,6 +39,10 @@ export function managementLabel(r: { with_mgmt: number; against_mgmt: number }):
   return r.against_mgmt > r.with_mgmt ? "against management" : "partly against management";
 }
 
+/**
+ * The part of the shares that went against management's recommendation, over
+ * the shares where the filing said which way that was.
+ */
 export const againstManagement = (t: Pick<VoteTally, "with_mgmt" | "against_mgmt">): number | null =>
   share(t.against_mgmt, t.with_mgmt + t.against_mgmt);
 
