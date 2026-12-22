@@ -107,7 +107,8 @@ fn migrate_is_idempotent() {
             "0042_lab",
             "0043_price_raw_close_index",
             "0044_open_market_index",
-            "0045_form_d"
+            "0045_form_d",
+            "0046_washington"
         ]
     );
     assert!(
@@ -7216,5 +7217,290 @@ fn house_rankings_count_repeats_once_and_use_the_latest_committee_snapshot() {
     assert_eq!(mine.committees.len(), 1, "January's seat is not shown");
     assert_eq!(mine.committees[0].seat.title.as_deref(), Some("Chair"));
     assert_eq!(mine.committees[0].subcommittees[0].id, "HSAG03");
+    s.finish();
+}
+
+// ---------------------------------------------------------------------------
+// Lobbying reports and federal contracts (ADR 0020). All names are invented.
+
+fn lda(
+    uuid: &str,
+    filing_type: &str,
+    posted: &str,
+    registrant: (i64, &str),
+    client: (i64, &str),
+    income: Option<f64>,
+    expenses: Option<f64>,
+) -> oe_edgar::lda::Report {
+    oe_edgar::lda::Report {
+        uuid: uuid.into(),
+        filing_type: filing_type.into(),
+        year: 2026,
+        period: "first_quarter".into(),
+        posted_at: posted.into(),
+        client_id: client.0,
+        client_name: client.1.into(),
+        registrant_id: registrant.0,
+        registrant_name: registrant.1.into(),
+        income,
+        expenses,
+        lobbyists: 2,
+        covered_positions: 1,
+        document_url: format!("https://lda.gov/filings/public/filing/{uuid}/print/"),
+        activities: vec![oe_edgar::lda::Activity {
+            issue_code: "TAX".into(),
+            issue_name: "Taxation".into(),
+            description: "An invented matter".into(),
+            government_entities: vec!["SENATE".into()],
+        }],
+    }
+}
+
+fn sweep(client: &mut Client, kept: u64) {
+    oe_store::log_sweep(
+        client,
+        &oe_store::Sweep {
+            period: Some((2026, "first_quarter".into())),
+            since: None,
+            started_at: 1_780_000_000,
+            expected: kept,
+            kept,
+        },
+    )
+    .unwrap();
+}
+
+fn invented_companies(client: &mut Client) {
+    client
+        .batch_execute(
+            "INSERT INTO sec_company (cik, ticker, name) VALUES
+                 (101, 'EXM', 'Example Widgets Inc'),
+                 (201, 'TWA', 'Twin Industries Inc'),
+                 (202, 'TWB', 'Twin Industries Corp')",
+        )
+        .unwrap();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn lobbying_amendments_supersede_by_posting_time_and_outside_firms_are_not_added() {
+    let mut s = Scratch::new("washington_lda");
+    migrate(&mut s.client).unwrap();
+    invented_companies(&mut s.client);
+    let own = (1, "Example Widgets Inc");
+    let us = (10, "EXAMPLE WIDGETS, INC.");
+    let reports = [
+        lda(
+            "own-1",
+            "Q1",
+            "2026-04-10T10:00:00-04:00",
+            own,
+            us,
+            None,
+            Some(100_000.0),
+        ),
+        lda(
+            "firm-1",
+            "Q1",
+            "2026-04-15T10:00:00-04:00",
+            (2, "Firm A"),
+            (11, "Example Widgets Inc"),
+            Some(20_000.0),
+            None,
+        ),
+        // Under $5,000 or none reported: no amount, not zero.
+        lda(
+            "firm-2",
+            "Q1",
+            "2026-04-16T10:00:00-04:00",
+            (3, "Firm B"),
+            (12, "Example Widgets Inc"),
+            None,
+            None,
+        ),
+        // A later amendment of the company's own report: the current one.
+        lda(
+            "own-2",
+            "1A",
+            "2026-05-20T23:30:00-04:00",
+            own,
+            us,
+            None,
+            Some(150_000.0),
+        ),
+        // A registration never supersedes a report.
+        lda(
+            "reg-1",
+            "RR",
+            "2026-06-01T10:00:00-04:00",
+            (2, "Firm A"),
+            (11, "Example Widgets Inc"),
+            None,
+            None,
+        ),
+        // Two companies have this name: not linked.
+        lda(
+            "twin",
+            "Q1",
+            "2026-04-10T10:00:00-04:00",
+            (4, "Firm C"),
+            (13, "Twin Industries"),
+            Some(9_999.0),
+            None,
+        ),
+    ];
+    let first = oe_store::load_reports(&mut s.client, &reports).unwrap();
+    assert_eq!((first.new, first.known), (6, 0));
+    let again = oe_store::load_reports(&mut s.client, &reports).unwrap();
+    assert_eq!(
+        (again.new, again.known),
+        (0, 6),
+        "a repeat load writes nothing"
+    );
+    sweep(&mut s.client, 6);
+    let links = oe_store::link_clients(&mut s.client).unwrap();
+    assert_eq!((links.names, links.linked, links.ambiguous), (3, 2, 1));
+    assert!(links.changed);
+    assert!(!oe_store::link_clients(&mut s.client).unwrap().changed);
+
+    let now = oe_store::company_washington(&mut s.client, 101, None).unwrap();
+    let q = &now.lobbying.quarters[0];
+    assert_eq!(
+        (q.own, q.firms, q.total, q.basis),
+        (
+            Some(150_000.0),
+            Some(20_000.0),
+            Some(150_000.0),
+            oe_store::Basis::Own
+        )
+    );
+    assert_eq!(
+        (q.own_reports, q.firm_reports, q.reports_without_amount),
+        (1, 2, 1)
+    );
+    assert_eq!(now.lobbying.reports_total, 3);
+    assert_eq!(now.lobbying.firms.len(), 2);
+    assert!(now
+        .lobbying
+        .firms
+        .iter()
+        .any(|f| f.name == "Firm B" && f.income.is_none()));
+    assert_eq!(now.lobbying.latest[0].uuid, "own-2");
+    assert_eq!(now.lobbying.issues[0].reports, 3);
+    // Contracts were never loaded.
+    assert!(!now.contracts.unwrap().loaded);
+
+    // As known on 20 April: the amendment (posted 20 May) does not exist yet.
+    let then = oe_store::company_washington(&mut s.client, 101, Some("2026-04-20")).unwrap();
+    assert_eq!(then.lobbying.quarters[0].own, Some(100_000.0));
+    assert!(then.contracts.is_none());
+    // The Eastern posting date is known_on.
+    let day: String = s
+        .client
+        .query_one(
+            "SELECT known_on::text FROM lda_report WHERE uuid = 'own-2'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(day, "2026-05-20");
+
+    // The ledger is append-only.
+    assert!(s
+        .client
+        .execute("UPDATE lda_report SET income = 0", &[])
+        .is_err());
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn contract_recipients_skip_children_and_a_repeat_writes_nothing() {
+    let mut s = Scratch::new("washington_contracts");
+    migrate(&mut s.client).unwrap();
+    invented_companies(&mut s.client);
+    let recipient = |id: &str, name: &str, level: &str| oe_edgar::usaspending::Recipient {
+        id: id.into(),
+        uei: "EXAMPLEUEI01".into(),
+        name: name.into(),
+        level: level.into(),
+        amount: 5.0,
+    };
+    let review = oe_store::parse_recipient_review(
+        "recipient_id\tissuer_cik\tlink\tbasis\trecipient_name\tstate\n\
+         a-P\t101\tyes\tinvented\tEXAMPLE WIDGETS INC\t\n\
+         d-P\t101\tno\tinvented\tEXAMPLE WIDGETS INC\t\n",
+    )
+    .unwrap();
+    let links = oe_store::link_recipients(
+        &mut s.client,
+        &[
+            recipient("a-P", "EXAMPLE WIDGETS INC", "P"),
+            recipient("b-C", "EXAMPLE WIDGETS INC", "C"),
+            recipient("c-R", "TWIN INDUSTRIES", "R"),
+            recipient("d-P", "EXAMPLE WIDGETS INC", "P"),
+            recipient("e-P", "EXAMPLE WIDGETS INC", "P"),
+        ],
+        &review,
+    )
+    .unwrap();
+    assert_eq!((links.refused, links.to_review.len()), (1, 1));
+    assert_eq!(
+        (links.considered, links.linked.len(), links.ambiguous),
+        (4, 1, 1)
+    );
+    let figures = oe_store::RecipientFigures {
+        recipient: links.linked[0].clone(),
+        fetched_on: "2026-12-21".into(),
+        years: vec![(2026, 1000.0), (2027, 10.0)],
+        agencies: vec![("Department of Invented Things".into(), 1010.0)],
+    };
+    assert!(oe_store::replace_recipient(&mut s.client, &figures).unwrap());
+    assert!(!oe_store::replace_recipient(&mut s.client, &figures).unwrap());
+    let revised = oe_store::RecipientFigures {
+        years: vec![(2026, 900.0)],
+        ..figures.clone()
+    };
+    assert!(oe_store::replace_recipient(&mut s.client, &revised).unwrap());
+    oe_store::log_contract_run(
+        &mut s.client,
+        &oe_store::ContractRun {
+            started_at: 1_790_000_000,
+            listed: 2,
+            linked: 1,
+            fetched: 1,
+            failed: 0,
+            complete: true,
+        },
+    )
+    .unwrap();
+    let c = oe_store::company_washington(&mut s.client, 101, None)
+        .unwrap()
+        .contracts
+        .unwrap();
+    assert!(c.loaded);
+    assert_eq!(c.years.len(), 1);
+    assert_eq!((c.years[0].amount, c.years[0].unfinished), (900.0, false));
+    assert_eq!(c.agencies[0].0, "Department of Invented Things");
+    assert_eq!(
+        oe_store::drop_unlinked_recipients(&mut s.client, &[]).unwrap(),
+        1
+    );
+    let none = oe_store::company_washington(&mut s.client, 101, None).unwrap();
+    assert!(none.contracts.unwrap().recipients.is_empty());
+
+    // No address, phone, lobbyist name or DUNS column anywhere.
+    let bad: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = current_schema()
+               AND (table_name LIKE 'lda\\_%' OR table_name LIKE 'contract\\_%')
+               AND column_name ~ 'address|street|city|zip|phone|telephone|contact|duns|lobbyist_name|first_name|last_name|posted_by|conviction'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(bad, 0);
     s.finish();
 }

@@ -115,6 +115,23 @@ pub const PIPELINE: &[Step] = &[
             "lab_paper_mark",
         ],
     },
+    // Network steps that never use `--if-changed`, listed so their tables do
+    // not count as inputs of the steps before them.
+    Step {
+        cmd: "lda-reports",
+        files: &[],
+        writes: &["lda_report", "lda_activity", "lda_sweep", "lda_client_link"],
+    },
+    Step {
+        cmd: "federal-contracts",
+        files: &[],
+        writes: &[
+            "contract_recipient",
+            "contract_year",
+            "contract_agency",
+            "contract_run",
+        ],
+    },
     Step {
         cmd: "db-maintain",
         files: &[],

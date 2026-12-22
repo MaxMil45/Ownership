@@ -245,6 +245,35 @@ fn specs() -> Vec<Spec> {
             ),
         },
         Spec {
+            key: "lobbying",
+            label: "Lobbying reports (LDA)",
+            expect_days: 100,
+            lag: "Due 20 days after each quarter ends; amendments arrive later.",
+            coverage: "Only the years and quarters swept with oe lda-reports, then what \
+                       was posted since; clients are matched by exact name.",
+            sql: format!(
+                "SELECT count(*), min(known_on)::text, max(known_on)::text, {}, \
+                 (SELECT count(*) FROM (SELECT DISTINCT year, period FROM lda_sweep \
+                  WHERE complete AND period IS NOT NULL) p)::text || ' quarter(s) read in full' \
+                 FROM lda_report",
+                utc("max(loaded_at)")
+            ),
+        },
+        Spec {
+            key: "contracts",
+            label: "Federal contracts (USAspending)",
+            expect_days: 45,
+            lag: "Refetched at most once every 30 days; defense data is published about \
+                  90 days late.",
+            coverage: "Companies whose name matches a parent or stand-alone recipient; \
+                       totals as the service revises them.",
+            sql: format!(
+                "SELECT count(*), min(fetched_on)::text, max(fetched_on)::text, \
+                 (SELECT {} FROM contract_run WHERE complete), NULL::text FROM contract_recipient",
+                utc("max(finished_at)")
+            ),
+        },
+        Spec {
             key: "prices",
             label: "Market prices (your own file)",
             expect_days: 5,

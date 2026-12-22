@@ -2850,3 +2850,28 @@ table.insider-trades td .muted {
 .congress-filters select {
   width: 100%;
 }
+
+/* Washington: lobbying and federal contracts (ADR 0020). */
+.wash-bars {
+  max-width: 640px;
+  overflow-x: auto;
+}
+.wash-bars .qbar {
+  min-width: 14px;
+  max-width: 72px;
+}
+.wash-cols {
+  margin-top: 8px;
+}
+.wash-cols ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.wash-note {
+  font-size: 12px;
+  margin-top: 8px;
+}
+h4 {
+  font-size: 13px;
+  margin: 10px 0 4px;
+}

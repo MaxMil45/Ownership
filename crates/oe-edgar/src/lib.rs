@@ -14,11 +14,13 @@ pub mod frames;
 pub mod header;
 pub mod item502;
 pub mod json;
+pub mod lda;
 mod markup;
 pub mod ratelimit;
 mod sgml;
 pub mod submission;
 pub mod submissions;
+pub mod usaspending;
 
 pub use companyfacts::{
     companyfacts_url, parse_companyfacts_financials, parse_companyfacts_shares,

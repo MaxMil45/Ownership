@@ -20,7 +20,7 @@ rankings, sorting, export and network views those products have. Decided 2026-12
 | 3 | DONE 2026-12-20. Form D: private raises and their related persons (new affiliations), on company and person pages | `feat/form-d` | B (ADR first) |
 | 4 | DONE 2026-12-20. Network page: multi-hop person/company/fund graph, relationships drawn, board interlocks from Form 3/4 roles (+ Form D related persons) | `feat/network` | A2 |
 | 5 | DONE 2026-12-21. Congress rankings: most bought/sold tickers, sectors, self/spouse filter, committees beside trades, `since` filter | `feat/congress-rankings` | A3 |
-| 6 | Lobbying (Senate LDA) and federal contracts (USAspending) per company, next to Congress trades | `feat/lobbying-contracts` | B (ADR first) |
+| 6 | DONE 2026-12-21 (ADR 0020; the first lobbying sweeps beyond 2026 Q3 are the maintainer's). Lobbying (Senate LDA) and federal contracts (USAspending) per company, next to Congress trades | `feat/lobbying-contracts` | B (ADR first) |
 | 7 | Funds: fund search, quarter-to-quarter compare, cross-company biggest new positions/adds | `feat/fund-moves` | A4 |
 | 8 | N-PX: how funds voted, on fund and company pages (structured from 2024) | `feat/npx-votes` | B (ADR first) |
 

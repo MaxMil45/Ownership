@@ -274,6 +274,41 @@ The app listens only on this computer: `oe serve --container` refuses to run out
 
 Downloads the SEC's Form D data sets into `data\form_d\` (once each) and loads every Form D and D/A: issuer, amounts offered and sold, investors, exemption claimed, first sale date and the related persons (officers, directors, promoters). No street address or phone number is read. A repeat run writes nothing. The whole history (2008 to now, about 780,000 filings and 3 million related persons) loads in about 100 seconds. Company pages show it under "Events & Congress" (`GET /v1/company/private-raises`), person pages under "Named in private offerings" (`GET /v1/investor/form-d`). `scripts\update.ps1` runs it before the registry build. See ADR 0019.
 
+### Lobbying and federal contracts
+
+The company page card "Washington: lobbying and federal contracts" shows two separate public records (ADR 0020). Nothing links either to a trade.
+
+**Lobbying reports** (Lobbying Disclosure Act, `https://lda.gov/api/v1/`). Each quarter is about 27,000 reports, about 1,100 requests: about 80 minutes without a key (78 measured), about 10 minutes with one (a year is four of these). A free key (120 requests a minute instead of 15) is registered at lda.gov; you set it yourself:
+
+```powershell
+$env:OE_LDA_API_KEY = "<your key>"     # optional; never printed, never part of a URL
+```
+
+The first sweep is yours to run, in your own PowerShell window (a stopped run goes on where it was; saved pages are under `data\lda\`):
+
+```powershell
+& $oe lda-reports --year 2026                          # all four quarters
+& $oe lda-reports --year 2025                          # then earlier years, as far back as you want (2008 on)
+& $oe lda-reports --year 2026 --period q1 --refresh    # read one quarter again if it was not marked complete
+& $oe lda-reports --offline                            # only relink client names to companies
+```
+
+After a first sweep, `& $oe lda-reports` (no range) reads what was posted since the last run; `scripts\update.ps1` does that (last, and not with `-Quick`; a failure there does not hold up the day). A quarter is shown only once it has been read after its reports were due (the 20th of the month after it), because before that most are missing. A period is used only when the number of reports kept equals the number the service states. **Terms:** cite the date of access, do not present changed content as LDA.gov's, and do not get around the request limits. The app repeats the statement its terms require.
+
+**Federal contracts** (`https://api.usaspending.gov/api/v2/`, no key):
+
+```powershell
+& $oe federal-contracts --limit 20      # a short first run
+& $oe federal-contracts                 # every matched recipient, at most 2 requests a second
+& $oe federal-contracts --offline       # load again from data\contracts\
+```
+
+A full run takes about an hour (20 minutes for the recipient list, 45 for the figures of about 1,400 companies' recipients, measured 2026-12-22); a stopped run goes on from what it saved. It reads the list of about 186,000 contract recipients (saved for 30 days, without DUNS numbers), matches parents and stand-alone recipients to companies by name (strict rules, ADR 0020), keeps those confirmed in `registry\contract-recipients.tsv`, then reads each match's obligations by fiscal year (contract awards only) and top agencies. Figures are dated by the day fetched; the service revises them, so they are never used in a study, a model or the Lab. `scripts\update.ps1` runs it at most once every 30 days, last, and not with `-Quick`.
+
+**New recipients need a check.** Many contractors share a listed company's exact name, so a new match is not used. It is written to `data\contracts\to-review.tsv`. Open `https://www.usaspending.gov/recipient/<recipient_id>/latest`, compare the home state and the subsidiaries with the company's, then add the line to `registry\contract-recipients.tsv` with `yes` or `no`, a short basis and the state. Rebuild (`scripts\start.ps1` does) and run `& $oe federal-contracts`.
+
+Both send the plain product User-Agent, never your name and email (those are for the SEC only).
+
 ### Funds' holdings (Form 13F)
 
 ```powershell

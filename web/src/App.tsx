@@ -71,7 +71,7 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
     title: "Companies",
     intro:
       "A company's insiders, their buys and sales on the price chart, members of Congress who traded it, and its events. Then vs. now replays its insider filings as they stood on any past day.",
-    terms: ["insider", "open_market", "form4", "13f", "ptr", "then_now"],
+    terms: ["insider", "open_market", "form4", "13f", "ptr", "then_now", "lda", "obligation"],
   },
   "/network": {
     title: "Network & board interlocks",
@@ -87,7 +87,7 @@ const HEADS: Record<string, { title: string; intro: ReactNode; terms?: string[] 
   "/congress": {
     title: "Members of Congress",
     intro: "Stock trades House members reported for themselves, their spouse and children, newest first.",
-    terms: ["ptr"],
+    terms: ["ptr", "lda", "obligation"],
   },
   "/history": {
     title: "What happened after",
