@@ -11,8 +11,9 @@ use crate::db::{check_schema, StoreError};
 use crate::rows::copy_field;
 use oe_bulk::f13::{DataSet, Filing13f, Holding, Read13f};
 use oe_core::text::name_tokens;
+use oe_core::Date;
 use postgres::Client;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 
 // ---------------------------------------------------------------------------
@@ -245,16 +246,30 @@ pub struct IssuerIndex {
     pub names: HashMap<String, Option<i64>>,
     /// Companies known only from the SEC's ticker list (no Forms 3/4/5).
     pub sec_only: HashSet<i64>,
-    /// Each company's latest shares outstanding (`issuer_shares`), for the
-    /// size check in [`link_holdings_checked`]; empty before
+    /// Each company's shares outstanding by quarter (`issuer_shares`), for
+    /// the size check in [`link_holdings_checked`]; empty before
     /// `oe shares-outstanding` has run.
-    pub outstanding: HashMap<i64, f64>,
+    pub outstanding: ShareCounts,
+}
+
+/// Shares outstanding per company and quarter end.
+pub type ShareCounts = HashMap<i64, BTreeMap<Date, f64>>;
+
+/// A company's counts to judge holdings of `quarter` by: the one then (that
+/// quarter's, else the latest before it) and its latest. Both, because either
+/// can be far too small for an old quarter: the latest after a reverse split
+/// (General Electric), the old one before a split.
+fn counts_at(counts: &ShareCounts, cik: i64, quarter: Option<Date>) -> [Option<f64>; 2] {
+    let c = counts.get(&cik);
+    let then = c.zip(quarter).and_then(|(c, q)| c.range(..=q).next_back());
+    let latest = c.and_then(|c| c.iter().next_back());
+    [then, latest].map(|x| x.map(|(_, n)| *n).filter(|n| *n > 0.0))
 }
 
 /// The shares all managers report for one CUSIP issuer may be at most this
 /// many times the company's shares outstanding (lent shares are counted by
-/// lender and borrower, and a data set can hold a late report or a
-/// restatement too). More means it is another security.
+/// lender and borrower, and a restatement repeats its report). More means it
+/// is another security.
 pub const MAX_HELD_TO_OUTSTANDING: f64 = 3.0;
 
 /// A CIK with more tickers than this in the SEC's list is a trust of many
@@ -366,16 +381,20 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
             .map(|(k, v)| (k, resolve_form_key(&v, &sec_listed)))
             .collect(),
         sec_only: HashSet::new(),
-        outstanding: client
-            .query(
-                "SELECT DISTINCT ON (issuer_cik) issuer_cik, shares FROM issuer_shares
-                 ORDER BY issuer_cik, period DESC",
-                &[],
-            )?
-            .iter()
-            .map(|r| (r.get(0), r.get(1)))
-            .collect(),
+        outstanding: ShareCounts::new(),
     };
+    for r in client.query(
+        "SELECT issuer_cik, period::text, shares FROM issuer_shares",
+        &[],
+    )? {
+        if let Ok(quarter) = r.get::<_, &str>(1).parse::<Date>() {
+            index
+                .outstanding
+                .entry(r.get(0))
+                .or_default()
+                .insert(quarter, r.get(2));
+        }
+    }
     // The SEC's list: one current name per company.
     let mut listed: HashMap<String, Option<i64>> = HashMap::new();
     for (cik, name) in sec_rows {
@@ -461,7 +480,7 @@ pub fn link_holdings(
     holdings: &[Holding],
     index: &HashMap<String, Option<i64>>,
 ) -> Vec<Option<i64>> {
-    link_holdings_checked(holdings, index, &HashMap::new())
+    link_holdings_checked(holdings, index, &ShareCounts::new(), &HashMap::new())
 }
 
 /// [`link_holdings`], refusing a company whose shares outstanding
@@ -469,30 +488,46 @@ pub fn link_holdings(
 /// the CUSIP issuer: a fund family's trust, an ETF or another company that
 /// a few filers named by mistake ("SPDR Series Trust" holdings, billions of
 /// shares, are not a company of 275 million).
+///
+/// A CUSIP issuer this leaves unlinked gets a second look when `quarters`
+/// (the quarter each accession reports) is given: a data set also holds late
+/// reports of dozens of older quarters, and adding them up refused Crocs and
+/// Ferrari (3.2 times outstanding over 21 quarters, 1.1 in the main one); a
+/// later reverse split refused General Electric for 2021. The company of the
+/// name most filers wrote is then judged on the quarter most of the holdings
+/// are of, against its count then or now ([`counts_at`]). Only for that name
+/// and only for gaps: "Janus Henderson", written by a few for its ETF trust,
+/// fits on one quarter alone, and a successor that took over a name must not
+/// take holdings the predecessor already has.
 pub fn link_holdings_checked(
     holdings: &[Holding],
     index: &HashMap<String, Option<i64>>,
-    outstanding: &HashMap<i64, f64>,
+    outstanding: &ShareCounts,
+    quarters: &HashMap<&str, Date>,
 ) -> Vec<Option<i64>> {
-    let mut held: HashMap<&str, Vec<f64>> = HashMap::new();
+    let mut by_quarter: HashMap<&str, BTreeMap<Option<Date>, Vec<f64>>> = HashMap::new();
     for h in holdings {
         if h.cusip.len() >= 6 && h.put_call.is_none() && h.share_type == "SH" {
-            held.entry(&h.cusip[..6]).or_default().push(h.shares);
+            by_quarter
+                .entry(&h.cusip[..6])
+                .or_default()
+                .entry(quarters.get(h.accession.as_str()).copied())
+                .or_default()
+                .push(h.shares);
         }
     }
     // A single report of more shares than the company has is a filing
     // error (a dollar value in the shares column): left out of the sum, so
     // a few such rows cannot hide AutoZone from its own holdings.
+    let within = |shares: &mut dyn Iterator<Item = &f64>, outstanding: Option<f64>| -> bool {
+        outstanding
+            .is_none_or(|o| shares.filter(|s| **s <= o).sum::<f64>() <= MAX_HELD_TO_OUTSTANDING * o)
+    };
     let fits = |issuer: &str, cik: i64| -> bool {
-        match outstanding.get(&cik) {
-            Some(o) if *o > 0.0 => {
-                let total: f64 = held
-                    .get(issuer)
-                    .map_or(0.0, |v| v.iter().filter(|s| **s <= *o).sum());
-                total <= MAX_HELD_TO_OUTSTANDING * o
-            }
-            _ => true,
-        }
+        by_quarter.get(issuer).is_none_or(|quarters| {
+            let [_, latest] = counts_at(outstanding, cik, None);
+            within(&mut quarters.values().flatten(), latest)
+        })
     };
     let mut votes: HashMap<&str, HashMap<String, usize>> = HashMap::new();
     for h in holdings {
@@ -547,6 +582,31 @@ pub fn link_holdings_checked(
             .filter_map(|(k, _)| index.get(*k).copied().flatten())
             .find(|c| fits(issuer, *c));
         chosen.insert(issuer, cik);
+    }
+    // Pass 3: the gaps, judged on the main quarter (see above).
+    for (issuer, _, ranked) in &ranked_of {
+        if quarters.is_empty() || chosen.get(issuer).copied().flatten().is_some() {
+            continue;
+        }
+        let Some(cik) = ranked
+            .first()
+            .filter(|(k, _)| k.len() >= 2)
+            .and_then(|(k, _)| index.get(*k).copied().flatten())
+        else {
+            continue;
+        };
+        // The quarter with the most holdings; the later one on a tie.
+        let main = by_quarter
+            .get(issuer)
+            .and_then(|q| q.iter().max_by_key(|(_, v)| v.len()));
+        if main.is_some_and(|(q, shares)| {
+            counts_at(outstanding, cik, *q)
+                .into_iter()
+                .flatten()
+                .any(|o| within(&mut shares.iter(), Some(o)))
+        }) {
+            chosen.insert(issuer, Some(cik));
+        }
     }
     holdings
         .iter()
@@ -1766,26 +1826,115 @@ mod tests {
             })
             .collect();
         // 10 M shares held: fine for a company of 5 M (lent shares), not of 1 M.
-        let fine: HashMap<i64, f64> = [(77, 5_000_000.0)].into_iter().collect();
-        assert!(link_holdings_checked(&hs, &names, &fine)
+        let d = |s: &str| s.parse::<Date>().unwrap();
+        let count = |n: f64| ShareCounts::from([(77, BTreeMap::from([(d("2026-09-30"), n)]))]);
+        let fine = count(5_000_000.0);
+        assert!(link_holdings_checked(&hs, &names, &fine, &HashMap::new())
             .iter()
             .all(|l| *l == Some(77)));
-        let small: HashMap<i64, f64> = [(77, 1_000_000.0)].into_iter().collect();
-        assert!(link_holdings_checked(&hs, &names, &small)
+        let small = count(1_000_000.0);
+        assert!(link_holdings_checked(&hs, &names, &small, &HashMap::new())
             .iter()
             .all(|l| l.is_none()));
         // One report of more shares than the company has is left out of the sum.
         let mut one_bad: Vec<Holding> = hs[..2].to_vec();
         one_bad[1].shares = 50_000_000.0;
-        assert!(link_holdings_checked(&one_bad, &names, &small)
-            .iter()
-            .all(|l| *l == Some(77)));
+        assert!(
+            link_holdings_checked(&one_bad, &names, &small, &HashMap::new())
+                .iter()
+                .all(|l| *l == Some(77))
+        );
         hs.truncate(1);
         assert_eq!(
             link_holdings(&hs, &names),
             [Some(77)],
             "unknown size: no check"
         );
+    }
+
+    #[test]
+    fn the_size_check_looks_at_one_quarter_and_its_own_share_count() {
+        let names = HashMap::from([(issuer_key("Late Reports Inc"), Some(77))]);
+        let d = |s: &str| s.parse::<Date>().unwrap();
+        let hold = |accession: &str, shares: f64| {
+            let mut h = holding("ZZZZZZ101", "LATE REPORTS INC");
+            h.accession = accession.into();
+            h.shares = shares;
+            h
+        };
+        // Two reports of the main quarter, one late report each of three others.
+        let hs = [
+            hold("a", 50.0),
+            hold("b", 50.0),
+            hold("c", 90.0),
+            hold("d", 90.0),
+            hold("e", 90.0),
+        ];
+        let quarters = HashMap::from([
+            ("a", d("2021-03-31")),
+            ("b", d("2021-03-31")),
+            ("c", d("2020-12-31")),
+            ("d", d("2020-09-30")),
+            ("e", d("2020-06-30")),
+        ]);
+        let linked = |counts: &ShareCounts, quarters: &HashMap<&str, Date>| {
+            link_holdings_checked(&hs, &names, counts, quarters)
+                .iter()
+                .all(|l| *l == Some(77))
+        };
+        let counts = ShareCounts::from([(77, BTreeMap::from([(d("2021-03-31"), 100.0)]))]);
+        assert!(linked(&counts, &quarters));
+        assert!(
+            !linked(&counts, &HashMap::new()),
+            "added up they are 3.7 times"
+        );
+        // A reverse split later on does not shrink the company back then ...
+        let mut split = counts.clone();
+        split
+            .get_mut(&77)
+            .unwrap()
+            .insert(d("2021-09-30"), 60.0 / 8.0);
+        assert!(linked(&split, &quarters));
+        // ... nor does a split make it too small for what was held before ...
+        let grown = ShareCounts::from([(
+            77,
+            BTreeMap::from([(d("2021-03-31"), 10.0), (d("2021-09-30"), 100.0)]),
+        )]);
+        assert!(linked(&grown, &quarters));
+        // ... and too many shares within the one quarter still refuse it.
+        let small = ShareCounts::from([(
+            77,
+            BTreeMap::from([(d("2020-12-31"), 60.0), (d("2021-03-31"), 50.0)]),
+        )]);
+        let many = HashMap::from([("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 1)])
+            .into_keys()
+            .map(|a| (a, d("2021-03-31")))
+            .collect();
+        let bigger: Vec<Holding> = hs.iter().map(|h| hold(&h.accession, 45.0)).collect();
+        assert!(link_holdings_checked(&bigger, &names, &small, &many)
+            .iter()
+            .all(|l| l.is_none()));
+        // A name only some filers wrote is still judged on every quarter.
+        let mut trust = hs.to_vec();
+        for h in &mut trust[1..4] {
+            h.issuer_name = "LATE REPORTS ETF TRUST".into();
+        }
+        assert!(link_holdings_checked(&trust, &names, &counts, &quarters)
+            .iter()
+            .all(|l| l.is_none()));
+        // A link the passes before found is kept: a successor that now has the
+        // name fits the main quarter, but the predecessor already holds them.
+        let both = HashMap::from([
+            (issuer_key("Late Reports Inc"), Some(77)),
+            (issuer_key("Late Reports Holdings Old"), Some(5)),
+        ]);
+        let mut mixed = hs.to_vec();
+        for h in &mut mixed[..2] {
+            h.issuer_name = "LATE REPORTS HOLDINGS OLD".into();
+        }
+        assert!(link_holdings_checked(&mixed, &both, &counts, &quarters)
+            .iter()
+            .all(|l| *l == Some(5)));
     }
 
     #[test]

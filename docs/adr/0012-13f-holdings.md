@@ -249,3 +249,16 @@ do not give.
 In the holder view (addendum 4) a 13D/G holder without an SEC number joins a line only by its exact name key, and organisation keys keep the legal form. Large managers write their 13Gs without it: "Vanguard Capital Management" stood apart from its 13F line "VANGUARD CAPITAL MANAGEMENT LLC" on 182 of the 200 companies with the most 13F managers (2026-06-30), so the same holder appeared twice.
 
 `join_holders` now makes a second try: when the exact key finds nothing and the row's **own name has no legal form**, it joins the single line whose name, with legal forms and suffixes left out (`name_tokens`), is the same, and only when that name has at least two words and no second line shares it. "X LP" never joins "X LLC", a name two lines share joins neither, and a one-word name joins nothing. Measured on those 200 companies: 363 13D/G rows joined by name (Vanguard Capital Management 182, Vanguard Portfolio Management 21 with percentages that agree, for example 13G 5.75% vs 13F 5.36%), 21 still alone, which are other filers (Wellington Management Company vs the 13F group, National Indemnity under Berkshire, State Street's trust company).
+
+## Addendum 10: the size check on the main quarter, for gaps only (2026-12-22)
+
+The check of addendum 2 (a company is refused when the shares reported for a CUSIP issuer are more than three times its shares outstanding) added up every report quarter in a data set and compared the sum with the latest count. A data set holds late reports for dozens of older quarters, so Crocs, Ferrari, Brinker, CrowdStrike and others were refused (Crocs: 3.2 times over 21 quarters, 1.1 in the main one), and General Electric was refused for 2021 because its count after the 2021 reverse split is an eighth of what was held before it.
+
+The two passes are unchanged. A third pass looks only at CUSIP issuers they leave unlinked: the company of the name **most** filers wrote is accepted when the shares of the quarter with the most holdings fit its count at that quarter, or its latest count.
+
+Two wider versions were measured and rejected: letting rarer names pass on one quarter attached "Janus Detroit Street Trust" (up to $22 B) to Janus Henderson; letting the first pass use the relaxed check moved holdings from a predecessor to the successor that now has its name (Howmet's 2019 holdings to Arconic Corp, American National to American Equity) and lost five links.
+
+Measured on all 28 loaded data sets (2020q1 to 2026 Q3 filings), old rule against new with the same names and counts: 495 company pairs gained (482,770 lines), none lost, none moved; linked value up by 0 to 1 point per data set.
+
+Not fixed: some companies have a wrong share count on file (Granite Point's cover page gives a preferred class), so they stay unlinked. N-PORT linking does not give report quarters and is unchanged.
+
