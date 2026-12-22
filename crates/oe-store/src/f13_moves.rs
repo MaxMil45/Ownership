@@ -989,6 +989,8 @@ pub enum CompareProblem {
     NoLaterReport,
     /// A quarter between the two has no holdings report.
     Gap,
+    /// The "earlier" quarter is not before the later one.
+    WrongOrder,
 }
 
 impl CompareProblem {
@@ -998,6 +1000,7 @@ impl CompareProblem {
             CompareProblem::NoEarlierReport => "no_earlier_report",
             CompareProblem::NoLaterReport => "no_later_report",
             CompareProblem::Gap => "gap",
+            CompareProblem::WrongOrder => "wrong_order",
         }
     }
 }
@@ -1048,7 +1051,10 @@ fn choose(
         None => quarter_end(period_months(&to) - 3),
     };
     let (mut problem, mut missing) = (None, Vec::new());
-    if !has.contains(to.as_str()) {
+    // ISO dates sort as text.
+    if from >= to {
+        problem = Some(CompareProblem::WrongOrder);
+    } else if !has.contains(to.as_str()) {
         problem = Some(CompareProblem::NoLaterReport);
     } else if !has.contains(from.as_str()) {
         problem = Some(CompareProblem::NoEarlierReport);
@@ -1720,8 +1726,12 @@ mod tests {
         assert_eq!(missing, ["2026-03-31"]);
         let (_, _, problem, _) = choose(&has, None, Some("2025-12-31"));
         assert_eq!(problem, Some(CompareProblem::NoEarlierReport));
-        let (_, _, problem, _) = choose(&has, Some("2026-06-30"), Some("2026-03-31"));
+        let (_, _, problem, _) = choose(&has, Some("2025-12-31"), Some("2026-03-31"));
         assert_eq!(problem, Some(CompareProblem::NoLaterReport));
+        for to in ["2026-06-30", "2026-09-30"] {
+            let (_, _, problem, _) = choose(&has, Some("2026-09-30"), Some(to));
+            assert_eq!(problem, Some(CompareProblem::WrongOrder));
+        }
         let (f, _, problem, _) = choose(&has[..1], None, None);
         assert_eq!((f, problem), (None, Some(CompareProblem::OneQuarter)));
         assert_eq!(quarter_end(period_months("2026-03-31") - 3), "2025-12-31");

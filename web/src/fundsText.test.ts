@@ -60,6 +60,7 @@ describe("words for a change", () => {
     const c = { from: "2026-03-31", to: "2026-06-30", missing: [] as string[] };
     expect(problemText({ ...c, problem: "no_earlier_report" })).toContain("No earlier report");
     expect(problemText({ ...c, problem: "gap", missing: ["2026-03-31"] })).toContain("Q1 2026");
+    expect(problemText({ ...c, problem: "wrong_order" })).toContain("must be earlier");
     expect(problemText({ ...c, problem: null })).toBe("");
   });
 });

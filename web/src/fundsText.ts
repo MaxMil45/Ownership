@@ -132,6 +132,8 @@ export function problemText(c: Pick<Comparison, "problem" | "from" | "to" | "mis
       return `No earlier report: nothing is loaded from this manager for ${q(c.from)}. That does not mean they held nothing then, so nothing is counted as new.`;
     case "no_later_report":
       return `Nothing is loaded from this manager for ${q(c.to)}. That does not mean they sold everything.`;
+    case "wrong_order":
+      return "The first quarter must be earlier than the second. Pick an earlier quarter under From, or a later one under To.";
     case "gap":
       return `There is a gap: no holdings report for ${c.missing.map(quarterName).join(", ")}. Quarters are not compared across a gap; pick two with a report for every quarter between them.`;
     default:

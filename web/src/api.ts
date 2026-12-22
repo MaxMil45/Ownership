@@ -606,7 +606,7 @@ export interface Comparison {
   name: string;
   from: string | null;
   to: string | null;
-  problem: "one_quarter" | "no_earlier_report" | "no_later_report" | "gap" | null;
+  problem: "one_quarter" | "no_earlier_report" | "no_later_report" | "gap" | "wrong_order" | null;
   missing: string[];
   quarters: { period: string; positions: number; value_usd: number }[];
   splits_unchecked: string[];
