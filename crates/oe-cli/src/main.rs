@@ -44,6 +44,8 @@ mod load;
 mod modelcmd;
 #[cfg(feature = "db")]
 mod modelexport;
+#[cfg(feature = "db")]
+mod npxcmd;
 #[cfg(feature = "net")]
 mod officials;
 #[cfg(feature = "db")]
@@ -169,6 +171,12 @@ USAGE:
         about 450 MB a quarter, downloaded once into data/nport/). Stock only (common and
         preferred, in shares), linked to companies like 13F holdings; the newest 8 quarters by
         default. --relink loads data sets already loaded again from the kept zips.
+
+    oe npx [--since 2024q3] [--max N] [--dir data/npx] [--offline] [--no-load] [--relink]
+        How funds and 13F managers voted: the SEC's Form N-PX filings (ADR 0021). Downloads each
+        filing once (about 20 GB read a season, kept reduced in data/npx/), loads the votes on
+        companies it can link. --max stops after N filings (a random part). --relink loads every
+        kept filing again with new links. --if-loaded does nothing before a first load.
 
     oe f13-moves
         Compare every complete 13F quarter with the one before, from the positions already loaded:
@@ -619,6 +627,8 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("bulk-nport") => bulknport::bulk_nport(&args[1..]),
         #[cfg(feature = "db")]
+        Some("npx") => npxcmd::npx_cmd(&args[1..]),
+        #[cfg(feature = "db")]
         Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
         #[cfg(feature = "db")]
         Some("shares-outstanding") => sharescmd::shares_outstanding(&args[1..]),
@@ -695,6 +705,7 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("lda-reports")
         | Some("federal-contracts")
         | Some("bulk-nport")
+        | Some("npx")
         | Some("sec-companies")
         | Some("shares-outstanding")
         | Some("companyfacts")

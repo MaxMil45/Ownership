@@ -133,6 +133,20 @@ pub const PIPELINE: &[Step] = &[
         ],
     },
     Step {
+        cmd: "npx",
+        files: &[],
+        writes: &[
+            "npx_filing",
+            "npx_series",
+            "npx_matter",
+            "npx_vote",
+            "npx_pending",
+            "npx_matter_total",
+            "npx_meeting",
+            "npx_filer_meeting",
+        ],
+    },
+    Step {
         cmd: "db-maintain",
         files: &[],
         writes: &[],

@@ -67,6 +67,7 @@ pub(crate) mod json;
 pub(crate) mod labjson;
 pub(crate) mod networkjson;
 pub(crate) mod rankingsjson;
+pub(crate) mod votesjson;
 pub(crate) mod washingtonjson;
 
 use auth::{app_response, check, load_or_make_token, new_token, Config, Decision};
