@@ -491,8 +491,8 @@ pub fn link_holdings(
 ///
 /// A CUSIP issuer this leaves unlinked gets a second look when `quarters`
 /// (the quarter each accession reports) is given: a data set also holds late
-/// reports of dozens of older quarters, and adding them up refused Crocs and
-/// Ferrari (3.2 times outstanding over 21 quarters, 1.1 in the main one); a
+/// reports of dozens of older quarters, and adding them up refused Crocs
+/// (3.2 times outstanding over 21 quarters, 1.1 in the main one); a
 /// later reverse split refused General Electric for 2021. The company of the
 /// name most filers wrote is then judged on the quarter most of the holdings
 /// are of, against its count then or now ([`counts_at`]). Only for that name

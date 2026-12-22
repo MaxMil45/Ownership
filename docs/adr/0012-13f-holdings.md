@@ -252,13 +252,15 @@ In the holder view (addendum 4) a 13D/G holder without an SEC number joins a lin
 
 ## Addendum 10: the size check on the main quarter, for gaps only (2026-12-22)
 
-The check of addendum 2 (a company is refused when the shares reported for a CUSIP issuer are more than three times its shares outstanding) added up every report quarter in a data set and compared the sum with the latest count. A data set holds late reports for dozens of older quarters, so Crocs, Ferrari, Brinker, CrowdStrike and others were refused (Crocs: 3.2 times over 21 quarters, 1.1 in the main one), and General Electric was refused for 2021 because its count after the 2021 reverse split is an eighth of what was held before it.
+The check of addendum 2 (a company is refused when the shares reported for a CUSIP issuer are more than three times its shares outstanding) added up every report quarter in a data set and compared the sum with the latest count. A data set holds late reports for dozens of older quarters, so Crocs, Brinker, CrowdStrike and others were refused (Crocs: 3.2 times over 21 quarters, 1.1 in the main one), and General Electric was refused for 2021 because its count after the 2021 reverse split is an eighth of what was held before it.
 
 The two passes are unchanged. A third pass looks only at CUSIP issuers they leave unlinked: the company of the name **most** filers wrote is accepted when the shares of the quarter with the most holdings fit its count at that quarter, or its latest count.
 
 Two wider versions were measured and rejected: letting rarer names pass on one quarter attached "Janus Detroit Street Trust" (up to $22 B) to Janus Henderson; letting the first pass use the relaxed check moved holdings from a predecessor to the successor that now has its name (Howmet's 2019 holdings to Arconic Corp, American National to American Equity) and lost five links.
 
 Measured on all 28 loaded data sets (2020q1 to 2026 Q3 filings), old rule against new with the same names and counts: 495 company pairs gained (482,770 lines), none lost, none moved; linked value up by 0 to 1 point per data set.
+
+Still open: a company whose most written name does not resolve (Ferrari and CNH, written with "N V"; "FIRST CTZNS BANCSHS"; Academy Sports) reaches its company only through a rarer name, which the third pass does not use, so it stays unlinked in data sets with many late reports (2026 Q3: of companies with 100 or more managers in Q2, 52 fall below half; some of those were really taken over). Fixing it needs a way to tell such a name from "Janus Detroit" for Janus Henderson.
 
 Not fixed: some companies have a wrong share count on file (Granite Point's cover page gives a preferred class), so they stay unlinked. N-PORT linking does not give report quarters and is unchanged.
 
