@@ -355,6 +355,53 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `{"changes": {cik, quarters: {period, holders, shares, outstanding, prev_period, new_holders, closed_holders, increased, decreased, bought_shares, sold_shares, top_buyers: {cik, name, before, after, family_size}[], top_sellers: {cik, name, before, after, family_size}[]}[]}}` (`family_size` is 1 unless `families=1` added several managers together; `holders` and the counts then count families)
   - Or `{"changes": null}` if none.
 
+### `GET /v1/holdings/managers`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Query parameters:** all optional. `q` (at most 100 chars; every word must be part of the manager's name), `sort` (`value` default, `positions`, `name`), `limit` (1 to 100, default 50), `offset`.
+- **Response (`200`):** `{period, total, managers: {cik, name, period, positions, value_usd, quarters}[]}`.
+  - `period` is the latest quarter most managers have reported (null when no 13F data is loaded). Without `q` the list holds the managers that reported stock in that quarter; with `q` every manager that matches, each at its own latest quarter (the row's `period`).
+  - `positions` and `value_usd` count stock only: no options, no bonds, no share counts marked as wrong. `quarters` is how many quarters are loaded for the manager. Read from `f13_manager_quarter` (migration 0047; `oe f13-moves` fills it).
+
+### `GET /v1/holdings/compare`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Query parameters:** `cik` (required, manager CIK); optional `from`, `to` (quarter ends `YYYY-MM-DD`; default the manager's latest loaded quarter and the calendar quarter before it), `kind` (comma-separated `new`, `added`, `trimmed`, `closed`, `unchanged`, `not_comparable`), `q` (part of the company's name), `sort` (`size` default: the largest estimated trade either way; `traded`, `value_from`, `value_to`, `value_change`, `share_change`, `company`), `order` (`asc` or `desc`; default `asc` for `company`, else `desc`), `limit` (1 to 500, default 50), `offset`.
+- **Response (`200`):**
+  - `{"compare": {cik, name, from, to, problem, missing, quarters: {period, positions, value_usd}[], splits_unchecked, other_lines, counts: {new, added, trimmed, closed, unchanged, not_comparable}, unlinked: {positions, value_to_usd}, total, rows: {issuer_cik, issuer_name, ticker, class_title, class_before, change, shares_from, shares_to, value_from_usd, value_to_usd, value_change_usd, share_change_pct, split_factor, traded_estimate_usd, matched_by_name}[]}}`
+  - Or `{"compare": null}` when no holdings of the manager are loaded.
+  - `problem` is null when the two quarters were compared; otherwise `rows` is empty and it says why: `one_quarter` (only one quarter loaded), `no_earlier_report`, `no_later_report` (no holdings report for that quarter), `gap` (a quarter in between has none; `missing` lists them), `wrong_order` (`from` is not before `to`). Quarters are never compared across a gap.
+  - Stock only; `other_lines` counts the option and bond lines of both quarters left out. `counts` and `unlinked` describe the whole comparison, `total` the rows matching `kind` and `q`.
+  - A position is one security (company and class). The same company's security written differently in the two quarters (`COM`, `COM SHS`) is one position when the class letter and kind agree; `class_before` then holds the earlier text. Securities no company could be linked to have `issuer_cik` null and are matched by name. Where every line of a name is linked to one company in one quarter and none in the other, the unlinked ones are taken as that company (`matched_by_name` true).
+  - `change`: `added` or `trimmed` when the shares moved by more than 0.5%. `not_comparable`: a share count of one of the quarters cannot be right, so nothing is read from the pair.
+  - `split_factor`: a share split read between the two quarters from all managers' holdings (new shares per old share; at least five managers, a ratio such as 2, 3, 4 or 10 with the value per share moving the other way). `shares_from` stays as filed; `change` and `share_change_pct` are measured after it. Smaller splits and stock dividends are not detected. `splits_unchecked` lists quarters in the range that could not be checked.
+  - `value_change_usd` includes price moves. `traded_estimate_usd` is the change in shares at the later quarter's price (a closed position at the earlier value): an estimate.
+
+### `GET /v1/holdings/compare.csv`
+
+- **Auth:** Required. Not cached. Added 2026-12-22 (additive).
+- **Query parameters:** as `GET /v1/holdings/compare`, without `limit` and `offset` (every matching row).
+- **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="fund-compare.csv"`; cells are quoted and guarded as in `insider-trades.csv`.
+  - Columns: `manager,manager_cik,from_quarter,to_quarter,company,ticker,issuer_cik,class,class_before,change,shares_from,shares_to,share_change_pct,split_factor,value_from_usd,value_to_usd,value_change_usd,traded_estimate_usd,matched_by_name`.
+- **Errors:** `404` when the two quarters cannot be compared.
+
+### `GET /v1/holdings/moves`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Purpose:** across all managers, the companies with the most new, added, trimmed or closed positions in a quarter.
+- **Query parameters:** all optional. `period` (a compared quarter end; default the latest), `kind` (`new` default, `added`, `trimmed`, `closed`), `by` (`managers` default: most managers; `value`: most value), `min_managers` (only companies at least this many counted managers held in either quarter), `min_value` (only moves of this kind worth at least this many dollars), `limit` (1 to 200, default 50), `offset`.
+- **Response (`200`):** `{quarter: {period, prev_period, managers_both, managers_only_now, managers_only_prev, companies, unlinked_positions, unlinked_value_usd, linked_value_usd, suspect_left_out, splits, matched_by_name} | null, periods, total, rows: {issuer_cik, issuer_name, ticker, holders_prev, holders_now, new_managers, added_managers, trimmed_managers, closed_managers, new_value_usd, added_value_usd, trimmed_value_usd, closed_value_usd, value_usd, largest: {cik, name} | null, split_adjusted}[]}`
+  - Only managers that reported holdings in both quarters are counted (`managers_both`; the two "only" figures were left out), and only quarters where both are complete (at least half as many managers as the best-covered quarter). `quarter` is null when nothing is compared yet (`oe f13-moves`) or `period` is not a compared quarter.
+  - Positions are per company, share classes added together; new means none of the company before, closed none after. Added and trimmed compare the two quarters at the same price per share (more than 0.5% either way), after any split read. A manager and company with a share count marked as wrong in either quarter is left out (`suspect_left_out`). A name that at least 4 in 5 lines of one quarter link to one company, while at least 4 in 5 of the other quarter's carry no link, is that company in both (`matched_by_name` counts those positions). Securities linked to no company are not in the lists (`unlinked_positions`, `unlinked_value_usd` of the later quarter).
+  - `new_value_usd` is the value of the new positions, `added_value_usd` and `trimmed_value_usd` the shares added or removed at this quarter's price, `closed_value_usd` the value at the earlier quarter. `largest` is the manager with the largest move of the listed `kind`.
+
+### `GET /v1/holdings/moves/positions`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Purpose:** the largest single new positions or additions (one manager, one company) of a quarter.
+- **Query parameters:** all optional. `period`, `kind` (`new` default, or `added`), `min_value`, `limit` (1 to 200, default 50), `offset`.
+- **Response (`200`):** `{quarter, periods, total, rows: {cik, manager, issuer_cik, issuer_name, ticker, value_prev_usd, value_now_usd, amount_usd, split_adjusted}[]}` (`quarter` as in `/v1/holdings/moves`: `{period, prev_period, managers_both, managers_only_now, managers_only_prev, companies, unlinked_positions, unlinked_value_usd, linked_value_usd, suspect_left_out, splits, matched_by_name}`, and `periods` the compared quarters). At most the 500 largest of each kind per quarter are kept, and only companies at least five managers reported, since a value filed in the wrong unit cannot be noticed otherwise.
+
 ### `GET /v1/holders`
 
 - **Auth:** Required. **Cached:** 10 minutes per `(cik, limit)`.

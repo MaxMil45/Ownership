@@ -879,6 +879,8 @@ pub struct F13BuildReport {
     pub suspect: u64,
     pub managers: u64,
     pub periods: u64,
+    /// Quarters compared with the one before again, for the Funds pages.
+    pub compared_quarters: u64,
 }
 
 /// Rebuilds the derived positions, managers and periods from every filing.
@@ -1017,7 +1019,9 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
             .query_one(&format!("SELECT count(*) FROM {t}"), &[])?
             .get::<_, i64>(0) as u64)
     };
+    let moves = crate::f13_moves::refresh(&mut tx, false)?;
     let report = F13BuildReport {
+        compared_quarters: moves.quarters,
         positions: count(&mut tx, "f13_position")?,
         rescaled: tx
             .query_one(
@@ -1200,7 +1204,9 @@ pub fn rebuild_positions_for(
     let count = |tx: &mut postgres::Transaction, sql: &str| -> Result<u64, StoreError> {
         Ok(tx.query_one(sql, &[])?.get::<_, i64>(0) as u64)
     };
+    let moves = crate::f13_moves::refresh(&mut tx, true)?;
     let report = F13BuildReport {
+        compared_quarters: moves.quarters,
         positions,
         managers: count(&mut tx, "SELECT count(DISTINCT filer_cik) FROM f13_touched")?,
         periods: count(&mut tx, "SELECT count(DISTINCT period) FROM f13_touched")?,

@@ -33,6 +33,7 @@ Treat these like passwords; `oe` never prints them. A watchlist (`--watchlist fi
 ## In the browser
 
 - **The app**: search a person, fund, company or ticker. Every number links to its filing.
+- **Funds**: find a 13F manager by name or size, compare two of their quarters, and see which companies the most managers started or stopped reporting. A 13F is what was held at a quarter end, filed up to 45 days later.
 - **Then vs. now**: on a company page, pick a past day to see its filings as the public saw them then: what was filed late, and what later amendments changed.
 - **The extension** finds the names and tickers on the page you are reading and shows who they are in the filings: [the browser extension](../../extension/README.md).
 

@@ -110,6 +110,17 @@ export const GLOSSARY: GlossaryEntry[] = [
       "SEC's quarterly 13F data sets and links each holding to its company by name.",
   },
   {
+    id: "position_change",
+    term: "New, added, trimmed, closed",
+    group: "reading",
+    short: "How a manager's share count differs between two quarter ends: not the trades made in between.",
+    long:
+      "New: held at the later quarter end and not the earlier one. Closed: the reverse. Added or trimmed: the share " +
+      "count moved by more than 0.5%; less than that is unchanged. Only two 13F reports are compared, so buying and " +
+      "selling inside a quarter is invisible, a stock split is allowed for only where it shows plainly in many " +
+      "reports, and a merger or a confidential filing can look like a change.",
+  },
+  {
     id: "nport",
     term: "Form N-PORT",
     group: "filings",

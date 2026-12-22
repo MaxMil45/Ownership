@@ -267,6 +267,12 @@ export function FundHoldings({ cik }: { cik: number }) {
         <strong>{money(d.value_usd)}</strong>
         {d.value_usd > 0 && held.length >= 10 && <>; the ten largest are {Math.round((top10 / d.value_usd) * 100)}% of it</>}
         . Filed {d.filed_on} · <ReceiptLink url={d.receipt}>the filing</ReceiptLink>
+        {d.periods.length > 1 && (
+          <>
+            {" "}
+            · <a href={hashFor("/funds/compare", { cik: String(cik) })}>Compare two quarters</a>
+          </>
+        )}
       </p>
       <PortfolioMap rows={d.rows} total={d.value_usd} hadPrev={hadPrev} prevName={d.prev_period ? quarterName(d.prev_period) : null} />
       {d.periods.length > 1 && (

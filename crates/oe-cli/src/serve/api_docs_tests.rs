@@ -2,6 +2,7 @@
 //! error status codes, JSON serializers, and CSV exports in `oe serve`.
 
 use super::auth::{check, Config, Decision};
+use super::fundsjson::{company_moves_json, compare_json, managers_json, position_moves_json};
 use super::handlers::{Shared, Worker, V1_ROUTES};
 use super::http::{parse_head, Request, Response};
 use super::json::*;
@@ -939,6 +940,129 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                 prev_value_usd: Some(800_000.0),
                 pct_of_company: Some(1.0),
                 shares_suspect: false,
+            }],
+        }),
+    );
+
+    let move_quarter = oe_store::MovePeriod {
+        period: "2026-06-30".into(),
+        prev_period: "2026-03-31".into(),
+        managers_both: 2,
+        managers_only_now: 1,
+        managers_only_prev: 0,
+        companies: 1,
+        unlinked_positions: 1,
+        unlinked_value_usd: 1.0,
+        linked_value_usd: 2.0,
+        suspect_left_out: 0,
+        splits: 0,
+        matched_by_name: 0,
+    };
+    check_payload(
+        "/v1/holdings/managers",
+        &managers_json(&oe_store::ManagerList {
+            period: Some("2026-06-30".into()),
+            total: 1,
+            rows: vec![oe_store::ManagerListRow {
+                filer_cik: 1067983,
+                name: "Example Fund".into(),
+                period: "2026-06-30".into(),
+                positions: 3,
+                value_usd: 1_000_000.0,
+                quarters: 2,
+            }],
+        }),
+    );
+
+    let compare_row = oe_store::CompareRow {
+        issuer_cik: Some(320193),
+        issuer_name: "Example Corp".into(),
+        ticker: Some("EXMP".into()),
+        class_title: "COM".into(),
+        class_before: Some("COM SHS".into()),
+        matched_by_name: false,
+        shares_from: Some(100.0),
+        value_from: Some(1_000.0),
+        shares_to: Some(150.0),
+        value_to: Some(1_600.0),
+        kind: oe_store::MoveKind::Added,
+        split_factor: Some(2.0),
+        share_change_pct: Some(50.0),
+        value_change_usd: 600.0,
+        traded_usd: Some(533.0),
+    };
+    let comparison = oe_store::QuarterCompare {
+        filer_cik: 1067983,
+        name: "Example Fund".into(),
+        quarters: vec![oe_store::ManagerQuarter {
+            period: "2026-06-30".into(),
+            positions: 1,
+            value_usd: 1_600.0,
+        }],
+        from: Some("2026-03-31".into()),
+        to: Some("2026-06-30".into()),
+        problem: None,
+        missing: Vec::new(),
+        splits_unchecked: Vec::new(),
+        other_lines: 0,
+        rows: vec![compare_row.clone()],
+    };
+    check_payload(
+        "/v1/holdings/compare",
+        &compare_json(&comparison, 1, std::slice::from_ref(&compare_row)),
+    );
+    let compare_hdr = oe_store::compare_csv(&comparison, &[&compare_row])
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        sections["/v1/holdings/compare.csv"].contains(&compare_hdr),
+        "compare.csv header not documented verbatim in docs/api-v1.md:\n{compare_hdr}"
+    );
+
+    check_payload(
+        "/v1/holdings/moves",
+        &company_moves_json(&oe_store::MovesPage {
+            quarter: Some(move_quarter.clone()),
+            periods: vec!["2026-06-30".into()],
+            total: 1,
+            rows: vec![oe_store::CompanyMove {
+                issuer_cik: 320193,
+                issuer_name: "Example Corp".into(),
+                ticker: Some("EXMP".into()),
+                holders_prev: 1,
+                holders_now: 2,
+                new_n: 1,
+                added_n: 0,
+                trimmed_n: 0,
+                closed_n: 0,
+                new_value: 1.0,
+                added_value: 0.0,
+                trimmed_value: 0.0,
+                closed_value: 0.0,
+                value_now: 2.0,
+                largest: Some((1067983, "Example Fund".into())),
+                split_adjusted: false,
+            }],
+        }),
+    );
+    check_payload(
+        "/v1/holdings/moves/positions",
+        &position_moves_json(&oe_store::MovesPage {
+            quarter: Some(move_quarter),
+            periods: vec!["2026-06-30".into()],
+            total: 1,
+            rows: vec![oe_store::PositionMove {
+                filer_cik: 1067983,
+                manager: "Example Fund".into(),
+                issuer_cik: 320193,
+                issuer_name: "Example Corp".into(),
+                ticker: None,
+                value_prev: 0.0,
+                value_now: 5.0,
+                amount_usd: 5.0,
+                split_adjusted: false,
             }],
         }),
     );
