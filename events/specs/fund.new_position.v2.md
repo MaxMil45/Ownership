@@ -26,6 +26,9 @@ The event: a new, material 13F position, between two consecutive quarters.
 - **G5, splits.** The median share ratio of the common holders (at least 5) is read as a split when it is within 2% of a usual ratio (3:2, 2:1, 3:1 ... 100:1 or the reverse), the median price moved the other way (at least 15%), and the two together leave the value between 0.35 and 2.5 times what it was. The wider `@1` test (any ratio outside `[0.85, 1.15]`, value between 0.60 and 1.60) still applies to other ratios.
 - **G6, company size.** For a company with one share class, a position larger than the shares outstanding is not used.
 
+- **G7, not shares** (added after the first run). A position in which convertible notes, warrants or rights, entered by the filer as shares, make up 10% or more of the count gives no event.
+- **G8, a lone repaired line** (added after the first run). The holdings table multiplies or divides a value by 1,000 when it is that far off the other managers' price. If a line put right that way makes up 10% or more of the position, and less than half of the report's stock lines were put right, the share count is as likely to be the wrong figure as the value: no event.
+
 An event left out by a guard is not shown anywhere as an event; the position stays visible as filed on the fund's and the company's pages.
 
 **Company name.** Events carry the company's name from the company directory, not the name one filer typed.
@@ -35,3 +38,13 @@ Everything not mentioned here is as in `@1` ([spec](fund.new_position.v1.md)). T
 ## How it is accepted
 
 Written before the code. After a full rebuild: the 60 largest events are read against the filings, and none may show one of the faults above; the number of `@1` events lost is reported per rule.
+
+### First run (2026-12-23): not accepted
+
+The faults in the table above were gone, but reading the 60 largest events found others, so the rules were amended before `@2` was used anywhere:
+
+- **The holdings table itself repaired good values into wrong ones.** A value is compared with the median of the managers who wrote the same class title, and when most of a small group (class "Equity" or "CS") filed in the wrong unit, that median is wrong: Liontrust, 2022-03-31, IQVIA at $231,210 a share ($238B). About 26,000 lines in 4,400 reports. Put right at the source (ADR 0012 addendum 11): a class median that is 1,000 times off the company's is not used, and lines with no median follow the unit of the rest of their report (Phoenician / Dino Polska, $8.1B for $8.1M).
+- Notes counted as shares: Nomura / EchoStar, 2025-12-31, "177 million shares", $19.2B: G7.
+- One line put right alone: Squarepoint / Berkshire Hathaway, 2022-09-30, 35,683 class A shares, $13.2B: G8.
+
+Large changes that agree in shares, value and price are kept as filed, even when they look like a reporting change (IEQ Capital / AppLovin, Toronto Dominion / Schwab): nothing in the filing contradicts them.
