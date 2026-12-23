@@ -1,19 +1,19 @@
 //! `oe fund-events` and shared helpers for Form 13F fund-position events
-//! (`fund.new_position@1`, `fund.exit@1`, `fund.big_change@1`) and registry
+//! (`fund.new_position@2`, `fund.exit@2`, `fund.big_change@2`) and registry
 //! investor enrichment across all alerts (Phase 2 P9).
 
 use oe_alerts::watchlist::Watchlist;
 use oe_alerts::{convert, render, Alert};
 use oe_core::{Cik, Date};
 use oe_events::{
-    detect_fund_positions, FundAction, FundPositionChange, FundPositionEvent, FundPositionParams,
-    FUND_BIG_CHANGE_RULE_ID, FUND_EXIT_RULE_ID, FUND_NEW_POSITION_RULE_ID,
+    detect_fund_positions, price_agrees, FundAction, FundPositionChange, FundPositionEvent,
+    FundPositionParams, FUND_BIG_CHANGE_RULE_ID, FUND_EXIT_RULE_ID, FUND_NEW_POSITION_RULE_ID,
 };
 use oe_store::{
-    f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
-    f13_store_cached_events, identity_key_for_alert, investor_ciks, latest_complete_period,
-    resolve_identities, resolve_investor, Client, F13CachedEvent, F13ChangeRow, F13EventScope,
-    F13PeriodFingerprint,
+    directory_names, f13_cached_periods, f13_load_cached_events, f13_period_fingerprints,
+    f13_position_changes, f13_store_cached_events, f13_unusable, identity_key_for_alert,
+    investor_ciks, latest_complete_period, resolve_identities, resolve_investor, Client,
+    F13CachedEvent, F13ChangeRow, F13EventScope, F13Holding, F13PeriodFingerprint,
 };
 use std::collections::HashSet;
 
@@ -67,7 +67,7 @@ pub fn to_change(r: F13ChangeRow) -> Option<FundPositionChange> {
     })
 }
 
-/// Runs the three `fund.*@1` rules over PostgreSQL 13F positions matching `scope`.
+/// Runs the three `fund.*@2` rules over PostgreSQL 13F positions matching `scope`.
 pub fn fund_position_events(
     client: &mut Client,
     scope: &F13EventScope,
@@ -75,7 +75,55 @@ pub fn fund_position_events(
 ) -> Result<Vec<FundPositionEvent>, String> {
     let rows = f13_position_changes(client, scope).map_err(|e| e.to_string())?;
     let changes: Vec<FundPositionChange> = rows.into_iter().filter_map(to_change).collect();
-    Ok(detect_fund_positions(&changes, params))
+    let events = detect_fund_positions(&changes, params);
+    let mut events = drop_unusable(client, events)?;
+    name_companies(client, &mut events)?;
+    Ok(events)
+}
+
+/// Leaves out events built on figures that do not hold up: a value per share the
+/// other managers did not report, notes counted as shares, or a value put right
+/// alone in its report (guards G1, G7 and G8 of the `fund.*@2` specs).
+fn drop_unusable(
+    client: &mut Client,
+    events: Vec<FundPositionEvent>,
+) -> Result<Vec<FundPositionEvent>, String> {
+    let sides = |e: &FundPositionEvent| -> Vec<F13Holding> {
+        let side = |d: Date| (e.filer_cik.0 as i64, e.issuer_cik.0 as i64, d.to_string());
+        match e.action {
+            FundAction::NewPosition => vec![side(e.period)],
+            FundAction::Exit => vec![side(e.prev_period)],
+            FundAction::Added | FundAction::Cut => vec![side(e.prev_period), side(e.period)],
+        }
+    };
+    let all: Vec<F13Holding> = events.iter().flat_map(sides).collect();
+    let off = f13_unusable(client, &all, price_agrees).map_err(|e| e.to_string())?;
+    let before = events.len();
+    let kept: Vec<FundPositionEvent> = events
+        .into_iter()
+        .filter(|e| !sides(e).iter().any(|s| off.contains(s)))
+        .collect();
+    if kept.len() < before {
+        eprintln!(
+            "13F: {} event(s) left out, their figures do not fit the other managers' or are not shares",
+            before - kept.len()
+        );
+    }
+    Ok(kept)
+}
+
+/// The company's own name instead of the one a filer typed.
+fn name_companies(client: &mut Client, events: &mut [FundPositionEvent]) -> Result<(), String> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let names = directory_names(client).map_err(|e| e.to_string())?;
+    for e in events {
+        if let Some(n) = names.get(&e.issuer_cik.0) {
+            e.issuer_name.clone_from(n);
+        }
+    }
+    Ok(())
 }
 
 /// Summary of how many 13F quarters were served from `f13_event_cache` vs
@@ -92,7 +140,7 @@ pub struct F13CacheStats {
 /// invalidates cached quarters.
 pub fn f13_cache_version(params: &FundPositionParams) -> String {
     format!(
-        "fund@1|mv={:x}|mlv={:x}|mp={:x}|mc={:x}|ma={:x}|mcut={:x}",
+        "fund@2|mv={:x}|mlv={:x}|mp={:x}|mc={:x}|ma={:x}|mcut={:x}",
         params.min_value_usd.to_bits(),
         params.min_large_value_usd.to_bits(),
         params.min_portfolio_pct.to_bits(),
@@ -102,8 +150,10 @@ pub fn f13_cache_version(params: &FundPositionParams) -> String {
     )
 }
 
-fn action_to_str(action: FundAction) -> &'static str {
+fn action_to_str(action: FundAction, by_value: bool) -> &'static str {
     match action {
+        FundAction::Added if by_value => "added_by_value",
+        FundAction::Cut if by_value => "cut_by_value",
         FundAction::NewPosition => "new",
         FundAction::Exit => "exit",
         FundAction::Added => "added",
@@ -115,8 +165,8 @@ fn str_to_action(s: &str) -> Option<FundAction> {
     match s {
         "new" => Some(FundAction::NewPosition),
         "exit" => Some(FundAction::Exit),
-        "added" => Some(FundAction::Added),
-        "cut" => Some(FundAction::Cut),
+        "added" | "added_by_value" => Some(FundAction::Added),
+        "cut" | "cut_by_value" => Some(FundAction::Cut),
         _ => None,
     }
 }
@@ -137,7 +187,7 @@ fn to_cached_event(e: &FundPositionEvent) -> F13CachedEvent {
         period: e.period.to_string(),
         prev_period: e.prev_period.to_string(),
         rule_id: e.rule_id.to_string(),
-        action: action_to_str(e.action).to_string(),
+        action: action_to_str(e.action, e.change_by_value).to_string(),
         filer_cik: e.filer_cik.0 as i64,
         filer_name: e.filer_name.clone(),
         issuer_cik: e.issuer_cik.0 as i64,
@@ -163,6 +213,7 @@ fn from_cached_event(r: F13CachedEvent) -> Option<FundPositionEvent> {
     Some(FundPositionEvent {
         rule_id: str_to_rule_id(&r.rule_id)?,
         action: str_to_action(&r.action)?,
+        change_by_value: r.action.ends_with("_by_value"),
         filer_cik: Cik(r.filer_cik as u64),
         filer_name: r.filer_name,
         investor_id: None,
@@ -191,7 +242,7 @@ fn from_cached_event(r: F13CachedEvent) -> Option<FundPositionEvent> {
     })
 }
 
-/// Returns all `fund.*@1` events across loaded consecutive 13F quarters,
+/// Returns all `fund.*@2` events across loaded consecutive 13F quarters,
 /// reusing `f13_event_cache` for quarters whose inputs and rule thresholds are
 /// unchanged and recomputing only missing/changed quarters (or all quarters
 /// when `force_rebuild` is true).
@@ -231,6 +282,8 @@ pub fn cached_fund_position_events(
         let rows =
             f13_load_cached_events(client, Some(&clean_periods)).map_err(|e| e.to_string())?;
         events.extend(rows.into_iter().filter_map(from_cached_event));
+        // The directory may have been rebuilt since the quarter was cached.
+        name_companies(client, &mut events)?;
     }
 
     if !dirty.is_empty() {

@@ -242,7 +242,7 @@ USAGE:
 
     oe fund-events [--period YYYY-MM-DD] [--investor <id> | --cik <n>]
                    [--min-value <dollars>] [--min-weight <pct>] [--limit <n>]
-        List Form 13F fund-position events (fund.new_position@1, fund.exit@1, fund.big_change@1)
+        List Form 13F fund-position events (fund.new_position@2, fund.exit@2, fund.big_change@2)
         from PostgreSQL (default: latest complete quarter, up to 50 events). Needs DATABASE_URL.
 
     oe prices-import <file.zip | folder>

@@ -3252,6 +3252,50 @@ fn fund_position_events_and_investor_feed_filter() {
     keys_b.sort();
     assert_eq!(keys_t, keys_b, "targeted and bulk scan paths must match");
 
+    // A value per share that no other manager reported is caught, a second share
+    // class with its own price is not, and names come from the directory.
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, filed_on, accession)
+             SELECT m, date '2026-06-30', 'c5001|CLASS B||SH', 5001, 'Invented Alpha Corp', 'CLASS B', 'SH', 10, 1000000, date '2026-08-10', 'b' || m
+             FROM generate_series(2001, 2006) m
+             UNION ALL
+             SELECT 2010, date '2026-06-30', 'c5001|COM||SH', 5001, 'Invented Alpha Corp', 'COM', 'SH', 1000000, 1000000000, date '2026-08-10', 'c2010'
+             UNION ALL
+             SELECT 2011, date '2026-06-30', 'c5001|NOTE 3 875 11 3||SH', 5001, 'Invented Alpha Corp', 'NOTE', 'SH', 1000000, 100000000, date '2026-08-10', 'c2011'
+             UNION ALL
+             SELECT m, date '2026-06-30', 'c' || i || '|COM||SH', i, 'Co', 'COM', 'SH', 1000000, 100000000, date '2026-08-10', 'd' || m
+             FROM (VALUES (2012), (2013)) f(m), (VALUES (5001), (5002), (5003)) g(i);
+             UPDATE f13_position SET value_scaled = 3
+             WHERE filer_cik = 2013 OR (filer_cik = 2012 AND issuer_cik = 5001);
+             DELETE FROM f13_implied_price;
+             INSERT INTO f13_implied_price (issuer_cik, period, median_price, managers)
+             VALUES (5001, '2026-06-30', 100, 12);
+             DELETE FROM issuer_directory;
+             INSERT INTO issuer_directory (cik, name, source) VALUES (5001, 'Invented Alpha Corporation', 'sec_list');",
+        )
+        .unwrap();
+    let side = |filer: i64, issuer: i64| (filer, issuer, "2026-06-30".to_string());
+    let off = oe_store::f13_unusable(
+        &mut s.client,
+        &[
+            side(1001, 5001), // $100 a share, as everyone else
+            side(2001, 5001), // $100,000 a share, as every other class B holder
+            side(2010, 5001), // $1,000 a share: ten times the others
+            side(2011, 5001), // notes entered as shares
+            side(2012, 5001), // the only value of its report that was put right
+            side(2013, 5001), // the whole report was put right: trusted
+            side(1001, 5003), // no median: not judged
+        ],
+        |a, b| a / b <= 1.25 && b / a <= 1.25,
+    )
+    .unwrap();
+    let mut off: Vec<i64> = off.into_iter().map(|h| h.0).collect();
+    off.sort_unstable();
+    assert_eq!(off, [2010, 2011, 2012]);
+    let names = oe_store::directory_names(&mut s.client).unwrap();
+    assert_eq!(names[&5001], "Invented Alpha Corporation");
+
     // Verify investor_ciks and event_feed investor_id GIN filtering.
     let (cid, ciks) = oe_store::investor_ciks(&mut s.client, "cik:1001")
         .unwrap()
@@ -3659,6 +3703,65 @@ fn f13_event_cache_roundtrip_invalidation_and_race_guard() {
 
 #[test]
 #[ignore = "needs OE_TEST_DATABASE_URL"]
+fn a_value_in_the_wrong_unit_is_put_right_by_the_company_not_a_mistaken_class() {
+    let mut s = Scratch::new("f13unit");
+    migrate(&mut s.client).unwrap();
+    // Twenty managers write class COM at $100 a share. Of the six that write
+    // EQUITY, five filed 1,000 times too much and one (3006) filed it right.
+    // CL A really costs 1,500 times as much. Manager 3001 also holds a company
+    // nobody else has, in the same wrong unit; 3006 holds another, right.
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+             VALUES ('2026q2', 'u', '2026-06-01', '2026-08-31', 1, 1, 1);
+             CREATE TEMP TABLE t (m bigint, k text, issuer bigint, shares float8, value float8);
+             INSERT INTO t SELECT 2000 + g, 'c5001|COM||SH', 5001, 10, 1000 FROM generate_series(1, 20) g;
+             INSERT INTO t SELECT 3000 + g, 'c5001|EQUITY||SH', 5001, 10, 1000000 FROM generate_series(1, 5) g;
+             INSERT INTO t VALUES (3006, 'c5001|EQUITY||SH', 5001, 10, 1000);
+             INSERT INTO t SELECT 2000 + g, 'c5001|CL A||SH', 5001, 10, 1500000 FROM generate_series(1, 5) g;
+             INSERT INTO t SELECT 2000 + g, k || '|COM||SH', substr(k, 2)::bigint, 10, 1000
+               FROM generate_series(1, 5) g, unnest(ARRAY['c5002', 'c5003']) k;
+             INSERT INTO t SELECT 3001, k || '|COM||SH', substr(k, 2)::bigint, 10, 1000000
+               FROM unnest(ARRAY['c5002', 'c5003', 'c5009']) k;
+             INSERT INTO t VALUES (3006, 'c5008|COM||SH', 5008, 10, 1000);
+             INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, data_set)
+             SELECT DISTINCT 'a' || m, m, 'Fund ' || m, '2026-06-30'::date, '2026-08-10'::date, '13F-HR', '13F HOLDINGS REPORT', false, '2026q2' FROM t;
+             INSERT INTO f13_holding (accession, line, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, security_key)
+             SELECT 'a' || m, row_number() OVER (PARTITION BY m ORDER BY k), issuer, 'Co', split_part(k, '|', 2), 'SH', shares, value, k FROM t;",
+        )
+        .unwrap();
+    let check = |c: &mut oe_store::Client, how: &str| {
+        let mut value = |m: i64, k: &str| -> f64 {
+            c.query_one(
+                "SELECT value_usd FROM f13_position WHERE filer_cik = $1 AND security_key = $2",
+                &[&m, &k],
+            )
+            .unwrap()
+            .get(0)
+        };
+        assert_eq!(value(3001, "c5001|EQUITY||SH"), 1000.0, "{how}: put right");
+        assert_eq!(value(3006, "c5001|EQUITY||SH"), 1000.0, "{how}: was right");
+        assert_eq!(
+            value(2001, "c5001|CL A||SH"),
+            1_500_000.0,
+            "{how}: dear class"
+        );
+        assert_eq!(
+            value(3001, "c5009|COM||SH"),
+            1000.0,
+            "{how}: follows its report"
+        );
+        assert_eq!(value(3006, "c5008|COM||SH"), 1000.0, "{how}: left alone");
+    };
+    oe_store::rebuild_positions(&mut s.client).unwrap();
+    check(&mut s.client, "full");
+    oe_store::rebuild_positions_for(&mut s.client, &["2026q2".to_string()]).unwrap();
+    check(&mut s.client, "incremental");
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
 fn a_combination_report_is_split_by_whose_accounts_each_line_is() {
     let mut s = Scratch::new("f13fam");
     migrate(&mut s.client).unwrap();
@@ -4016,8 +4119,17 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
     // Every study's population query runs on this schema; method@2 studies
     // store their cluster unit.
     for d in oe_store::STUDIES {
-        let run = oe_store::run_study_with(&mut s.client, d, 50)
-            .unwrap_or_else(|e| panic!("{}: {e}", d.id()));
+        let run = match oe_store::run_study_with(&mut s.client, d, 50) {
+            Ok(run) => run,
+            // No case of this kind here: the query ran, and nothing is stored.
+            Err(e) if e.to_string().contains("has no cases") => {
+                assert!(oe_store::latest_run(&mut s.client, &d.id())
+                    .unwrap()
+                    .is_none());
+                continue;
+            }
+            Err(e) => panic!("{}: {e}", d.id()),
+        };
         let unit: Option<String> = s
             .client
             .query_one(

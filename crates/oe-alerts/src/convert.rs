@@ -565,6 +565,12 @@ pub fn fund_position(e: &FundPositionEvent) -> Alert {
             "Company share ({when}): {p:.2}% of shares outstanding."
         ));
     }
+    if e.change_by_value {
+        details.push(
+            "The holding mixes share classes, so the change is measured by value at the later quarter's prices, not by share count."
+                .into(),
+        );
+    }
     if e.split_adjusted {
         details
             .push("Share change was adjusted for an apparent stock split between quarters.".into());
@@ -798,10 +804,11 @@ mod tests {
             portfolio_pct: Some(2.0),
             pct_of_company: Some(2.5),
             share_change_pct: None,
+            change_by_value: false,
             split_adjusted: false,
         };
         let a = fund_position(&e);
-        assert_eq!(a.key, "fund.exit@1|0001067983|0000320193|2026-06-30");
+        assert_eq!(a.key, "fund.exit@2|0001067983|0000320193|2026-06-30");
         assert!(a.headline.contains("no longer reports"));
         assert!(a.headline.contains("as of 2026-06-30, filed 2026-08-14"));
         assert_eq!(a.percent, Some(2.5));

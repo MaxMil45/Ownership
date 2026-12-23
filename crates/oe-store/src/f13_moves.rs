@@ -87,7 +87,8 @@ pub fn security_group(security_key: &str) -> String {
 /// The split a quarter's holdings show, as new shares per old share: the
 /// median manager's share count moved by `share_ratio`, which is within 2% of
 /// a split ratio, and the median value per share moved by `price_ratio`, the
-/// other way, so that the two together leave the value roughly where it was.
+/// other way, so that the two together leave the value within 0.35 and 2.5
+/// times what it was (a price can double or halve in a quarter).
 pub fn split_factor(share_ratio: f64, price_ratio: f64) -> Option<f64> {
     if !(share_ratio.is_finite() && price_ratio.is_finite())
         || share_ratio <= 0.0
@@ -106,9 +107,14 @@ pub fn split_factor(share_ratio: f64, price_ratio: f64) -> Option<f64> {
     } else {
         1.0 / near(1.0 / share_ratio)?
     };
-    (0.6..=1.6)
-        .contains(&(factor * price_ratio))
-        .then_some(factor)
+    // The price must have moved the other way. The two need not cancel out: KLA's
+    // price doubled in the quarter of its 10 for 1 split (10 x 0.205 = 2.05).
+    let opposite = if factor > 1.0 {
+        price_ratio <= 0.85
+    } else {
+        price_ratio >= 1.15
+    };
+    (opposite && (0.35..=2.5).contains(&(factor * price_ratio))).then_some(factor)
 }
 
 // ---------------------------------------------------------------------------
@@ -1624,6 +1630,7 @@ mod tests {
         assert_eq!(split_factor(1.30, 0.71), None);
         // A doubling with no price drop is buying.
         assert_eq!(split_factor(2.0, 1.0), None);
+        assert_eq!(split_factor(10.02, 0.205), Some(10.0), "KLA, 2026");
         assert_eq!(split_factor(f64::NAN, 0.5), None);
     }
 

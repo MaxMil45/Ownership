@@ -264,3 +264,11 @@ Still open: a company whose most written name does not resolve (Ferrari and CNH,
 
 Not fixed: some companies have a wrong share count on file (Granite Point's cover page gives a preferred class), so they stay unlinked. N-PORT linking does not give report quarters and is unchanged.
 
+## Addendum 11: the unit repair checks its own yardstick (2026-12-23)
+
+A value 300 to 3,000 times off the median of the managers holding the same security that quarter is put right by 1,000 (`value_scaled`). Since 2026-12-16 the median is taken per share class first, so that Berkshire's class A is not judged by class B. But a class is the title a filer typed: when five or more managers write "EQUITY" for common stock and most of them filed in the wrong unit, that small group's median is wrong, and the managers who filed correctly were "put right" into values 1,000 times off (Liontrust, 2022-03-31: IQVIA at $231,210 a share, $238B). About 2,900 class-quarters, 26,000 lines in 4,400 reports.
+
+- A class median 800 to 1,250 times off the company's own median (either way) is replaced by the company's. Berkshire's class A is about 1,500 times class B and is not touched; notes, warrants and rights are left out, their price can really be a thousandth of the share's.
+- A line no median can judge (fewer than 5 holders) follows the unit of its report when more than half of the report's judged lines (at least 3) were put right the same way.
+
+Limits: a security that really costs between 800 and 1,250 times the company's other class would be judged wrongly (none known), and a company held by few managers, most of them wrong, still has a wrong median. Applies after `oe bulk-13f --offline --rebuild`.

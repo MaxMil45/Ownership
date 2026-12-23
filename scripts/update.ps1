@@ -40,6 +40,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 $env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/$Database"
 
+# Confirm-DbPort, Get-BackupNote
+. (Join-Path $PSScriptRoot "db-ready.ps1")
+
 function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 
 if (-not $env:OE_USER_AGENT) {
@@ -110,6 +113,11 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "could not create the database $Database" }
         }
     }
+    # Ready inside its container, then reachable from Windows.
+    $t = Get-Date
+    do { Start-Sleep 1; docker exec oe-postgres pg_isready -U oe -d ownership *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalSeconds -lt 120)
+    if ($LASTEXITCODE -ne 0) { throw "the database did not become ready" }
+    if (-not (Confirm-DbPort)) { exit 1 }
     # Ready as soon as it answers (it was a fixed 10 s wait).
     $t = Get-Date
     do {
@@ -343,6 +351,8 @@ try {
     $b = $last.ToString("yyyy-MM-dd")
     if ($last -lt $to) { Say "the SEC has not published $($last.AddDays(1).ToString('yyyy-MM-dd')) to $($to.ToString('yyyy-MM-dd')) yet: the next run starts there" }
     Set-Content $stateFile $b
+    $note = Get-BackupNote $repo
+    if ($note) { Say $note }
     Say "done: up to date through $b"
 }
 finally {

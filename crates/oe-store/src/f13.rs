@@ -1014,6 +1014,14 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
          GROUP BY 1, 2 HAVING count(*) >= 5;
          ALTER TABLE f13_price_iss ADD PRIMARY KEY (issuer, period);
          ANALYZE f13_price_iss;
+         -- A class whose own median is 1,000 times off the company's was mostly
+         -- filed in the wrong unit: judge its lines by the company's median.
+         UPDATE f13_price_sec s SET median = i.median
+         FROM f13_price_iss i
+         WHERE i.issuer = split_part(s.security_key, '|', 1) AND i.period = s.period AND i.median > 0
+           AND (s.median BETWEEN i.median * 800 AND i.median * 1250
+             OR s.median BETWEEN i.median / 1250 AND i.median / 800)
+           AND split_part(s.security_key, '|', 2) !~ '(^(W EXP|RIGHT|RTS?\\M|WTS?\\M|NOTE|DEB|DBCV)|WARRANT|CONV\\M.*(NOTE|NT|DEB|BOND|BD))';
          WITH med AS (
              SELECT p.filer_cik, p.period, p.security_key,
                     coalesce(ps.median, pi.median) AS median
@@ -1030,6 +1038,29 @@ pub fn rebuild_positions(client: &mut Client) -> Result<F13BuildReport, StoreErr
            AND pr.median > 0
            AND ((p.value_usd / p.shares BETWEEN pr.median / 3000 AND pr.median / 300)
              OR (p.value_usd / p.shares BETWEEN pr.median * 300 AND pr.median * 3000));
+         -- Lines no median can judge follow the unit of the rest of the report.
+         WITH unit AS (
+             SELECT p.filer_cik, p.period,
+                    count(*) FILTER (WHERE p.value_scaled = 3) AS up,
+                    count(*) FILTER (WHERE p.value_scaled = -3) AS down, count(*) AS judged
+             FROM f13_position p
+             LEFT JOIN f13_price_sec ps ON ps.security_key = p.security_key AND ps.period = p.period
+             LEFT JOIN f13_price_iss pi ON pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period
+             WHERE p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+               AND coalesce(ps.median, pi.median) > 0
+             GROUP BY 1, 2
+         )
+         UPDATE f13_position p
+         SET value_usd = p.value_usd * CASE WHEN u.up > u.down THEN 1000 ELSE 0.001 END,
+             value_scaled = CASE WHEN u.up > u.down THEN 3 ELSE -3 END
+         FROM unit u
+         WHERE p.filer_cik = u.filer_cik AND p.period = u.period
+           AND u.judged >= 3 AND greatest(u.up, u.down) * 2 > u.judged
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+           AND NOT EXISTS (SELECT 1 FROM f13_price_sec ps
+                           WHERE ps.security_key = p.security_key AND ps.period = p.period)
+           AND NOT EXISTS (SELECT 1 FROM f13_price_iss pi
+                           WHERE pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period);
          -- After that, a value per share still over five times off the median
          -- is a wrong share count as filed (63 million Apple shares worth $68
          -- million): marked, and left out of company totals and rankings.
@@ -1195,6 +1226,14 @@ pub fn rebuild_positions_for(
          GROUP BY 1, 2 HAVING count(*) >= 5;
          ALTER TABLE f13_price_iss ADD PRIMARY KEY (issuer, period);
          ANALYZE f13_price_iss;
+         -- A class whose own median is 1,000 times off the company's was mostly
+         -- filed in the wrong unit: judge its lines by the company's median.
+         UPDATE f13_price_sec s SET median = i.median
+         FROM f13_price_iss i
+         WHERE i.issuer = split_part(s.security_key, '|', 1) AND i.period = s.period AND i.median > 0
+           AND (s.median BETWEEN i.median * 800 AND i.median * 1250
+             OR s.median BETWEEN i.median / 1250 AND i.median / 800)
+           AND split_part(s.security_key, '|', 2) !~ '(^(W EXP|RIGHT|RTS?\\M|WTS?\\M|NOTE|DEB|DBCV)|WARRANT|CONV\\M.*(NOTE|NT|DEB|BOND|BD))';
          WITH med AS (
              SELECT p.filer_cik, p.period, p.security_key,
                     coalesce(ps.median, pi.median) AS median
@@ -1212,6 +1251,30 @@ pub fn rebuild_positions_for(
            AND pr.median > 0
            AND ((p.value_usd / p.shares BETWEEN pr.median / 3000 AND pr.median / 300)
              OR (p.value_usd / p.shares BETWEEN pr.median * 300 AND pr.median * 3000));
+         -- Lines no median can judge follow the unit of the rest of the report.
+         WITH unit AS (
+             SELECT p.filer_cik, p.period,
+                    count(*) FILTER (WHERE p.value_scaled = 3) AS up,
+                    count(*) FILTER (WHERE p.value_scaled = -3) AS down, count(*) AS judged
+             FROM f13_position p
+             JOIN f13_touched t ON t.filer_cik = p.filer_cik AND t.period = p.period
+             LEFT JOIN f13_price_sec ps ON ps.security_key = p.security_key AND ps.period = p.period
+             LEFT JOIN f13_price_iss pi ON pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period
+             WHERE p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+               AND coalesce(ps.median, pi.median) > 0
+             GROUP BY 1, 2
+         )
+         UPDATE f13_position p
+         SET value_usd = p.value_usd * CASE WHEN u.up > u.down THEN 1000 ELSE 0.001 END,
+             value_scaled = CASE WHEN u.up > u.down THEN 3 ELSE -3 END
+         FROM unit u
+         WHERE p.filer_cik = u.filer_cik AND p.period = u.period
+           AND u.judged >= 3 AND greatest(u.up, u.down) * 2 > u.judged
+           AND p.share_type = 'SH' AND p.put_call IS NULL AND p.shares > 0 AND p.value_usd > 0
+           AND NOT EXISTS (SELECT 1 FROM f13_price_sec ps
+                           WHERE ps.security_key = p.security_key AND ps.period = p.period)
+           AND NOT EXISTS (SELECT 1 FROM f13_price_iss pi
+                           WHERE pi.issuer = split_part(p.security_key, '|', 1) AND pi.period = p.period);
          WITH med AS (
              SELECT p.filer_cik, p.period, p.security_key,
                     coalesce(ps.median, pi.median) AS median

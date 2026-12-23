@@ -18,8 +18,9 @@ pub use activist::{
 };
 pub use cluster_buy::{detect_cluster_buys, ClusterBuyEvent, ClusterBuyParams};
 pub use fund_position::{
-    detect_fund_position, detect_fund_positions, FundAction, FundPositionChange, FundPositionEvent,
-    FundPositionParams, FUND_BIG_CHANGE_RULE_ID, FUND_EXIT_RULE_ID, FUND_NEW_POSITION_RULE_ID,
+    detect_fund_position, detect_fund_positions, price_agrees, FundAction, FundPositionChange,
+    FundPositionEvent, FundPositionParams, FUND_BIG_CHANGE_RULE_ID, FUND_EXIT_RULE_ID,
+    FUND_NEW_POSITION_RULE_ID,
 };
 pub use plan_terminated::{
     detect_plan_terminations, detect_plan_terminations_with_ledger, EarlierAdoption, PlanLife,
