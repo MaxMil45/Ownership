@@ -1,0 +1,37 @@
+# `fund.new_position@2`
+
+**Status:** active, replaces `@1` · **Written:** 2026-12-23, before the code · **Code:** `crates/oe-events/src/fund_position.rs` · **Store:** `crates/oe-store/src/f13_events.rs` · **Alerts:** `crates/oe-alerts/src/convert.rs`
+
+The event: a new, material 13F position, between two consecutive quarters.
+
+## What changed from `@1`, and why
+
+`@1` ran over 101 quarters and gave 114 events of more than $10 billion. Reading the largest against the filings (2026-12-23) showed faults of the rule and of the data it reads, not real trades:
+
+| Fault | Example | Guard |
+| --- | --- | --- |
+| Share classes of very different price were added up and priced as one | Qube / Berkshire Hathaway, 2025-03-31: 387,856 B shares sold, 26 A shares left, shown as a $310B cut; the holding was $224M | G4 |
+| Share counts written in the value column, then multiplied by 1,000 as a wrong unit | J. Stern & Co., 2025-12-31: every line worth exactly $1,000 a share | G1, G2 |
+| A share count 1,000 times too large, put right as if the value were too small | Verition / Wells Fargo preferred, 2021-12-31: $84B | G2 |
+| The filer's security code belongs to another company | Vestor Capital, 2025-12-31: "JP Morgan Chase" at $327 a share under Kimberly-Clark's code | G1 |
+| The quarter before has a report but no usable holdings | Norges Bank, 2026-03-31: one empty line, so all 1,617 holdings of the next quarter looked new | G3 |
+| A split was missed because the price rose at the same time | KLA, 10 for 1 in 2026: BlackRock and Vanguard "+902%" | G5 |
+
+## Guards (all three `fund.*@2` rules)
+
+- **G1, price check.** On each side that is used, the position's value per share must be within 25% of the median of the managers holding that company that quarter (`f13_implied_price`, at least 5 managers). A position outside it is checked class by class against the median of its own security (at least 5 managers): every line must be within 25%. A position that fails, or whose class cannot be checked while the company's price disagrees, gives no event. A company with fewer than 5 managers has no median: its positions are not checked.
+- **G2, portfolio jump.** No event when the manager's 13F stock portfolio is more than 5 times larger or smaller than the quarter before: a unit or reporting fault, or a manager that is not the same.
+- **G3, empty quarter.** No event when either quarter's report has no usable stock holdings.
+- **G4, value-based change** (`fund.big_change` only), see its definition.
+- **G5, splits.** The median share ratio of the common holders (at least 5) is read as a split when it is within 2% of a usual ratio (3:2, 2:1, 3:1 ... 100:1 or the reverse), the median price moved the other way (at least 15%), and the two together leave the value between 0.35 and 2.5 times what it was. The wider `@1` test (any ratio outside `[0.85, 1.15]`, value between 0.60 and 1.60) still applies to other ratios.
+- **G6, company size.** For a company with one share class, a position larger than the shares outstanding is not used.
+
+An event left out by a guard is not shown anywhere as an event; the position stays visible as filed on the fund's and the company's pages.
+
+**Company name.** Events carry the company's name from the company directory, not the name one filer typed.
+
+Everything not mentioned here is as in `@1` ([spec](fund.new_position.v1.md)). The alert key carries the rule id, so the switch alerts recent events once more.
+
+## How it is accepted
+
+Written before the code. After a full rebuild: the 60 largest events are read against the filings, and none may show one of the faults above; the number of `@1` events lost is reported per rule.
