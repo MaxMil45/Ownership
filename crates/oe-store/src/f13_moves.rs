@@ -24,6 +24,8 @@ pub const SAME_SHARES: f64 = 0.005;
 pub const SPLIT_TOLERANCE: f64 = 0.02;
 /// Fewest managers holding a security in both quarters for a split to be read.
 pub const SPLIT_HOLDERS: i64 = 5;
+/// Managers from which a usual split ratio is a split whatever the price did.
+const SPLIT_HOLDERS_SURE: i64 = 50;
 /// How many of the largest single positions are kept per quarter and kind.
 pub const TOP_POSITIONS: i64 = 500;
 
@@ -88,8 +90,10 @@ pub fn security_group(security_key: &str) -> String {
 /// median manager's share count moved by `share_ratio`, which is within 2% of
 /// a split ratio, and the median value per share moved by `price_ratio`, the
 /// other way, so that the two together leave the value within 0.35 and 2.5
-/// times what it was (a price can double or halve in a quarter).
-pub fn split_factor(share_ratio: f64, price_ratio: f64) -> Option<f64> {
+/// times what it was (a price can double or halve in a quarter). With many
+/// `holders` the price does not matter: half of them do not halve their holding
+/// together, but a spin-off can hide the price move (Honeywell, 2026).
+pub fn split_factor(holders: i64, share_ratio: f64, price_ratio: f64) -> Option<f64> {
     if !(share_ratio.is_finite() && price_ratio.is_finite())
         || share_ratio <= 0.0
         || price_ratio <= 0.0
@@ -107,6 +111,9 @@ pub fn split_factor(share_ratio: f64, price_ratio: f64) -> Option<f64> {
     } else {
         1.0 / near(1.0 / share_ratio)?
     };
+    if holders >= SPLIT_HOLDERS_SURE {
+        return Some(factor);
+    }
     // The price must have moved the other way. The two need not cancel out: KLA's
     // price doubled in the quarter of its 10 for 1 split (10 x 0.205 = 2.05).
     let opposite = if factor > 1.0 {
@@ -780,14 +787,15 @@ fn build_quarter(tx: &mut Transaction, period: &str, prev: &str) -> Result<(u64,
              WHERE NOT suspect AND s0 > 0 AND s1 > 0 AND v0 > 0 AND v1 > 0
              GROUP BY security_key HAVING count(*) >= $1
          ) x
-         WHERE (shares > 1.4 AND price < 0.85) OR (shares < 0.71 AND price > 1.15)",
-        &[&SPLIT_HOLDERS],
+         WHERE (shares > 1.4 AND (price < 0.85 OR n >= $2))
+            OR (shares < 0.71 AND (price > 1.15 OR n >= $2))",
+        &[&SPLIT_HOLDERS, &SPLIT_HOLDERS_SURE],
     )?;
     let mut groups: BTreeMap<String, (i64, f64)> = BTreeMap::new();
     for r in &candidates {
         let key: String = r.get(0);
         let n: i64 = r.get(1);
-        let Some(factor) = split_factor(r.get(2), r.get(3)) else {
+        let Some(factor) = split_factor(n, r.get(2), r.get(3)) else {
             continue;
         };
         let best = groups.entry(security_group(&key)).or_insert((n, factor));
@@ -1620,18 +1628,21 @@ mod tests {
 
     #[test]
     fn only_clear_split_ratios_with_the_price_the_other_way_are_splits() {
-        assert_eq!(split_factor(10.014, 0.1367), Some(10.0));
-        assert_eq!(split_factor(50.12, 0.0216), Some(50.0));
-        assert_eq!(split_factor(1.9966, 0.584), Some(2.0));
-        assert_eq!(split_factor(0.0833, 12.87), Some(1.0 / 12.0));
-        assert_eq!(split_factor(0.1, 9.8), Some(0.1));
+        assert_eq!(split_factor(10, 10.014, 0.1367), Some(10.0));
+        assert_eq!(split_factor(10, 50.12, 0.0216), Some(50.0));
+        assert_eq!(split_factor(10, 1.9966, 0.584), Some(2.0));
+        assert_eq!(split_factor(10, 0.0833, 12.87), Some(1.0 / 12.0));
+        assert_eq!(split_factor(10, 0.1, 9.8), Some(0.1));
         // Buying while the price fell: not a split ratio.
-        assert_eq!(split_factor(1.1968, 0.7466), None);
-        assert_eq!(split_factor(1.30, 0.71), None);
+        assert_eq!(split_factor(10, 1.1968, 0.7466), None);
+        assert_eq!(split_factor(10, 1.30, 0.71), None);
         // A doubling with no price drop is buying.
-        assert_eq!(split_factor(2.0, 1.0), None);
-        assert_eq!(split_factor(10.02, 0.205), Some(10.0), "KLA, 2026");
-        assert_eq!(split_factor(f64::NAN, 0.5), None);
+        assert_eq!(split_factor(10, 2.0, 1.0), None);
+        assert_eq!(split_factor(10, 10.02, 0.205), Some(10.0), "KLA, 2026");
+        assert_eq!(split_factor(10, f64::NAN, 0.5), None);
+        // Honeywell, 2026: 1 for 2 with a spin-off, so the price stayed.
+        assert_eq!(split_factor(2052, 0.5, 0.99), Some(0.5));
+        assert_eq!(split_factor(2052, 0.9, 1.0), None);
     }
 
     #[test]

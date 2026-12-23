@@ -3265,7 +3265,13 @@ fn fund_position_events_and_investor_feed_filter() {
              SELECT 2011, date '2026-06-30', 'c5001|NOTE 3 875 11 3||SH', 5001, 'Invented Alpha Corp', 'NOTE', 'SH', 1000000, 100000000, date '2026-08-10', 'c2011'
              UNION ALL
              SELECT m, date '2026-06-30', 'c' || i || '|COM||SH', i, 'Co', 'COM', 'SH', 1000000, 100000000, date '2026-08-10', 'd' || m
-             FROM (VALUES (2012), (2013)) f(m), (VALUES (5001), (5002), (5003)) g(i);
+             FROM (VALUES (2012), (2013)) f(m), (VALUES (5001), (5002), (5003)) g(i)
+             UNION ALL
+             SELECT 2014, date '2026-06-30', 'c5001|' || k || '||SH', 5001, 'Co', k, 'SH', n, 100000000, date '2026-08-10', 'e2014'
+             FROM (VALUES ('COM', 1000000), ('CL A', 0)) f(k, n)
+             UNION ALL
+             SELECT 2015, date '2026-06-30', 'c5001|' || k || '||SH', 5001, 'Co', k, 'SH', 1000000, 100000000, date '2026-08-10', 'f2015'
+             FROM unnest(ARRAY['US VALUE FD', 'INTL EQUITY FD', 'CORE ETF']) k;
              UPDATE f13_position SET value_scaled = 3
              WHERE filer_cik = 2013 OR (filer_cik = 2012 AND issuer_cik = 5001);
              DELETE FROM f13_implied_price;
@@ -3285,6 +3291,8 @@ fn fund_position_events_and_investor_feed_filter() {
             side(2011, 5001), // notes entered as shares
             side(2012, 5001), // the only value of its report that was put right
             side(2013, 5001), // the whole report was put right: trusted
+            side(2014, 5001), // a line with a value and no shares
+            side(2015, 5001), // the sponsor's funds, not the company
             side(1001, 5003), // no median: not judged
         ],
         |a, b| a / b <= 1.25 && b / a <= 1.25,
@@ -3292,7 +3300,7 @@ fn fund_position_events_and_investor_feed_filter() {
     .unwrap();
     let mut off: Vec<i64> = off.into_iter().map(|h| h.0).collect();
     off.sort_unstable();
-    assert_eq!(off, [2010, 2011, 2012]);
+    assert_eq!(off, [2010, 2011, 2012, 2014, 2015]);
     let names = oe_store::directory_names(&mut s.client).unwrap();
     assert_eq!(names[&5001], "Invented Alpha Corporation");
 

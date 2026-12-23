@@ -142,7 +142,7 @@ pub(crate) fn infer_split_and_mpr(
     let mp = med_price.filter(|m| m.is_finite() && *m > 0.0);
     // A usual split ratio is read as one even when the price also moved a lot.
     let usual = match (med_share, mp) {
-        (Some(s), Some(p)) => crate::f13_moves::split_factor(s, p),
+        (Some(s), Some(p)) => crate::f13_moves::split_factor(common_n.into(), s, p),
         _ => None,
     };
     let split = usual.or(
@@ -1204,12 +1204,25 @@ pub(crate) fn not_shares(security_key: &str) -> bool {
             && class.split(' ').any(debt))
 }
 
+/// Securities named as funds in one position from which it is a family of funds.
+const FUND_FAMILY: usize = 3;
+
+/// Whether a `security_key`'s class title names a fund.
+fn is_fund_class(security_key: &str) -> bool {
+    let class = security_key.split('|').nth(1).unwrap_or("");
+    class
+        .split(' ')
+        .any(|w| matches!(w, "FD" | "FUND" | "FDS" | "FUNDS" | "ETF"))
+}
+
 /// Which of `holdings` have figures an event must not be built on:
 /// * a value per share that `agrees` rejects against the managers holding the
 ///   same company that quarter (`f13_implied_price`), and still rejects, or
 ///   cannot check, class by class (G1; a company with fewer than 5 managers has
 ///   no median: its holdings are not judged);
 /// * notes, warrants or rights counted as shares (G7);
+/// * a value filed without shares (G9);
+/// * three or more funds: a sponsor's funds linked to the sponsor (G10);
 /// * a value put right by a factor of 1,000 in a report where most were not (G8).
 pub fn f13_unusable(
     client: &mut Client,
@@ -1239,7 +1252,7 @@ pub fn f13_unusable(
              JOIN f13_position p ON p.filer_cik = q.filer_cik AND p.period = q.period
                                 AND p.issuer_cik = q.issuer_cik
              LEFT JOIN f13_implied_price x ON x.issuer_cik = q.issuer_cik AND x.period = q.period
-             WHERE p.put_call IS NULL AND p.share_type = 'SH' AND p.shares > 0",
+             WHERE p.put_call IS NULL AND p.share_type = 'SH'",
             &[&filers, &issuers, &periods],
         )? {
             lines
@@ -1253,7 +1266,22 @@ pub fn f13_unusable(
                     repaired: r.get(7),
                 });
         }
-        for (h, (median, lines)) in lines {
+        for (h, (median, mut lines)) in lines {
+            let all: f64 = lines.iter().map(|l| l.value).sum();
+            let empty: f64 = lines
+                .iter()
+                .filter(|l| l.shares <= 0.0)
+                .map(|l| l.value)
+                .sum();
+            let funds = lines.iter().filter(|l| is_fund_class(&l.key)).count();
+            if funds >= FUND_FAMILY || (empty > 0.0 && empty >= MATERIAL_PART * all) {
+                bad.insert(h);
+                continue;
+            }
+            lines.retain(|l| l.shares > 0.0);
+            if lines.is_empty() {
+                continue;
+            }
             let shares: f64 = lines.iter().map(|l| l.shares).sum();
             let value: f64 = lines.iter().map(|l| l.value).sum();
             let other: f64 = lines
