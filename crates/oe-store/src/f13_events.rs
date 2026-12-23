@@ -1,5 +1,5 @@
-//! Form 13F quarter-to-quarter position changes for `fund.new_position@1`,
-//! `fund.exit@1` and `fund.big_change@1` (Phase 2 P9).
+//! Form 13F quarter-to-quarter position changes for `fund.new_position@2`,
+//! `fund.exit@2` and `fund.big_change@2` (Phase 2 P9).
 //!
 //! Uses two execution strategies over `f13_position` depending on scope size:
 //! * **Targeted** (`<= 500` active managers — e.g. `oe fund-events --cik`,
@@ -140,13 +140,20 @@ pub(crate) fn infer_split_and_mpr(
         return (None, None);
     }
     let mp = med_price.filter(|m| m.is_finite() && *m > 0.0);
-    let split = match (med_share.filter(|s| s.is_finite() && *s > 0.0), mp) {
-        (Some(s), Some(p)) if (s > 1.15 && p <= 0.85) || (s < 0.85 && p >= 1.15) => {
-            let prod = s * p;
-            (0.60..=1.60).contains(&prod).then_some(s)
-        }
+    // A usual split ratio is read as one even when the price also moved a lot.
+    let usual = match (med_share, mp) {
+        (Some(s), Some(p)) => crate::f13_moves::split_factor(common_n.into(), s, p),
         _ => None,
     };
+    let split = usual.or(
+        match (med_share.filter(|s| s.is_finite() && *s > 0.0), mp) {
+            (Some(s), Some(p)) if (s > 1.15 && p <= 0.85) || (s < 0.85 && p >= 1.15) => {
+                let prod = s * p;
+                (0.60..=1.60).contains(&prod).then_some(s)
+            }
+            _ => None,
+        },
+    );
     let mpr = mp.map(|m| m * split.unwrap_or(1.0));
     (split, mpr)
 }
@@ -1153,6 +1160,226 @@ pub fn f13_position_changes(
     Ok(out)
 }
 
+/// One side of a change: `(manager, company, quarter)`.
+pub type F13Holding = (i64, i64, String);
+
+/// One stock line of a holding, as `f13_position` has it.
+struct HoldingLine {
+    key: String,
+    shares: f64,
+    value: f64,
+    /// Its value was multiplied or divided by 1,000 when the table was built.
+    repaired: bool,
+}
+
+/// A holding's company median price (none with fewer than 5 managers) and lines.
+type HoldingLines = (Option<f64>, Vec<HoldingLine>);
+
+/// Median value per share of the managers holding a security (`f13_position`,
+/// at least 5), by `(company, quarter, security_key)`.
+type ClassMedians = HashMap<(i64, String, String), f64>;
+
+/// Part of a position from which a note, a warrant or a repaired line makes the
+/// share count unusable (G7, G8).
+const MATERIAL_PART: f64 = 0.10;
+
+/// Whether a `security_key`'s class title is a note, warrant or right, which
+/// some filers enter as shares.
+pub(crate) fn not_shares(security_key: &str) -> bool {
+    let class = security_key.split('|').nth(1).unwrap_or("");
+    let first = class.split(' ').next().unwrap_or("");
+    let debt = |w: &str| {
+        ["NOTE", "NT", "DEB", "BOND", "BD"]
+            .iter()
+            .any(|d| w.starts_with(d))
+    };
+    class.starts_with("W EXP")
+        || class.contains("WARRANT")
+        || matches!(first, "RT" | "RTS" | "WT" | "WTS" | "DBCV")
+        || ["RIGHT", "NOTE", "DEB"]
+            .iter()
+            .any(|p| first.starts_with(p))
+        || (class.split(' ').any(|w| w == "CONV")
+            && !class.contains("ETF")
+            && class.split(' ').any(debt))
+}
+
+/// Securities named as funds in one position from which it is a family of funds.
+const FUND_FAMILY: usize = 3;
+
+/// Whether a `security_key`'s class title names a fund.
+fn is_fund_class(security_key: &str) -> bool {
+    let class = security_key.split('|').nth(1).unwrap_or("");
+    class
+        .split(' ')
+        .any(|w| matches!(w, "FD" | "FUND" | "FDS" | "FUNDS" | "ETF"))
+}
+
+/// Which of `holdings` have figures an event must not be built on:
+/// * a value per share that `agrees` rejects against the managers holding the
+///   same company that quarter (`f13_implied_price`), and still rejects, or
+///   cannot check, class by class (G1; a company with fewer than 5 managers has
+///   no median: its holdings are not judged);
+/// * notes, warrants or rights counted as shares (G7);
+/// * a value filed without shares (G9);
+/// * three or more funds: a sponsor's funds linked to the sponsor (G10);
+/// * a value put right by a factor of 1,000 in a report where most were not (G8).
+pub fn f13_unusable(
+    client: &mut Client,
+    holdings: &[F13Holding],
+    agrees: impl Fn(f64, f64) -> bool,
+) -> Result<HashSet<F13Holding>, StoreError> {
+    let mut bad: HashSet<F13Holding> = HashSet::new();
+    let mut off: Vec<(F13Holding, Vec<(String, f64)>)> = Vec::new();
+    let mut repaired: Vec<F13Holding> = Vec::new();
+    // By quarter and manager, so that a manager's lines are read together.
+    let mut sorted: Vec<&F13Holding> = holdings.iter().collect();
+    sorted.sort_unstable_by_key(|h| (&h.2, h.0, h.1));
+    sorted.dedup();
+    for chunk in sorted.chunks(5_000) {
+        let filers: Vec<i64> = chunk.iter().map(|h| h.0).collect();
+        let issuers: Vec<i64> = chunk.iter().map(|h| h.1).collect();
+        let periods: Vec<String> = chunk.iter().map(|h| h.2.clone()).collect();
+        let mut lines: BTreeMap<F13Holding, HoldingLines> = BTreeMap::new();
+        for r in client.query(
+            "WITH q AS MATERIALIZED (
+                 SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::text[]::date[])
+                          AS q(filer_cik, issuer_cik, period)
+             )
+             SELECT q.filer_cik, q.issuer_cik, q.period::text, x.median_price,
+                    p.security_key, p.shares, p.value_usd, p.value_scaled <> 0
+             FROM q
+             JOIN f13_position p ON p.filer_cik = q.filer_cik AND p.period = q.period
+                                AND p.issuer_cik = q.issuer_cik
+             LEFT JOIN f13_implied_price x ON x.issuer_cik = q.issuer_cik AND x.period = q.period
+             WHERE p.put_call IS NULL AND p.share_type = 'SH'",
+            &[&filers, &issuers, &periods],
+        )? {
+            lines
+                .entry((r.get(0), r.get(1), r.get(2)))
+                .or_insert((r.get(3), Vec::new()))
+                .1
+                .push(HoldingLine {
+                    key: r.get(4),
+                    shares: r.get(5),
+                    value: r.get(6),
+                    repaired: r.get(7),
+                });
+        }
+        for (h, (median, mut lines)) in lines {
+            let all: f64 = lines.iter().map(|l| l.value).sum();
+            let empty: f64 = lines
+                .iter()
+                .filter(|l| l.shares <= 0.0)
+                .map(|l| l.value)
+                .sum();
+            let funds = lines.iter().filter(|l| is_fund_class(&l.key)).count();
+            if funds >= FUND_FAMILY || (empty > 0.0 && empty >= MATERIAL_PART * all) {
+                bad.insert(h);
+                continue;
+            }
+            lines.retain(|l| l.shares > 0.0);
+            if lines.is_empty() {
+                continue;
+            }
+            let shares: f64 = lines.iter().map(|l| l.shares).sum();
+            let value: f64 = lines.iter().map(|l| l.value).sum();
+            let other: f64 = lines
+                .iter()
+                .filter(|l| not_shares(&l.key))
+                .map(|l| l.shares)
+                .sum();
+            if other >= MATERIAL_PART * shares {
+                bad.insert(h);
+                continue;
+            }
+            let put_right: f64 = lines.iter().filter(|l| l.repaired).map(|l| l.value).sum();
+            if put_right > 0.0 && put_right >= MATERIAL_PART * value {
+                repaired.push(h.clone());
+            }
+            if median.is_some_and(|m| !agrees(value / shares, m)) {
+                off.push((
+                    h,
+                    lines
+                        .into_iter()
+                        .map(|l| (l.key, l.value / l.shares))
+                        .collect(),
+                ));
+            }
+        }
+    }
+    // A repaired line is trusted when most of its report was repaired too.
+    let reports: BTreeSet<(i64, String)> = repaired.iter().map(|h| (h.0, h.2.clone())).collect();
+    let reports: Vec<(i64, String)> = reports.into_iter().collect();
+    let mut alone: HashSet<(i64, String)> = HashSet::new();
+    for chunk in reports.chunks(500) {
+        let filers: Vec<i64> = chunk.iter().map(|w| w.0).collect();
+        let periods: Vec<String> = chunk.iter().map(|w| w.1.clone()).collect();
+        for r in client.query(
+            "SELECT p.filer_cik, p.period::text
+             FROM unnest($1::bigint[], $2::text[]::date[]) AS q(filer_cik, period)
+             JOIN f13_position p ON p.filer_cik = q.filer_cik AND p.period = q.period
+             WHERE p.put_call IS NULL AND p.share_type = 'SH'
+             GROUP BY 1, 2
+             HAVING count(*) FILTER (WHERE p.value_scaled <> 0) * 2 < count(*)",
+            &[&filers, &periods],
+        )? {
+            alone.insert((r.get(0), r.get(1)));
+        }
+    }
+    bad.extend(
+        repaired
+            .into_iter()
+            .filter(|h| alone.contains(&(h.0, h.2.clone()))),
+    );
+    // Several classes, or a wrong figure: compare each line with its own class.
+    let wanted: BTreeSet<(i64, String)> = off.iter().map(|(h, _)| (h.1, h.2.clone())).collect();
+    let wanted: Vec<(i64, String)> = wanted.into_iter().collect();
+    let mut medians: ClassMedians = HashMap::new();
+    for chunk in wanted.chunks(500) {
+        let issuers: Vec<i64> = chunk.iter().map(|w| w.0).collect();
+        let periods: Vec<String> = chunk.iter().map(|w| w.1.clone()).collect();
+        for r in client.query(
+            "WITH q(issuer_cik, period) AS (
+                 SELECT * FROM unnest($1::bigint[], $2::text[]::date[])
+             )
+             SELECT p.issuer_cik, p.period::text, p.security_key,
+                    percentile_cont(0.5) WITHIN GROUP (ORDER BY p.value_usd / p.shares)
+             FROM q JOIN f13_position p ON p.issuer_cik = q.issuer_cik AND p.period = q.period
+             WHERE p.put_call IS NULL AND p.share_type = 'SH' AND NOT p.shares_suspect
+               AND p.shares > 0 AND p.value_usd > 0
+             GROUP BY 1, 2, 3 HAVING count(*) >= 5",
+            &[&issuers, &periods],
+        )? {
+            medians.insert((r.get(0), r.get(1), r.get(2)), r.get(3));
+        }
+    }
+    bad.extend(
+        off.into_iter()
+            .filter(|(h, classes)| {
+                !classes.iter().all(|(key, price)| {
+                    medians
+                        .get(&(h.1, h.2.clone(), key.clone()))
+                        .is_some_and(|m| agrees(*price, *m))
+                })
+            })
+            .map(|(h, _)| h),
+    );
+    Ok(bad)
+}
+
+/// Every company's name in the company directory, by CIK.
+pub fn directory_names(client: &mut Client) -> Result<HashMap<u64, String>, StoreError> {
+    Ok(client
+        .query(
+            "SELECT cik, name FROM issuer_directory WHERE name IS NOT NULL",
+            &[],
+        )?
+        .iter()
+        .map(|r| (r.get::<_, i64>(0) as u64, r.get(1)))
+        .collect())
+}
+
 /// Also exposed for tests to exercise the bulk temp-table scan path directly
 /// on small synthetic test databases.
 #[doc(hidden)]
@@ -1615,6 +1842,37 @@ pub fn f13_store_cached_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_warrants_and_rights_are_not_shares() {
+        let no = |class: &str| not_shares(&format!("c1|{class}||SH"));
+        for class in [
+            "NOTE 3875 11 3",
+            "W EXP 08 20 202",
+            "WARRANT",
+            "RIGHT 07 15 2026",
+            "RT",
+            "CONV NOTE",
+            "CONV BOND",
+            "DEBT 1 2",
+        ] {
+            assert!(no(class), "{class}");
+        }
+        for class in [
+            "COM",
+            "CL A",
+            "EQUITY",
+            "CONV PFD A",
+            "CORE BOND ETF",
+            "ST STR CONV ETF",
+            "SHORT TRM BOND",
+            "FLTG RATE NT ETF",
+            "TR UNIT",
+            "",
+        ] {
+            assert!(!no(class), "{class}");
+        }
+    }
 
     #[test]
     fn split_inference_requires_inverse_price_move() {

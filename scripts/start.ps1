@@ -31,6 +31,9 @@ Set-Location $repo
 $env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/$Database"
 $oe = Join-Path $repo "target\release\oe.exe"
 
+# Confirm-DbPort, Get-BackupNote
+. (Join-Path $PSScriptRoot "db-ready.ps1")
+
 function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 function Need([string]$cmd, [string]$what) {
     if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) { Say "$what is not installed ($cmd not found)"; exit 1 }
@@ -60,6 +63,7 @@ docker-compose -f docker/compose.yaml up -d *> $null
 $t = Get-Date
 do { Start-Sleep 2; docker exec oe-postgres pg_isready -U oe -d ownership *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalSeconds -lt 120)
 if ($LASTEXITCODE -ne 0) { Say "the database did not become ready"; exit 1 }
+if (-not (Confirm-DbPort)) { exit 1 }
 if ($Database -ne "ownership") {
     # Another database in the same server (the name is checked above: letters, digits, _).
     $exists = docker exec oe-postgres psql -U oe -d ownership -Atc "SELECT 1 FROM pg_database WHERE datname = '$Database'"
@@ -89,7 +93,7 @@ Say "building oe"
 cargo build --release -q -p oe-cli
 if ($LASTEXITCODE -ne 0) { Say "the build failed"; exit 1 }
 & $oe db-migrate | Out-Null
-if ($LASTEXITCODE -ne 0) { Say "the database is not reachable"; exit 1 }
+if ($LASTEXITCODE -ne 0) { Say "the database tables could not be brought up to date (see the error above)"; exit 1 }
 
 # 4. The web app: install once, build when a source file is newer than the build.
 Push-Location web
@@ -133,5 +137,14 @@ finally { Pop-Location }
 # 5. Serve it and open the browser (signed in by the link oe serve opens).
 $feed = docker exec oe-postgres psql -U oe -d $Database -Atc "SELECT count(*) FROM event_feed" 2>$null
 if ($feed -eq "0") { Say "no events yet: run .\scripts\update.ps1 (or & $oe events-build) to fill them" }
+# How old the data and the backup are, so neither is forgotten.
+$stateFile = Join-Path $repo $(if ($Database -eq "ownership") { "data\update\last-day.txt" } else { "data\update\last-day-$Database.txt" })
+if (-not $Update -and (Test-Path $stateFile)) {
+    $lastDay = (Get-Content $stateFile -First 1).Trim()
+    $age = [int][Math]::Floor(((Get-Date) - (Get-Item $stateFile).LastWriteTime).TotalDays)
+    if ($age -ge 1) { Say "the data goes to $lastDay (last updated $age day(s) ago): .\scripts\start.ps1 -Update brings it up to date" }
+}
+$note = Get-BackupNote $repo
+if ($note) { Say $note }
 Say "starting the app at http://127.0.0.1:$Port (Ctrl+C stops it)"
 if ($NoBrowser) { & $oe serve --port $Port } else { & $oe serve --port $Port --open }

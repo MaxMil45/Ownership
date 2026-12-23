@@ -108,8 +108,9 @@ pub use f13::{
     HolderRow, IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
 };
 pub use f13_events::{
-    f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
-    f13_store_cached_events, F13CachedEvent, F13ChangeRow, F13EventScope, F13PeriodFingerprint,
+    directory_names, f13_cached_periods, f13_load_cached_events, f13_period_fingerprints,
+    f13_position_changes, f13_store_cached_events, f13_unusable, F13CachedEvent, F13ChangeRow,
+    F13EventScope, F13Holding, F13PeriodFingerprint,
 };
 pub use f13_moves::{
     add_tickers, build_moves, class_signature, company_moves, compare_csv, compare_lines,

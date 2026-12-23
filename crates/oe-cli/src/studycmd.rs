@@ -581,9 +581,19 @@ pub fn study(argv: &[String]) -> Result<(), String> {
     if verify {
         return verify_all(&mut client, &defs, &yard);
     }
+    let many = defs.len() > 1;
+    let mut failed: Vec<String> = Vec::new();
     for def in defs {
-        let run = oe_store::run_study_with_yardstick(&mut client, def, 2000, &yard)
-            .map_err(|e| e.to_string())?;
+        let run = match oe_store::run_study_with_yardstick(&mut client, def, 2000, &yard) {
+            Ok(run) => run,
+            Err(e) if many => {
+                // The other studies still run; this one is named at the end.
+                eprintln!("{e}");
+                failed.push(def.id());
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
         let dir = out_root.join(format!("{}.v{}", def.name, def.version));
         write_all(&dir, &run)?;
         println!(
@@ -608,6 +618,9 @@ pub fn study(argv: &[String]) -> Result<(), String> {
             );
         }
         println!("  report: {}", dir.join("report.md").display());
+    }
+    if !failed.is_empty() {
+        return Err(format!("not run: {}", failed.join(", ")));
     }
     Ok(())
 }

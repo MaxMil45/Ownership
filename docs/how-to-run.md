@@ -520,6 +520,20 @@ Three ways in: the toolbar popup (type a name or ticker), selecting a name on an
 
 It reads a page only when you ask: the popup's **Find people and companies on this page** button underlines names and tickers that have one clear match (hover or Tab to one for a card with who they are, and a button that opens the profile in the app), and a second click removes the marks. In the options you can add sites where this runs by itself; the browser asks you to allow each site, and none is allowed at install. The page's text stays in the browser: only candidate names and tickers (at most 300 of each) go to `oe serve` on this computer, through the extension's background worker, which alone holds the token. A name needs two full words and exactly one matching person or fund in your data; many ordinary names have exactly one filer, so the card says to check it is the same person. It stores the token in the browser's local extension storage (not synced), and sends it only to `127.0.0.1` or `localhost`: other addresses are refused in the options. Firefox is not supported yet (it runs Manifest V3 background scripts differently). See `extension/README.md`.
 
+### When the database cannot be reached
+
+`start.ps1` and `update.ps1` check that the database answers on port 55432 of this computer, not only inside Docker, before they do anything else. If the container runs without its port they start it again once. If Windows has reserved the port (it hands out ranges at random after a restart, and an error such as "os error 10061" or "bind: An attempt was made to access a socket in a way forbidden" is the sign), they print the fix. Your data is not affected. In PowerShell **as administrator**, once:
+
+```powershell
+net stop winnat
+netsh int ipv4 add excludedportrange protocol=tcp startport=55432 numberofports=1 store=persistent
+net start winnat
+```
+
+then, in a normal window, `docker restart -t 60 oe-postgres`. The port is then set aside for good.
+
+Both scripts also say so when the newest backup in `data\backup` is a week old or more, and `start.ps1` says when the data was last brought up to date.
+
 ### Keeping the database fast
 
 `docker/compose.yaml` gives PostgreSQL memory for the 40 GB database (2 GB shared buffers, 64 MB per sort, SSD costs, parallel scans, no JIT) and a minute to shut down cleanly; run `docker-compose -f docker/compose.yaml up -d` once after upgrading to apply it (the data stays). `& $oe db-maintain` refreshes the statistics the query planner uses (`VACUUM (ANALYZE)`, about 10 seconds); `scripts\update.ps1` runs it with `--if-changed`. All rebuild steps in `update.ps1` use `--if-changed` (`oe step-stamps` lists recorded runs, `oe step-stamps --clear` forces a full rebuild): on the 49 GB database an unchanged `update.ps1` run takes ~12 s instead of 36 min. `docker\bench.sql` times the queries the app uses:
