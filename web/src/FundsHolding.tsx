@@ -1,13 +1,15 @@
 import { getCompanyFunds } from "./api";
+import { Name } from "./EventList";
 import { compact, count, money } from "./format";
 import { pct } from "./holdingsText";
 import { hashFor } from "./router";
-import { ExternalLink, Term } from "./ui";
+import { ExternalLink, Term, useCapped } from "./ui";
 import { useAsync } from "./useAsync";
 
 /** The mutual funds and ETFs whose latest Form N-PORT report holds the company's stock. */
 export function CompanyFunds({ cik }: { cik: number }) {
   const f = useAsync((s) => getCompanyFunds(cik, s), [cik]);
+  const { shown, more } = useCapped(f.data?.funds?.rows ?? [], 10, "funds");
   if (f.error) return <div className="card"><div className="error">{f.error}</div></div>;
   if (!f.data) return <div className="card"><h2>Mutual funds and ETFs that hold it</h2><div className="muted">Loading…</div></div>;
   const d = f.data.funds;
@@ -49,10 +51,10 @@ export function CompanyFunds({ cik }: { cik: number }) {
           </tr>
         </thead>
         <tbody>
-          {d.rows.map((r) => (
+          {shown.map((r) => (
             <tr key={r.id}>
               <td>
-                <a href={hashFor("/fund", { id: r.id })}>{r.name}</a>
+                <a href={hashFor("/fund", { id: r.id })}><Name name={r.name} /></a>
                 <div className="muted">{r.registrant}</div>
               </td>
               <td className="num">{compact(r.shares)}</td>
@@ -66,6 +68,7 @@ export function CompanyFunds({ cik }: { cik: number }) {
           ))}
         </tbody>
       </table>
+      {more}
       <div className="muted">
         The same shares appear here and in "Funds that own it" above: a fund's shares are also in its manager's 13F.
         Never add the two together. Stock only (common and preferred); a fund that also holds the company's bonds

@@ -8,7 +8,7 @@
 
 catches up on every filing since the last run (a day takes about 10 minutes, a month longer), then opens the app. There is nothing to schedule: run it whenever you want fresh data. `.\scripts\update.ps1` does the catching up without starting the app. It remembers where it stopped and only moves on when every download worked, so after a dropped connection just run it again.
 
-The **Data health** page (top bar) shows how recent each source is and which views were built before the newest data; the top bar warns when one is behind.
+The **Data health** page (*More* menu, or the date in the top bar) shows how recent each source is and which views were built before the newest data; the top bar warns when one is behind.
 
 ## Follow filings live
 

@@ -31,7 +31,7 @@ For each step, write **pass** or what you heard instead in the table at the end.
 
 9. **Then vs. now.** On a company page, in the Then vs. now card, choose a past date. *Hear* a one-sentence summary (rows public then, late filings, corrections) read by itself, without moving focus. *Pass if* the tables under it have column headers that are read with each cell (in a table, use Ctrl + Alt + arrow keys).
 
-10. **Data health and errors.** Open **Data health** from the top bar. *Pass if* each source's line says how recent it is in words, not only by a colour. Then stop the database (`docker stop oe-postgres`), reload the page, and *pass if* an error message is read; start it again with `docker start oe-postgres`.
+10. **Data health and errors.** Open **Data health** from the *More* menu in the top bar. *Pass if* each source's line says how recent it is in words, not only by a colour. Then stop the database (`docker stop oe-postgres`), reload the page, and *pass if* an error message is read; start it again with `docker start oe-postgres`.
 
 ## Results
 

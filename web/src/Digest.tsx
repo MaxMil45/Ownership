@@ -6,6 +6,7 @@ import {
   HISTORY_WEEKS,
   isRoutine,
   latestReported,
+  oneEach,
   topItems,
   usualText,
   weekCounts,
@@ -16,6 +17,7 @@ import {
 import { Name } from "./EventList";
 import { count, daysBefore, money, percent, ruleLabel } from "./format";
 import { rangeLabel, sideLabel } from "./pages/Congress";
+import { shortAsset } from "./congressText";
 import { hashFor } from "./router";
 import { Loaded } from "./ui";
 import { useAsync } from "./useAsync";
@@ -24,18 +26,6 @@ import { useAsync } from "./useAsync";
 function shortDay(day: string): string {
   const d = new Date(`${day}T00:00:00Z`);
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-}
-
-/** "Fri 5 Dec 2026". */
-export function longDay(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  return d.toLocaleDateString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
 }
 
 /** One bar per week; this week in the group's color, earlier weeks recessive. */
@@ -100,13 +90,17 @@ function Item({ e }: { e: EventItem }) {
     <li>
       <span className="item-what">
         {target && !name ? <a href={target}>{tickerMark}</a> : tickerMark}
-        {name && (target ? (
-          <a href={target}>
-            <Name name={name} />
-          </a>
-        ) : (
-          <Name name={name} />
-        ))}
+        {name && (
+          <span className="item-name">
+            {target ? (
+              <a href={target}>
+                <Name name={name} />
+              </a>
+            ) : (
+              <Name name={name} />
+            )}
+          </span>
+        )}
         <span className="item-who">
           {ruleLabel(e.rule_id)}
           {who ? (
@@ -131,10 +125,10 @@ function GroupCard({ group, counts, through }: { group: Group; counts: CountsRes
     async (signal) => {
       const lists = await Promise.all(
         group.families.map((rule) =>
-          getEvents({ rule, since: from, until: through, sort: group.sort, limit: 3 }, signal).then((r) => r.events),
+          getEvents({ rule, since: from, until: through, sort: group.sort, limit: 12 }, signal).then((r) => r.events),
         ),
       );
-      return topItems(lists, group.sort, 3);
+      return oneEach(topItems(lists, group.sort, 36), 3);
     },
     [group.id, from, through],
   );
@@ -150,9 +144,12 @@ function GroupCard({ group, counts, through }: { group: Group; counts: CountsRes
         <div>
           <span className="digest-n">{count(w.thisWeek)}</span>
           <span className="digest-unit"> / 7d</span>
-          <div className="digest-usual">{usualText(w.usual)}</div>
         </div>
         <Spark w={w} color={group.color} label={group.title} />
+      </div>
+      <div className="digest-usual">
+        {usualText(w.usual)}
+        {w.thisWeek === 0 && group.itemDays ? `; largest of the last ${Math.round(group.itemDays / 7)} weeks:` : ""}
       </div>
       <Loaded state={items}>
         {(list) =>
@@ -182,15 +179,20 @@ function TradeItem({ t }: { t: OfficialTrade }) {
     <li>
       <span className="item-what">
         {ticker && <span className="ticker">{ticker}</span>}
-        <span>{t.asset.length > 48 ? `${t.asset.slice(0, 46)}…` : t.asset}</span>
+        <span className="item-name" title={t.asset}>
+          {t.issuer_cik ? (
+            <a href={hashFor("/company", { cik: String(t.issuer_cik) })}>{shortAsset(t.asset)}</a>
+          ) : (
+            shortAsset(t.asset)
+          )}
+        </span>
         <span className="item-who">
           <span className={t.tx_type === "P" ? "buy-text" : t.tx_type.startsWith("S") ? "sell-text" : ""}>
             {side}
           </span>
           {" · "}
           <a href={hashFor("/congress", { bioguide: t.bioguide ?? undefined })}>{t.member}</a>
-          {t.tx_date ? ` · traded ${shortDay(t.tx_date)}` : ""}
-          {t.filed_on ? `, reported ${shortDay(t.filed_on)}` : ""}
+          {t.filed_on ? ` · reported ${shortDay(t.filed_on)}` : ""}
         </span>
       </span>
       <span className="item-amount">{rangeLabel(t.amount_min, t.amount_max, t.amount)}</span>
@@ -215,7 +217,7 @@ function CongressCard({ through }: { through: string }) {
           All →
         </a>
       </header>
-      <div className="digest-usual">Latest reported House trades (45-day window)</div>
+      <div className="digest-usual">Newest House reports; members have 45 days to report a trade</div>
       <Loaded state={trades}>
         {(r) =>
           r.length === 0 ? (
@@ -239,9 +241,9 @@ export function Digest({ counts, through }: { counts: CountsResponse; through: s
     <section className="digest-section" aria-label="Last 7 days summary">
       <div className="digest-head">
         <h2>
-          7-day pulse · {shortDay(daysBefore(through, WEEK - 1))} – {shortDay(through)} {through.slice(0, 4)}
+          The last 7 days · {shortDay(daysBefore(through, WEEK - 1))} – {shortDay(through)} {through.slice(0, 4)}
         </h2>
-        <span className="muted">vs. {HISTORY_WEEKS}-week median</span>
+        <span className="muted">Bars: this week against the {HISTORY_WEEKS} before</span>
       </div>
       <div className="digest">
         {GROUPS.map((g) => (

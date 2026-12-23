@@ -34,7 +34,8 @@ export function FinancialChart({ years }: { years: Year[] }) {
         role="img"
         aria-label={`Revenue and net income for the last ${years.length} fiscal years, as filed`}
       >
-        {[top, 0, ...(bottom < 0 ? [bottom] : [])].map((t) => (
+        {/* A small loss sits right under zero: its label would print over the zero. */}
+        {[top, 0, ...(bottom < 0 && y(bottom) - y(0) > 14 ? [bottom] : [])].map((t) => (
           <g key={t}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
             <text x={PAD.l - 6} y={y(t) + 4} textAnchor="end">

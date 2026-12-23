@@ -222,3 +222,13 @@ export function filterSummary(f: CongressFilters, committeeName: string | null):
   if (f.sector) bits.push(sectorLabel(f.sector).toLowerCase());
   return bits.filter(Boolean).join(" · ");
 }
+
+/** An asset as a House report names it, without the ticker, type code and share-class words: for tight spaces. */
+export function shortAsset(asset: string): string {
+  const s = asset
+    .replace(/\s*\[[A-Z]{2}\]\s*$/, "")
+    .replace(/\s*\([A-Z][A-Z0-9.\-/]{0,6}\)\s*$/, "")
+    .replace(/[\s\-–,]*(?:Series [A-Z] |Class [A-Z] )?(?:Common Stock|Common Shares|Ordinary Shares)\s*$/i, "")
+    .trim();
+  return s || asset;
+}

@@ -57,7 +57,7 @@ export function fundLine(c: Candidate): string | null {
 export function oneLine(c: Candidate): string {
   if (c.official) {
     const term = c.official.terms[0] ?? "";
-    return term ? `Member of Congress (${term})` : "Member of Congress";
+    return term ? `Member of Congress (${termText(term)})` : "Member of Congress";
   }
   const fund = fundLine(c);
   if (fund) return fund;
@@ -118,10 +118,17 @@ export function inShort(c: Candidate): string[] {
   if (c.official) {
     const term = c.official.terms[0];
     out.push(
-      `Member of Congress${term ? ` (latest term: ${term})` : ""}, with ${count(c.official.reports)} trade report${c.official.reports === 1 ? "" : "s"} on file` +
+      `Member of Congress${term ? ` (latest term: ${termText(term)})` : ""}, with ${count(c.official.reports)} trade report${c.official.reports === 1 ? "" : "s"} on file` +
         (c.official.last_filed ? `, the latest filed ${c.official.last_filed}.` : "."),
     );
   }
   if (!c.exact) out.push("This is a partial match for the name you typed: check it is the right person.");
   return out;
+}
+
+/** "rep CA-11 2025-01-03..2027-01-03 Democrat" -> "House, CA-11, 2025–2027, Democrat". */
+export function termText(term: string): string {
+  const m = /^(rep|sen) (\S+) (\d{4})-\d\d-\d\d\.\.(\d{4})-\d\d-\d\d(?: (.+))?$/.exec(term);
+  if (!m) return term;
+  return `${m[1] === "rep" ? "House" : "Senate"}, ${m[2]}, ${m[3]}–${m[4]}${m[5] ? `, ${m[5]}` : ""}`;
 }

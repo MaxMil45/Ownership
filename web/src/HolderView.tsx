@@ -1,8 +1,9 @@
 import { getHolderView, type HolderLine } from "./api";
+import { Name } from "./EventList";
 import { compact, count, today } from "./format";
 import { dateLabel, pct, sourceLabel, yearsBetween } from "./holdingsText";
 import { hashFor } from "./router";
-import { ReceiptLink, Term } from "./ui";
+import { ReceiptLink, Term, useCapped } from "./ui";
 import { useAsync } from "./useAsync";
 
 function Line({ l, now }: { l: HolderLine; now: string }) {
@@ -10,7 +11,7 @@ function Line({ l, now }: { l: HolderLine; now: string }) {
   return (
     <tr>
       <td>
-        {cik !== undefined ? <a href={hashFor("/lookup", { name: l.name, key: `cik:${cik}` })}>{l.name}</a> : l.name}
+        {cik !== undefined ? <a href={hashFor("/lookup", { name: l.name, key: `cik:${cik}` })}><Name name={l.name} /></a> : <Name name={l.name} />}
         {l.roles && <div className="muted">{l.roles}</div>}
         {l.linked_by === "cik+name" && <div className="muted">joined by name: a 13G gives no SEC number</div>}
       </td>
@@ -41,6 +42,7 @@ function Line({ l, now }: { l: HolderLine; now: string }) {
 /** Every filing that says who holds a company, one line per investor. */
 export function HolderView({ cik }: { cik: number }) {
   const h = useAsync((s) => getHolderView(cik, s), [cik]);
+  const { shown, more } = useCapped(h.data?.holders?.rows ?? [], 10, "holders");
   if (h.error) return <div className="card"><div className="error">{h.error}</div></div>;
   if (!h.data) return <div className="card"><h2>Who holds it</h2><div className="muted">Loading…</div></div>;
   const d = h.data.holders;
@@ -59,8 +61,7 @@ export function HolderView({ cik }: { cik: number }) {
         {count(d.managers_13f)} managers reported it
         {d.period ? ` (${d.period})` : ""}; {count(d.stakes_listed)} hold a stake over 5% on file
         {d.stakes_exited > 0 ? ` (${count(d.stakes_exited)} more fell below 5%)` : ""}; {count(d.insiders_listed)} insiders
-        reported owning shares in the last three years. {count(d.total_lines)} lines in all, the largest {count(d.rows.length)}{" "}
-        below.
+        reported owning shares in the last three years. {count(d.total_lines)} lines in all, the largest first.
       </p>
       <table>
         <thead>
@@ -71,11 +72,12 @@ export function HolderView({ cik }: { cik: number }) {
           </tr>
         </thead>
         <tbody>
-          {d.rows.map((l, i) => (
+          {shown.map((l, i) => (
             <Line key={`${l.name}-${i}`} l={l} now={now} />
           ))}
         </tbody>
       </table>
+      {more}
       <div className="muted">
         Percent of a 13F line is of the company's shares outstanding; percent of a 13D or 13G is of the class the
         filer named. Insiders' shares are as reported after their last trade, all kinds of shares together. Lines

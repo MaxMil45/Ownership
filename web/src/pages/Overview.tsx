@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { RangeSwitch } from "../RangeSwitch";
 import { getCounts, getEvents, getFlow, getOfficialTrades, getStatus, type EventItem } from "../api";
-import { Digest, longDay } from "../Digest";
-import { GROUPS, lastDay, rowsOf, topItems } from "../digestText";
+import { Digest } from "../Digest";
+import { GROUPS, lastDay, mixedLatest, rowsOf, topItems } from "../digestText";
 import { BuySellChart, flowSummary, FlowSummaryLine, monthlyFlow } from "../charts";
 import { EventList } from "../EventList";
-import { count } from "../format";
+import { count, RULES } from "../format";
 import { OfficialTradeTable } from "./Congress";
 import { presetHref, SCREENER_PRESETS } from "../presets";
 import { hashFor } from "../router";
@@ -16,6 +16,9 @@ import { useWatchlist, watchHref, watchKey } from "../watchlist";
 
 /** Events in the unified activity stream. */
 const LATEST = 16;
+/** In the mixed stream: rows shown of each kind, and how many events are read to fill them. */
+const MIX_ROWS = 2;
+const MIX_FETCH = 12;
 
 const EXAMPLES = ["NVDA", "AAPL", "Berkshire Hathaway", "Nancy Pelosi", "Elliott Investment Management"];
 
@@ -45,7 +48,14 @@ export function Overview() {
       return topItems(lists, "newest", LATEST);
     }
     const group = GROUPS.find((g) => g.id === kind);
-    if (!group) return getEvents({ limit: LATEST }, s).then((r) => r.events);
+    if (!group) {
+      const kinds = await Promise.all(
+        RULES.map(({ family: rule }) =>
+          getEvents({ rule, limit: MIX_FETCH }, s).then((r) => r.events),
+        ),
+      );
+      return mixedLatest(kinds, MIX_ROWS);
+    }
     const lists = await Promise.all(
       group.families.map((rule) => getEvents({ rule, limit: LATEST }, s).then((r) => r.events)),
     );
@@ -64,11 +74,6 @@ export function Overview() {
       <section className="command-bar">
         <div className="command-bar-main">
           <SearchBox big />
-          {through && (
-            <span className="freshness">
-              <span className="dot" aria-hidden="true" /> Through <b>{longDay(through)}</b>
-            </span>
-          )}
         </div>
         <div className="quick-bar">
           {watchlist.items.length > 0 ? (
@@ -102,10 +107,10 @@ export function Overview() {
         <div className="workspace-main">
           <div className="card">
             <div className="card-head">
-              <h2>Activity stream</h2>
-              <div className="seg" role="group" aria-label="Activity stream filter">
+              <h2>Latest filings</h2>
+              <div className="seg" role="group" aria-label="Kind of filing">
                 <button type="button" aria-pressed={kind === "all"} onClick={() => setKind("all")}>
-                  All
+                  Mixed
                 </button>
                 <button type="button" aria-pressed={kind === "watchlist"} onClick={() => setKind("watchlist")}>
                   Watchlist{watchlist.items.length > 0 ? ` (${watchlist.items.length})` : ""}
@@ -125,7 +130,9 @@ export function Overview() {
                 ? "Latest filings across the companies and investors you pinned on this browser."
                 : kind === "congress"
                   ? "Latest stock trades reported by House members, newest first."
-                  : "Filings that matched one of the rules, newest first; filings of the same day, kind and company share a row."}
+                  : kind === "all"
+                    ? "The newest few of every kind, so one busy kind does not crowd out the rest. Open a row for details and its filings."
+                    : "Newest first; filings of the same day and company share a row."}
             </div>
 
             {kind === "congress" ? (
@@ -156,7 +163,7 @@ export function Overview() {
             </p>
             <p>
               <a href={kind === "congress" ? "#/congress" : "#/events"}>
-                {kind === "congress" ? "Full Congress table & filters →" : "Open full events screener →"}
+                {kind === "congress" ? "Full Congress table & filters →" : "All events, with filters →"}
               </a>
             </p>
           </div>

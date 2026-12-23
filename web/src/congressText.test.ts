@@ -12,6 +12,7 @@ import {
   rankingQuery,
   readFilters,
   sectorRows,
+  shortAsset,
   seatLine,
   sideView,
   tradesText,
@@ -174,5 +175,13 @@ describe("sector rows and committees", () => {
     expect(committeeNote("2026-11-24")).toContain("as of 2026-11-24");
     expect(committeeNote("2026-11-24")).toContain("nothing here links a trade");
     expect(committeeNote(null)).toBe("No committee seats are stored yet.");
+  });
+});
+
+describe("shortAsset", () => {
+  it("leaves the company's name, and never an empty line", () => {
+    expect(shortAsset("Bloom Energy Corporation Class A Common Stock (BE) [ST]")).toBe("Bloom Energy Corporation");
+    expect(shortAsset("REOF XXX, LLC [AB]")).toBe("REOF XXX, LLC");
+    expect(shortAsset("Common Stock")).toBe("Common Stock");
   });
 });

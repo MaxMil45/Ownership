@@ -80,3 +80,18 @@ export function planText(p: CompanyContextResponse["plans"]["rows"][number]): st
 export function itemNumbers(f: Filing8k): string {
   return f.items.map((i) => i.item).join(" · ");
 }
+
+/** The items worth reading: "exhibits attached" (9.01) is dropped when the report ticks anything else. */
+export function mainItems(f: Filing8k): Filing8k["items"] {
+  const main = f.items.filter((i) => i.item !== "9.01");
+  return main.length > 0 ? main : f.items;
+}
+
+/** The kinds of filing a company has none of, in words. */
+export function nothingOnFile(ctx: Pick<CompanyContextResponse, "contests" | "form144" | "plans">): string[] {
+  const out: string[] = [];
+  if (ctx.form144.notices.length === 0) out.push("planned sales (Form 144)");
+  if (ctx.plans.rows.length === 0) out.push("trading plans (Rule 10b5-1)");
+  if (ctx.contests.filings.length === 0) out.push("proxy fights");
+  return out;
+}

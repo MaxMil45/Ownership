@@ -3,6 +3,7 @@
 // is deterministic and unit-tested.
 import type { InterlocksData, NetworkEdge, NetworkGraph, NetworkNode, NetworkNodeKind } from "./api";
 import { count } from "./format";
+import { displayName } from "./names";
 import { hashFor } from "./router";
 
 export type EdgeGroup = "roles" | "funds" | "stakes" | "relationships" | "form_d" | "congress";
@@ -464,7 +465,7 @@ export function interlocksSummary(data: InterlocksData): string {
   if (cos === 0) {
     return `${count(people)} current director${people === 1 ? "" : "s"} or officer${people === 1 ? "" : "s"} on Forms 3/4/5 in the last 18 months; none is reported as a director or officer at another company in the same window.`;
   }
-  return `${count(shared)} of ${data.name}'s ${count(people)} current director${people === 1 ? "" : "s"} and officer${
+  return `${count(shared)} of ${displayName(data.name)}'s ${count(people)} current director${people === 1 ? "" : "s"} and officer${
     people === 1 ? "" : "s"
   } also sit as director or officer at ${count(cos)} other compan${cos === 1 ? "y" : "ies"} (Forms 3/4/5 filed in the last 18 months up to ${data.as_of}).`;
 }

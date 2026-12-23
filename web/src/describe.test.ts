@@ -107,7 +107,7 @@ describe("members of Congress", () => {
       },
     };
     expect(inShort(c)).toEqual([
-      "Member of Congress (latest term: rep CA-11 2025-01-03..2027-01-03 Democrat), with 5 trade reports on file, the latest filed 2026-11-06.",
+      "Member of Congress (latest term: House, CA-11, 2025–2027, Democrat), with 5 trade reports on file, the latest filed 2026-11-06.",
     ]);
   });
 });

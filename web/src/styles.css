@@ -795,8 +795,9 @@ details.explain p {
   list-style: none;
   padding: 0;
   margin: 8px 0 0;
-  columns: 2 320px;
-  column-gap: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+  gap: 0 24px;
   max-height: 260px;
   overflow-y: auto;
 }
@@ -1192,11 +1193,11 @@ ul.srcs li.old {
 /* Review page */
 .review-item h3 { margin: 0 0 0.25rem; }
 .candidates { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
-.candidate { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #d0d7de); border-radius: 6px; flex-wrap: wrap; }
-.candidate.chosen-link { border-color: var(--accent, #1f6feb); }
-.candidate.chosen-split { border-style: dashed; }
-.candidate .actions { display: flex; gap: 0.5rem; }
-.candidate button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+.candidates .candidate { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #d0d7de); border-radius: 6px; flex-wrap: wrap; }
+.candidates .candidate.chosen-link { border-color: var(--accent, #1f6feb); }
+.candidates .candidate.chosen-split { border-style: dashed; }
+.candidates .candidate .actions { display: flex; gap: 0.5rem; }
+.candidates .candidate button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
 .decision { margin-top: 0.75rem; display: grid; gap: 0.5rem; }
 .decision label { display: grid; gap: 0.25rem; font-size: 12.5px; }
 .decision input { font: inherit; padding: 0.35rem 0.5rem; }
@@ -1978,6 +1979,7 @@ a.sec-link {
   gap: 10px;
   margin-bottom: 4px;
 }
+.company-title-row h1,
 .company-title-row h2,
 .company-title-row h3 {
   font-size: 21px;
@@ -2886,4 +2888,229 @@ ul.notes {
 }
 ul.notes li + li {
   margin-top: 4px;
+}
+
+/* ---- clearer layout: header, sections, density (docs/plans/ui-clarity.md) ---- */
+.topbar {
+  gap: 0 10px;
+}
+.topbar .brand {
+  margin-right: 8px;
+}
+.topbar > .more-menu,
+.topbar .right,
+.topbar > .search-wrap {
+  margin-bottom: 8px;
+}
+.topbar .right {
+  padding-bottom: 0;
+}
+.topbar > .search-wrap {
+  flex: 1 1 220px;
+  max-width: 420px;
+}
+.topbar .search {
+  max-width: none;
+}
+.more-menu > summary {
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.topbar > .more-menu > .more-panel {
+  left: 0;
+  right: auto;
+  min-width: 280px;
+}
+.more-panel a {
+  display: flex;
+  flex-direction: column;
+}
+.more-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+details.terms > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+details.terms[open] > summary {
+  margin-bottom: 4px;
+}
+h1.card-title {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 0 0 4px;
+}
+.offline {
+  max-width: 640px;
+  margin-top: 32px;
+}
+.offline h1 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+.offline p {
+  margin: 6px 0 12px;
+}
+
+/* Summary tiles open the section they count. */
+button.kpi {
+  text-align: left;
+  background: none;
+  border-width: 0 1px 0 0;
+  border-radius: 0;
+  color: inherit;
+}
+button.kpi:hover:not(:disabled) {
+  background: var(--wash);
+}
+button.kpi:focus-visible {
+  outline-offset: -2px;
+}
+button.kpi:disabled {
+  opacity: 1;
+}
+
+/* The tabs and the links to each section stay in reach on a long page. */
+.sticky-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--page);
+  margin-bottom: 14px;
+}
+.sticky-tabs .section-tabs {
+  margin-bottom: 0;
+}
+.on-this-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 7px 0;
+}
+.sticky-tabs .on-this-page {
+  border-bottom: 1px solid var(--grid);
+}
+.on-this-page button {
+  border: 0;
+  background: none;
+  padding: 1px 0;
+  font-size: 12.5px;
+  color: var(--s1-text);
+}
+.on-this-page button:hover {
+  text-decoration: underline;
+}
+main h2,
+#peers,
+#congress {
+  scroll-margin-top: 112px;
+}
+
+.show-more {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  color: var(--s1-text);
+  font-size: 13px;
+}
+.none-on-file {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+.events.one-company .events-head,
+.events.one-company summary {
+  grid-template-columns: 98px 170px minmax(0, 1fr) auto;
+}
+.candidate > h2 {
+  margin-top: 20px;
+}
+
+/* Home: one name per line, so the five cards keep the same rhythm. */
+.digest-count {
+  align-items: flex-end;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.digest-card .digest-usual {
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--grid);
+}
+.digest-items li {
+  position: relative;
+}
+.digest-items .item-what {
+  flex: 1;
+}
+.digest-items .item-what > .ticker,
+.digest-items .item-what > a {
+  margin-right: 90px;
+}
+.digest-items .item-amount {
+  position: absolute;
+  right: 0;
+  top: 6px;
+}
+.item-name,
+.item-who {
+  flex: 0 0 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .sticky-tabs {
+    position: static;
+  }
+  .sticky-tabs .section-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .section-tabs button {
+    white-space: nowrap;
+  }
+  .topbar > .search-wrap {
+    order: 9;
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .topbar .right {
+    margin-left: 0;
+  }
+  .events.one-company summary {
+    grid-template-columns: 1fr;
+  }
+  main h2 {
+    scroll-margin-top: 12px;
+  }
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Phone: the header in few rows, and wide tables scroll inside their card, not the page. */
+@media (max-width: 720px) {
+  .topbar > nav[aria-label="Main"] {
+    flex: 0 0 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .topbar > nav[aria-label="Main"] a {
+    white-space: nowrap;
+  }
+  main .card:has(> table) {
+    overflow-x: auto;
+  }
+}
+@media (max-width: 720px) {
+  .topbar > nav[aria-label="Main"],
+  .sticky-tabs .section-tabs {
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
 }
