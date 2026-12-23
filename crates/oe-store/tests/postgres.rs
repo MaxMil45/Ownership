@@ -1304,6 +1304,23 @@ fn the_event_feed_is_replaced_whole_and_filtered() {
         ],
         "largest first, events without an amount last"
     );
+    // An event stored without a company name takes it from the company
+    // directory; a name of its own is kept.
+    s.client
+        .batch_execute(
+            "INSERT INTO issuer_directory (cik, name, source)
+             VALUES (9999901, 'Example \"Directory\" Name', 'sec_list');
+             UPDATE event_feed SET issuer_name = NULL,
+                    body = '{\"key\":\"b\",\"issuer_name\":null}' WHERE alert_key = 'b'",
+        )
+        .unwrap();
+    let named = keys(&mut s.client, all.clone()).1;
+    assert_eq!(
+        named[0],
+        r#"{"key":"b","issuer_name":"Example \"Directory\" Name"}"#
+    );
+    assert_eq!(named[1], r#"{"key":"a"}"#);
+    oe_store::replace_event_feed(&mut s.client, &rows).unwrap();
     let f = |g: fn(&mut oe_store::EventFilter)| {
         let mut x = all.clone();
         g(&mut x);

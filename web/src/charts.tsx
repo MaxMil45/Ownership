@@ -11,7 +11,26 @@ export function niceMax(v: number): number {
   return 10 * p;
 }
 
-/** Buying and selling per month, summed from the daily flow. */
+/** Every month from `from` to `to` (`YYYY-MM`), both included. */
+export function monthsBetween(from: string, to: string): string[] {
+  let [y, m] = from.split("-").map(Number) as [number, number];
+  const out: string[] = [];
+  for (;;) {
+    const month = `${y}-${String(m).padStart(2, "0")}`;
+    if (month > to) return out;
+    out.push(month);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+}
+
+/**
+ * Buying and selling per month, summed from the daily flow. Months without a
+ * trade are zero rows, not left out: bars side by side must be months apart by one.
+ */
 export function monthlyFlow(flow: FlowResponse) {
   const by = new Map<string, { buy: number; sell: number }>();
   for (const d of flow.days) {
@@ -21,7 +40,12 @@ export function monthlyFlow(flow: FlowResponse) {
     e.sell += d.sell_value;
     by.set(m, e);
   }
-  return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, v]) => ({ month, ...v }));
+  const seen = [...by.keys()].sort();
+  if (seen.length === 0) return [];
+  return monthsBetween(seen[0]!, seen[seen.length - 1]!).map((month) => ({
+    month,
+    ...(by.get(month) ?? { buy: 0, sell: 0 }),
+  }));
 }
 
 /** Events per month by rule family. */

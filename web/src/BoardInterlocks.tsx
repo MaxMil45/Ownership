@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { getInterlocks } from "./api";
+import { Name } from "./EventList";
 import { count } from "./format";
 import { interlocksSummary } from "./networkLayout";
 import { hashFor } from "./router";
@@ -68,7 +69,7 @@ export function BoardInterlocksCard({
                 <tr key={co.cik}>
                   <td>
                     {co.ticker && <span className="ticker">{co.ticker}</span>}{" "}
-                    <a href={hashFor("/company", { cik: String(co.cik) })}>{co.name}</a>{" "}
+                    <a href={hashFor("/company", { cik: String(co.cik) })}><Name name={co.name} /></a>{" "}
                     <a className="muted" href={hashFor("/network", { cik: String(co.cik) })}>
                       (network)
                     </a>
@@ -78,7 +79,7 @@ export function BoardInterlocksCard({
                     <ul className="interlock-people">
                       {co.people.map((p) => (
                         <li key={p.investor_id}>
-                          <a href={hashFor("/lookup", { id: p.investor_id })}>{p.name}</a>{" "}
+                          <a href={hashFor("/lookup", { id: p.investor_id })}><Name name={p.name} /></a>{" "}
                           <a className="muted" href={hashFor("/network", { id: p.investor_id })}>
                             (map)
                           </a>

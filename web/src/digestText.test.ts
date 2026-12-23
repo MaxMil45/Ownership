@@ -3,6 +3,8 @@ import type { CountsResponse, EventItem } from "./api";
 import {
   cleanTicker,
   latestReported,
+  mixedLatest,
+  oneEach,
   GROUPS,
   groupOf,
   isRoutine,
@@ -177,5 +179,32 @@ describe("cleanTicker and latestReported", () => {
       t("2026-10-01", "2026-12-03"),
       t("2026-11-01", "2026-11-20"),
     ]);
+  });
+});
+
+describe("mixed lists", () => {
+  it("keeps one event per company, and every event without a company", () => {
+    const rows = [
+      ev({ key: "a", issuer_cik: 1 }),
+      ev({ key: "b", issuer_cik: 1 }),
+      ev({ key: "c", issuer_cik: null }),
+      ev({ key: "d", issuer_cik: null }),
+      ev({ key: "e", issuer_cik: 2 }),
+    ];
+    expect(oneEach(rows, 10).map((e) => e.key)).toEqual(["a", "c", "d", "e"]);
+    expect(oneEach(rows, 2).map((e) => e.key)).toEqual(["a", "c"]);
+  });
+
+  it("takes the newest rows of each kind, so a busy kind does not crowd out the rest", () => {
+    const sales = [3, 2, 1].map((n) => ev({ key: `s${n}`, issuer_cik: n, headline: `s${n}`, known_on: `2026-12-1${n}` }));
+    const buy = ev({ key: "buy", rule_id: "insider.cluster_buy@1", issuer_cik: 9, headline: "buy", known_on: "2026-12-01" });
+    expect(mixedLatest([sales, [buy]], 2).map((e) => e.key)).toEqual(["s3", "s2", "buy"]);
+  });
+});
+
+describe("displayName", () => {
+  it("cases each half of a hyphenated name", () => {
+    expect(displayName("CLEVELAND-CLIFFS INC.")).toBe("Cleveland-Cliffs Inc.");
+    expect(displayName("Bio-Rad")).toBe("Bio-Rad");
   });
 });

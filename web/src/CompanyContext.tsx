@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { CompanyContextResponse } from "./api";
-import { badgeText, groupByMonth, itemNumbers, monthTitle, peersNote, periodText, plannedSaleLine, planText } from "./contextText";
+import { badgeText, groupByMonth, itemNumbers, mainItems, monthTitle, nothingOnFile, peersNote, periodText, plannedSaleLine, planText } from "./contextText";
+import { Name } from "./EventList";
 import { FinancialChart } from "./FinancialChart";
 import { count, money } from "./format";
 import { hashFor } from "./router";
-import { ExternalLink, ReceiptLink, Term } from "./ui";
+import { ExternalLink, ReceiptLink, Term, useCapped } from "./ui";
 
 type Ctx = CompanyContextResponse;
 
@@ -181,9 +182,15 @@ export function StatusCard({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** Months of 8-Ks shown before "show all". */
+const MONTHS_SHOWN = 6;
+
 /** 8-K items of the last three years, by month, in plain words. */
 export function FilingsTimeline({ ctx }: { ctx: Ctx }) {
   const e = ctx.eight_k;
+  const [all, setAll] = useState(false);
+  const months = groupByMonth(e.filings);
+  const shown = all ? months : months.slice(0, MONTHS_SHOWN);
   return (
     <div className="card">
       <h2>Company filings timeline</h2>
@@ -194,7 +201,7 @@ export function FilingsTimeline({ ctx }: { ctx: Ctx }) {
       {e.filings.length === 0 ? (
         <Empty>No 8-K items loaded for this company.</Empty>
       ) : (
-        groupByMonth(e.filings).map((g) => (
+        shown.map((g) => (
           <div key={g.month} className="timeline-month">
             <h3>{monthTitle(g.month)}</h3>
             <ul className="timeline">
@@ -207,7 +214,7 @@ export function FilingsTimeline({ ctx }: { ctx: Ctx }) {
                   ) : (
                     <>
                       {": "}
-                      {f.items.map((i, n) => (
+                      {mainItems(f).map((i, n) => (
                         <span key={i.item} title={`Item ${i.item}`}>
                           {n > 0 ? "; " : ""}
                           {i.name} <span className="muted">({i.item})</span>
@@ -222,17 +229,31 @@ export function FilingsTimeline({ ctx }: { ctx: Ctx }) {
           </div>
         ))
       )}
+      {months.length > MONTHS_SHOWN && (
+        <button type="button" className="show-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show the latest months only" : `Show all ${count(e.filings.length)} reports`}
+        </button>
+      )}
     </div>
   );
 }
 
+/** One line for the kinds of filing this company has none of, instead of an empty card each. */
+export function NoneOnFile({ ctx }: { ctx: Ctx }) {
+  const none = nothingOnFile(ctx);
+  if (none.length === 0) return null;
+  return <p className="none-on-file">Nothing on file for this company: {none.join(", ")}.</p>;
+}
+
 function PersonLink({ name, id }: { name: string; id: string | null }) {
-  return id ? <a href={hashFor("/lookup", { id })}>{name}</a> : <>{name}</>;
+  const shown = <Name name={name} />;
+  return id ? <a href={hashFor("/lookup", { id })}>{shown}</a> : shown;
 }
 
 /** Proxy-contest filings about the company. */
 export function ProxyFightsCard({ ctx }: { ctx: Ctx }) {
   const c = ctx.contests;
+  if (c.filings.length === 0) return null;
   return (
     <div className="card">
       <h2>Proxy fights</h2>
@@ -240,32 +261,28 @@ export function ProxyFightsCard({ ctx }: { ctx: Ctx }) {
         Filings by people urging shareholders how to vote against the board (<Term id="proxy">proxy contest</Term>
         ), newest first. {c.total > c.filings.length ? `Latest ${c.filings.length} of ${count(c.total)}.` : ""}
       </div>
-      {c.filings.length === 0 ? (
-        <Empty>No proxy-contest filings about this company.</Empty>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Filed</th>
-              <th>Form</th>
-              <th>By</th>
+      <table>
+        <thead>
+          <tr>
+            <th>Filed</th>
+            <th>Form</th>
+            <th>By</th>
+          </tr>
+        </thead>
+        <tbody>
+          {c.filings.map((f) => (
+            <tr key={f.receipt.accession}>
+              <td>{f.known_on}</td>
+              <td>
+                <Filed url={f.receipt.url} accession={f.receipt.accession}>
+                  {f.form}
+                </Filed>
+              </td>
+              <td>{f.filers.join("; ") || "?"}</td>
             </tr>
-          </thead>
-          <tbody>
-            {c.filings.map((f) => (
-              <tr key={f.receipt.accession}>
-                <td>{f.known_on}</td>
-                <td>
-                  <Filed url={f.receipt.url} accession={f.receipt.accession}>
-                    {f.form}
-                  </Filed>
-                </td>
-                <td>{f.filers.join("; ") || "?"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -273,6 +290,8 @@ export function ProxyFightsCard({ ctx }: { ctx: Ctx }) {
 /** Form 144 notices about the company's stock. */
 export function PlannedSalesCard({ ctx }: { ctx: Ctx }) {
   const f = ctx.form144;
+  const { shown, more } = useCapped(f.notices, 10, "notices");
+  if (f.notices.length === 0) return null;
   return (
     <div className="card">
       <h2>Planned sales (Form 144)</h2>
@@ -281,35 +300,32 @@ export function PlannedSalesCard({ ctx }: { ctx: Ctx }) {
         notice is an intention, not a completed sale.{" "}
         {f.total > f.notices.length ? `Latest ${f.notices.length} of ${count(f.total)}.` : ""}
       </div>
-      {f.notices.length === 0 ? (
-        <Empty>No Form 144 notices for this company.</Empty>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Filed</th>
-              <th>Seller</th>
-              <th>Planned</th>
+      <table>
+        <thead>
+          <tr>
+            <th>Filed</th>
+            <th>Seller</th>
+            <th>Planned</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((n) => (
+            <tr key={n.receipt.accession}>
+              <td>{n.filed_on}</td>
+              <td>
+                <PersonLink name={n.seller} id={n.investor_id} />
+                {n.relationships.length > 0 && <span className="muted"> ({n.relationships.join(", ")})</span>}
+              </td>
+              <td>
+                <Filed url={n.receipt.url} accession={n.receipt.accession}>
+                  {plannedSaleLine(n)}
+                </Filed>
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {f.notices.map((n) => (
-              <tr key={n.receipt.accession}>
-                <td>{n.filed_on}</td>
-                <td>
-                  <PersonLink name={n.seller} id={n.investor_id} />
-                  {n.relationships.length > 0 && <span className="muted"> ({n.relationships.join(", ")})</span>}
-                </td>
-                <td>
-                  <Filed url={n.receipt.url} accession={n.receipt.accession}>
-                    {plannedSaleLine(n)}
-                  </Filed>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          ))}
+        </tbody>
+      </table>
+      {more}
     </div>
   );
 }
@@ -317,6 +333,7 @@ export function PlannedSalesCard({ ctx }: { ctx: Ctx }) {
 /** Trading plans named in 10-Q and 10-K reports. */
 export function TradingPlansCard({ ctx }: { ctx: Ctx }) {
   const p = ctx.plans;
+  if (p.rows.length === 0) return null;
   return (
     <div className="card">
       <h2>Trading plans (Rule 10b5-1)</h2>
@@ -325,36 +342,32 @@ export function TradingPlansCard({ ctx }: { ctx: Ctx }) {
         quarterly and annual reports disclose them (<Term id="plan">10b5-1 plan</Term>). Newest first.{" "}
         {p.total > p.rows.length ? `Latest ${p.rows.length} of ${count(p.total)}.` : ""}
       </div>
-      {p.rows.length === 0 ? (
-        <Empty>No trading-plan disclosures for this company.</Empty>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Report filed</th>
-              <th>Person</th>
-              <th>What the report says</th>
+      <table>
+        <thead>
+          <tr>
+            <th>Report filed</th>
+            <th>Person</th>
+            <th>What the report says</th>
+          </tr>
+        </thead>
+        <tbody>
+          {p.rows.map((r, n) => (
+            <tr key={`${r.receipt.accession}-${n}`}>
+              <td>{r.filed_on}</td>
+              <td>
+                {r.person ? <PersonLink name={r.person} id={r.investor_id} /> : <span className="muted">the company</span>}
+                {r.title && <span className="muted"> ({r.title})</span>}
+              </td>
+              <td>
+                <Filed url={r.receipt.url} accession={r.receipt.accession}>
+                  {planText(r)}
+                </Filed>
+                {r.report_type && <span className="muted"> in a {r.report_type}</span>}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {p.rows.map((r, n) => (
-              <tr key={`${r.receipt.accession}-${n}`}>
-                <td>{r.filed_on}</td>
-                <td>
-                  {r.person ? <PersonLink name={r.person} id={r.investor_id} /> : <span className="muted">the company</span>}
-                  {r.title && <span className="muted"> ({r.title})</span>}
-                </td>
-                <td>
-                  <Filed url={r.receipt.url} accession={r.receipt.accession}>
-                    {planText(r)}
-                  </Filed>
-                  {r.report_type && <span className="muted"> in a {r.report_type}</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

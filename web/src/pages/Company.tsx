@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { findCompanies, getCompany, getCompanyContext, getEvents, getModelScores, getOfficialTrades, getPrices, getTrades, type CompanyResponse } from "../api";
 import { OfficialTradeTable, ownerLabel, rangeLabel, sideLabel } from "./Congress";
 import { BuySellChart } from "../charts";
@@ -7,7 +7,8 @@ import { summarizeCompany } from "../insights";
 import { RangeSwitch } from "../RangeSwitch";
 import { InsiderPicker } from "../InsiderPicker";
 import { TradeChart } from "../TradeChart";
-import { EventList } from "../EventList";
+import { EventList, Name } from "../EventList";
+import { displayName } from "../names";
 import { CompanyHolders } from "../Holdings";
 import { CompanyFunds } from "../FundsHolding";
 import { AsOfPanel } from "../AsOfPanel";
@@ -15,6 +16,7 @@ import {
   FilingsTimeline,
   GlanceCard,
   IndustryChip,
+  NoneOnFile,
   PeersCard,
   PlannedSalesCard,
   ProxyFightsCard,
@@ -29,7 +31,7 @@ import { PrivateRaisesCard } from "../PrivateRaises";
 import { OwnershipMap } from "../OwnershipMap";
 import { count, daysBefore, money, today } from "../format";
 import { hashFor, navigate, type Route } from "../router";
-import { ExternalLink, Loaded, ReceiptLink } from "../ui";
+import { ExternalLink, Loaded, OnThisPage, ReceiptLink, useCapped } from "../ui";
 import { useAsync } from "../useAsync";
 import { WatchButton } from "../WatchButton";
 import { WashingtonCard } from "../WashingtonCard";
@@ -60,6 +62,91 @@ function roles(i: CompanyResponse["insiders"][number]): string {
   if (i.ten_percent_owner) r.push("10% owner");
   if (i.other) r.push("other");
   return r.join(", ") || "insider";
+}
+
+/** "5 days", "1 day". */
+const days = (n: number, what: string): string => `${count(n)} ${what} day${n === 1 ? "" : "s"}`;
+
+/** Scrolls to a section once it is there (a tab's cards load after the click). */
+function scrollToSection(id: string, tries = 20): void {
+  const el = document.getElementById(id);
+  if (el) el.scrollIntoView({ block: "start" });
+  else if (tries > 0) setTimeout(() => scrollToSection(id, tries - 1), 150);
+}
+
+/** The latest open-market trades, each linked to its filing. */
+function TradesTable({ trades }: { trades: CompanyResponse["trades"] }) {
+  if (trades.length === 0) return <div className="empty">No open-market trades.</div>;
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Who</th>
+          <th>Trade</th>
+          <th className="num">Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        {trades.map((t, n) => (
+          <tr key={`${t.receipt.accession}-${n}`}>
+            <td className="nowrap">{t.transaction_date}</td>
+            <td>
+              <Name name={t.owner_name} />
+            </td>
+            <td>
+              <span className={t.code === "P" ? "buy-text" : "sell-text"}>{t.code === "P" ? "Bought" : "Sold"}</span>{" "}
+              <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>
+                {t.shares !== null ? count(t.shares) : "?"}
+              </ReceiptLink>
+            </td>
+            <td className="num">{t.value !== null ? money(t.value) : "?"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The company's insiders: the ten who filed last, the rest on request. */
+function InsidersTable({ cik, insiders }: { cik: number; insiders: CompanyResponse["insiders"] }) {
+  const { shown, more } = useCapped(insiders, 10, "insiders");
+  return (
+    <>
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Role</th>
+            <th>Last filed</th>
+            <th className="num">Filings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((i) => (
+            <tr key={i.owner_cik}>
+              <td>
+                <a href={hashFor("/lookup", { id: `cik:${i.owner_cik}` })}>
+                  <Name name={i.name} />
+                </a>{" "}
+                <a
+                  className="muted"
+                  href={hashFor("/company", { cik: String(cik), owner: String(i.owner_cik) })}
+                  title="Show only this insider's trades on the chart"
+                >
+                  (chart)
+                </a>
+              </td>
+              <td>{roles(i)}</td>
+              <td className="nowrap">{i.last_on}</td>
+              <td className="num">{count(i.filings)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {more}
+    </>
+  );
 }
 
 /** Type a name or ticker; pick a company. Also shows watched companies for one-click jump. */
@@ -161,6 +248,11 @@ export function Company({ route }: { route: Route }) {
   const owner = Number(route.params.owner ?? "") || null;
   const [selected, setSelected] = useState<ReadonlySet<number> | null>(owner ? new Set([owner]) : null);
   const [fade, setFade] = useState(false);
+  const sections = useRef<HTMLDivElement>(null);
+  const title = company.data ? (company.data.ticker ?? displayName(company.data.name)) : null;
+  useEffect(() => {
+    if (title) document.title = `${title} · Ownership Engine`;
+  }, [title]);
   useEffect(() => setSelected(owner ? new Set([owner]) : null), [cik, owner]);
 
   if (!valid) return <CompanySearch />;
@@ -193,7 +285,9 @@ export function Company({ route }: { route: Route }) {
               <div>
                 <div className="company-title-row">
                   {c.ticker && <span className="ticker ticker-lg">{c.ticker}</span>}
-                  <h2>{c.name}</h2>
+                  <h1>
+                    <Name name={c.name} />
+                  </h1>
                   <WatchButton item={{ kind: "company", cik: c.cik, name: c.name, ticker: c.ticker }} />
                 </div>
                 {context.data && (context.data.industry || context.data.badge) && (
@@ -202,7 +296,7 @@ export function Company({ route }: { route: Route }) {
                       ctx={context.data}
                       onPeers={() => {
                         if (tab !== "overview" && tab !== "all") setTab("overview");
-                        setTimeout(() => document.getElementById("peers")?.scrollIntoView({ block: "start" }), 150);
+                        scrollToSection("peers");
                       }}
                     />
                     <StatusBadgeView ctx={context.data} />
@@ -213,7 +307,7 @@ export function Company({ route }: { route: Route }) {
                     Formerly{" "}
                     {c.former_names
                       .slice(0, 4)
-                      .map((f) => `${f.name}${f.to ? ` (until ${f.to.slice(0, 7)})` : ""}`)
+                      .map((f) => `${displayName(f.name)}${f.to ? ` (until ${f.to.slice(0, 7)})` : ""}`)
                       .join("; ")}
                   </div>
                 )}
@@ -232,37 +326,46 @@ export function Company({ route }: { route: Route }) {
               </div>
             </header>
 
-            <section className="kpi-strip" aria-label="Company summary">
-              <div className="kpi">
-                <span className="kpi-label">12m insider buys</span>
+            <section className="kpi-strip" aria-label="Company summary: each opens its section">
+              <button type="button" className="kpi" onClick={() => setTab("insiders")}>
+                <span className="kpi-label">Insider buys, 12 months</span>
                 <span className="kpi-val buy-text">
                   {trades.data ? (buys12m.length > 0 ? money(buyVal12m) : "None") : "…"}
                 </span>
-                <span className="kpi-note">{trades.data ? `${count(buys12m.length)} buy day(s)` : ""}</span>
-              </div>
-              <div className="kpi">
-                <span className="kpi-label">12m insider sales</span>
+                <span className="kpi-note">{buys12m.length > 0 ? `on ${days(buys12m.length, "buy")}` : "open market"}</span>
+              </button>
+              <button type="button" className="kpi" onClick={() => setTab("insiders")}>
+                <span className="kpi-label">Insider sales, 12 months</span>
                 <span className="kpi-val sell-text">
                   {trades.data ? (sells12m.length > 0 ? money(sellVal12m) : "None") : "…"}
                 </span>
-                <span className="kpi-note">{trades.data ? `${count(sells12m.length)} sale day(s)` : ""}</span>
-              </div>
-              <div className="kpi">
-                <span className="kpi-label">Detected events</span>
+                <span className="kpi-note">{sells12m.length > 0 ? `on ${days(sells12m.length, "sale")}` : "open market"}</span>
+              </button>
+              <button type="button" className="kpi" onClick={() => setTab("events")}>
+                <span className="kpi-label">Events</span>
                 <span className="kpi-val">{events.data ? count(events.data.total) : "…"}</span>
                 <span className="kpi-note">
                   {events.data && events.data.events[0]?.known_on
                     ? `latest ${events.data.events[0].known_on}`
                     : "across all rules"}
                 </span>
-              </div>
-              <div className="kpi">
+              </button>
+              <button
+                type="button"
+                className="kpi"
+                disabled={!members.data || members.data.total === 0}
+                onClick={() => {
+                  setTab("events");
+                  scrollToSection("congress");
+                }}
+              >
                 <span className="kpi-label">Congress trades</span>
                 <span className="kpi-val">{members.data ? count(members.data.total) : "…"}</span>
-                <span className="kpi-note">House PTR filings</span>
-              </div>
+                <span className="kpi-note">by House members</span>
+              </button>
             </section>
 
+            <div className="sticky-tabs">
             <nav className="tabs section-tabs" aria-label="Company sections">
               {COMPANY_TABS.map((t) => (
                 <button
@@ -276,7 +379,10 @@ export function Company({ route }: { route: Route }) {
                 </button>
               ))}
             </nav>
+            <OnThisPage root={sections} />
+            </div>
 
+            <div ref={sections}>
             {c.filings === 0 && (
               <div className="notice">
                 No Forms 3/4/5 in the ledger for this company: foreign companies (which file 20-F or 40-F reports) and
@@ -285,24 +391,9 @@ export function Company({ route }: { route: Route }) {
               </div>
             )}
 
-            {(tab === "overview" || tab === "holders" || tab === "all") && (
-              <OwnershipMap cik={c.cik} name={c.name} ticker={c.ticker} />
-            )}
-
-            {showOverview && context.error && <div className="error">Company context: {context.error}</div>}
-            {showOverview && context.data && (
+            {showOverview && (
               <div className="grid2">
-                <GlanceCard ctx={context.data} />
-                <PeersCard ctx={context.data} />
-              </div>
-            )}
-
-            {(tab === "overview" || tab === "insiders" || tab === "all") && c.filings > 0 && (
-              <BoardInterlocksCard cik={c.cik} />
-            )}
-
-            {showOverview && c.filings > 0 && (
-              <>
+                {c.filings > 0 && (
                 <div className="card">
                   <h2>What the filings show</h2>
                   <Loaded state={trades}>
@@ -324,7 +415,25 @@ export function Company({ route }: { route: Route }) {
                     );
                   })()}
                 </div>
+                )}
+                {tab === "overview" && (
+                  <div className="card">
+                    <div className="card-head">
+                      <h2>Latest events</h2>
+                      <button type="button" className="link-btn" onClick={() => setTab("events")}>
+                        See all →
+                      </button>
+                    </div>
+                    <Loaded state={events}>
+                      {(e) => e && <EventList events={e.events.slice(0, 7)} onCompanyPage />}
+                    </Loaded>
+                  </div>
+                )}
+              </div>
+            )}
 
+            {showOverview && c.filings > 0 && (
+              <>
                 <div className="card">
                   <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
                     <div>
@@ -373,52 +482,27 @@ export function Company({ route }: { route: Route }) {
               </>
             )}
 
-            {tab === "overview" && (
+            {(tab === "overview" || tab === "holders" || tab === "all") && (
+              <OwnershipMap cik={c.cik} name={c.name} ticker={c.ticker} />
+            )}
+
+            {showOverview && context.error && <div className="error">Company context: {context.error}</div>}
+            {showOverview && context.data && (
               <div className="grid2">
-                <div className="card">
-                  <div className="card-head">
-                    <h2>Latest events</h2>
-                    <button type="button" className="link-btn" onClick={() => setTab("events")}>
-                      See all →
-                    </button>
-                  </div>
-                  <Loaded state={events}>{(e) => e && <EventList events={e.events.slice(0, 6)} />}</Loaded>
+                <GlanceCard ctx={context.data} />
+                <PeersCard ctx={context.data} />
+              </div>
+            )}
+
+            {tab === "overview" && c.trades.length > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <h2>Latest open-market trades</h2>
+                  <button type="button" className="link-btn" onClick={() => setTab("insiders")}>
+                    All insiders →
+                  </button>
                 </div>
-                {c.filings > 0 && (
-                  <div className="card">
-                    <div className="card-head">
-                      <h2>Latest open-market trades</h2>
-                      <button type="button" className="link-btn" onClick={() => setTab("insiders")}>
-                        All insiders →
-                      </button>
-                    </div>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Who</th>
-                          <th>Trade</th>
-                          <th className="num">Value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {c.trades.slice(0, 8).map((t, n) => (
-                          <tr key={`${t.receipt.accession}-${n}`}>
-                            <td>{t.transaction_date}</td>
-                            <td>{t.owner_name}</td>
-                            <td>
-                              <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>
-                                {t.code === "P" ? "bought" : "sold"} {t.shares !== null ? count(t.shares) : "?"}
-                              </ReceiptLink>
-                            </td>
-                            <td className="num">{t.value !== null ? money(t.value) : "?"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {c.trades.length === 0 && <div className="empty">No open-market trades.</div>}
-                  </div>
-                )}
+                <TradesTable trades={c.trades.slice(0, 6)} />
               </div>
             )}
 
@@ -437,64 +521,12 @@ export function Company({ route }: { route: Route }) {
                   <div className="card">
                     <h2>Insiders</h2>
                     <div className="sub">Latest {c.insiders.length}, most recent filer first.</div>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Name</th>
-                          <th>Role</th>
-                          <th>Last filed</th>
-                          <th className="num">Filings</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {c.insiders.map((i) => (
-                          <tr key={i.owner_cik}>
-                            <td>
-                              <a href={hashFor("/lookup", { id: `cik:${i.owner_cik}` })}>{i.name}</a>{" "}
-                              <a
-                                className="muted"
-                                href={hashFor("/company", { cik: String(cik), owner: String(i.owner_cik) })}
-                                title="Show only this insider's trades on the chart"
-                              >
-                                (chart)
-                              </a>
-                            </td>
-                            <td>{roles(i)}</td>
-                            <td>{i.last_on}</td>
-                            <td className="num">{count(i.filings)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <InsidersTable cik={c.cik} insiders={c.insiders} />
                   </div>
 
                   <div className="card">
                     <h2>Latest open-market trades</h2>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Who</th>
-                          <th>Trade</th>
-                          <th className="num">Value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {c.trades.map((t, n) => (
-                          <tr key={`${t.receipt.accession}-${n}`}>
-                            <td>{t.transaction_date}</td>
-                            <td>{t.owner_name}</td>
-                            <td>
-                              <ReceiptLink url={t.receipt.url} accession={t.receipt.accession}>
-                                {t.code === "P" ? "bought" : "sold"} {t.shares !== null ? count(t.shares) : "?"}
-                              </ReceiptLink>
-                            </td>
-                            <td className="num">{t.value !== null ? money(t.value) : "?"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {c.trades.length === 0 && <div className="empty">No open-market trades.</div>}
+                    <TradesTable trades={c.trades} />
                   </div>
                 </div>
 
@@ -504,6 +536,10 @@ export function Company({ route }: { route: Route }) {
                   onDate={(d) => navigate("/company", { ...route.params, tab: "insiders", as_of: d ?? undefined })}
                 />
               </>
+            )}
+
+            {(tab === "overview" || tab === "insiders" || tab === "all") && c.filings > 0 && (
+              <BoardInterlocksCard cik={c.cik} />
             )}
 
             {showHolders && (
@@ -518,35 +554,13 @@ export function Company({ route }: { route: Route }) {
 
             {showEvents && (
               <>
-                {context.data && (
-                  <>
-                    <StatusCard ctx={context.data} />
-                    <FilingsTimeline ctx={context.data} />
-                    <ProxyFightsCard ctx={context.data} />
-                    <PlannedSalesCard ctx={context.data} />
-                    <TradingPlansCard ctx={context.data} />
-                  </>
-                )}
-                <PrivateRaisesCard cik={c.cik} />
-                <WashingtonCard cik={c.cik} />
-                {members.data && members.data.total > 0 && (
-                  <div className="card">
-                    <h2>Members of Congress who traded it</h2>
-                    <div className="sub">
-                      {count(members.data.total)} trades reported by House members, newest first (amounts are ranges).{" "}
-                      <a href={hashFor("/congress", { ticker: c.ticker ?? undefined })}>All on the Congress page</a>
-                    </div>
-                    <OfficialTradeTable trades={members.data.trades.slice(0, 15)} />
-                  </div>
-                )}
-
                 <div className="card">
                   <h2>Events</h2>
                   <Loaded state={events}>
                     {(e) =>
                       e && (
                         <>
-                          <EventList events={e.events} />
+                          <EventList events={e.events} onCompanyPage />
                           {e.total > e.events.length && (
                             <p>
                               <button type="button" onClick={() => navigate("/events", { cik: String(cik) })}>
@@ -559,8 +573,35 @@ export function Company({ route }: { route: Route }) {
                     }
                   </Loaded>
                 </div>
+                {context.data && (
+                  <>
+                    <PlannedSalesCard ctx={context.data} />
+                    <TradingPlansCard ctx={context.data} />
+                  </>
+                )}
+                {members.data && members.data.total > 0 && (
+                  <div className="card" id="congress">
+                    <h2>Members of Congress who traded it</h2>
+                    <div className="sub">
+                      {count(members.data.total)} trades reported by House members, newest first (amounts are ranges).{" "}
+                      <a href={hashFor("/congress", { ticker: c.ticker ?? undefined })}>All on the Congress page</a>
+                    </div>
+                    <OfficialTradeTable trades={members.data.trades.slice(0, 15)} />
+                  </div>
+                )}
+                {context.data && (
+                  <>
+                    <FilingsTimeline ctx={context.data} />
+                    <ProxyFightsCard ctx={context.data} />
+                    <StatusCard ctx={context.data} />
+                  </>
+                )}
+                <PrivateRaisesCard cik={c.cik} />
+                <WashingtonCard cik={c.cik} />
+                {context.data && <NoneOnFile ctx={context.data} />}
               </>
             )}
+            </div>
           </>
         );
       }}

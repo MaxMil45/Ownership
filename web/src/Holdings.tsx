@@ -1,11 +1,12 @@
 import { getCompanyHolders, getFamily, getFundHoldings, type FundPosition } from "./api";
+import { Name } from "./EventList";
 import { compact, count, money } from "./format";
 import { biggestMoves, change, changeText, pct, quarterName, topShare, type Change } from "./holdingsText";
 import { FamilySplit } from "./FamilySplit";
 import { FundProfile } from "./FundProfile";
 import { PortfolioMap } from "./OwnershipMap";
 import { hashFor } from "./router";
-import { ExternalLink, ReceiptLink, Term } from "./ui";
+import { ExternalLink, ReceiptLink, Term, useCapped } from "./ui";
 import { useAsync } from "./useAsync";
 import { useState } from "react";
 
@@ -48,6 +49,7 @@ const fundHref = (cik: number, name: string) => hashFor("/lookup", { name, key: 
 /** Who owns a company, from the funds' 13F reports. */
 export function CompanyHolders({ cik }: { cik: number }) {
   const h = useAsync((s) => getCompanyHolders(cik, s), [cik]);
+  const { shown, more } = useCapped(h.data?.holders?.rows ?? [], 10, "managers");
   if (h.error) return <div className="card"><div className="error">{h.error}</div></div>;
   if (!h.data) return <div className="card"><h2>Funds that own it</h2><div className="muted">Loading…</div></div>;
   const d = h.data.holders;
@@ -116,11 +118,12 @@ export function CompanyHolders({ cik }: { cik: number }) {
           </tr>
         </thead>
         <tbody>
-          {d.rows.map((r) => (
+          {shown.map((r) => (
             <HolderRow key={r.cik} r={r} d={d} out={out} hadPrev={hadPrev} />
           ))}
         </tbody>
       </table>
+      {more}
       <TableNote d={d} out={out} />
     </div>
   );
@@ -135,7 +138,7 @@ function HolderRow({ r, d, out, hadPrev }: { r: HoldersData["rows"][number]; d: 
     <>
       <tr>
               <td>
-                <a href={fundHref(r.cik, r.name)}>{r.name}</a>
+                <a href={fundHref(r.cik, r.name)}><Name name={r.name} /></a>
                 {r.has_members && (
                   <button type="button" className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
                     {open ? " hide accounts" : " by account"}

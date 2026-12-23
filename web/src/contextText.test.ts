@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CompanyContextResponse, FinItem } from "./api";
-import { badgeText, groupByMonth, monthTitle, peersNote, periodText, planText, plannedSaleLine } from "./contextText";
+import { badgeText, groupByMonth, mainItems, monthTitle, nothingOnFile, peersNote, periodText, planText, plannedSaleLine } from "./contextText";
 
 const receipt = { accession: "0000000001-26-000001", url: "https://www.sec.gov/x", known_on: "2026-01-01", filing_date_only: true };
 const filing = (known_on: string) => ({ form: "8-K", known_on, items: [], receipt });
@@ -76,5 +76,19 @@ describe("context text", () => {
     expect(planText({ ...p, adopted: false, termination_date: "2026-03-01", filed_on: "2026-05-01" })).toBe(
       "ended a Rule 10b5-1 plan on 2026-03-01",
     );
+  });
+});
+
+describe("what a company page leaves out", () => {
+  const items = (...n: string[]) => ({ ...filing("2026-11-09"), items: n.map((item) => ({ item, name: item })) });
+  it("drops the exhibits item only when the filing says something else", () => {
+    expect(mainItems(items("5.02", "9.01")).map((i) => i.item)).toEqual(["5.02"]);
+    expect(mainItems(items("9.01")).map((i) => i.item)).toEqual(["9.01"]);
+  });
+  it("names the kinds of filing a company has none of", () => {
+    const none = { contests: { filings: [] }, form144: { notices: [] }, plans: { rows: [] } } as unknown as CompanyContextResponse;
+    expect(nothingOnFile(none)).toHaveLength(3);
+    const some = { ...none, plans: { rows: [{}] } } as unknown as CompanyContextResponse;
+    expect(nothingOnFile(some)).toEqual(["planned sales (Form 144)", "proxy fights"]);
   });
 });

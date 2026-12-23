@@ -207,3 +207,12 @@ describe("stepMonth", () => {
     expect(stepMonth(null, "ArrowLeft", 0)).toBeUndefined();
   });
 });
+
+describe("months on an axis", () => {
+  it("keeps months without a trade as zero, so the axis is real time", () => {
+    const day = (d: string, buy: number) => ({ day: d, buys: 1, sells: 0, buy_value: buy, sell_value: 0 });
+    const m = monthlyFlow({ days: [day("2025-11-03", 5), day("2026-02-10", 7)] } as unknown as Parameters<typeof monthlyFlow>[0]);
+    expect(m.map((x) => [x.month, x.buy])).toEqual([["2025-11", 5], ["2025-12", 0], ["2026-01", 0], ["2026-02", 7]]);
+    expect(monthlyFlow({ days: [] } as unknown as Parameters<typeof monthlyFlow>[0])).toEqual([]);
+  });
+});

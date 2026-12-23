@@ -1,4 +1,5 @@
 import { getFundSeries } from "../api";
+import { Name } from "../EventList";
 import { compact, count, money } from "../format";
 import { pct } from "../holdingsText";
 import { FilerVotesCard } from "../NpxVotes";
@@ -20,7 +21,9 @@ export function Fund({ route }: { route: Route }) {
   return (
     <>
       <div className="card">
-        <h2>{d.name}</h2>
+        <h1 className="card-title">
+          <Name name={d.name} />
+        </h1>
         <div className="sub">
           {d.registrant}
           {d.series_id ? ` · series ${d.series_id}` : ""} · report as of {d.report_date}, filed {d.filed_on} ·{" "}
