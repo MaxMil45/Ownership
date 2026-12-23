@@ -23,11 +23,14 @@ The event: a new, material 13F position, between two consecutive quarters.
 - **G2, portfolio jump.** No event when the manager's 13F stock portfolio is more than 5 times larger or smaller than the quarter before: a unit or reporting fault, or a manager that is not the same.
 - **G3, empty quarter.** No event when either quarter's report has no usable stock holdings.
 - **G4, value-based change** (`fund.big_change` only), see its definition.
-- **G5, splits.** The median share ratio of the common holders (at least 5) is read as a split when it is within 2% of a usual ratio (3:2, 2:1, 3:1 ... 100:1 or the reverse), the median price moved the other way (at least 15%), and the two together leave the value between 0.35 and 2.5 times what it was. The wider `@1` test (any ratio outside `[0.85, 1.15]`, value between 0.60 and 1.60) still applies to other ratios.
+- **G5, splits.** The median share ratio of the common holders (at least 5) is read as a split when it is within 2% of a usual ratio (3:2, 2:1, 3:1 ... 100:1 or the reverse), the median price moved the other way (at least 15%), and the two together leave the value between 0.35 and 2.5 times what it was. The wider `@1` test (any ratio outside `[0.85, 1.15]`, value between 0.60 and 1.60) still applies to other ratios. With 50 or more common holders a usual ratio is a split whatever the price did: half of them do not double or halve their holding together (added after the second run).
 - **G6, company size.** For a company with one share class, a position larger than the shares outstanding is not used.
 
 - **G7, not shares** (added after the first run). A position in which convertible notes, warrants or rights, entered by the filer as shares, make up 10% or more of the count gives no event.
 - **G8, a lone repaired line** (added after the first run). The holdings table multiplies or divides a value by 1,000 when it is that far off the other managers' price. If a line put right that way makes up 10% or more of the position, and less than half of the report's stock lines were put right, the share count is as likely to be the wrong figure as the value: no event.
+
+- **G9, a value without shares** (added after the second run). When lines with a value but no shares are 10% or more of the position's value, no event.
+- **G10, a family of funds** (added after the second run). When a manager's position in one company is made of three or more securities named as funds ("FD", "FUND", "ETF"), a sponsor's funds were linked to the sponsor: no event.
 
 An event left out by a guard is not shown anywhere as an event; the position stays visible as filed on the fund's and the company's pages.
 
@@ -48,3 +51,11 @@ The faults in the table above were gone, but reading the 60 largest events found
 - One line put right alone: Squarepoint / Berkshire Hathaway, 2022-09-30, 35,683 class A shares, $13.2B: G8.
 
 Large changes that agree in shares, value and price are kept as filed, even when they look like a reporting change (IEQ Capital / AppLovin, Toronto Dominion / Schwab): nothing in the filing contradicts them.
+
+### Second run (2026-12-23): not accepted
+
+148,893 events; the faults of the first run were gone. Of the 75 largest, three were still not real changes:
+
+- BlackRock / Honeywell, 2026-06-30, "-53%": Honeywell merged two shares into one and spun off a business in the same quarter, so the price did not move and the merger was not seen. G5 now reads it from the holders.
+- Kestra / Berkshire Hathaway, 2020-12-31, "$6.6B cut": the quarter before has a line with $6.08B and no shares: G9.
+- Morgan Stanley / WisdomTree, 2026-09-30, "$5.4B cut": about 70 WisdomTree funds linked to the sponsor in one data set: G10. The link itself is a 13F linking fault that also shows on WisdomTree's holder list; not fixed here.
