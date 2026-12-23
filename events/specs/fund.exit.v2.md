@@ -59,3 +59,16 @@ Large changes that agree in shares, value and price are kept as filed, even when
 - BlackRock / Honeywell, 2026-06-30, "-53%": Honeywell merged two shares into one and spun off a business in the same quarter, so the price did not move and the merger was not seen. G5 now reads it from the holders.
 - Kestra / Berkshire Hathaway, 2020-12-31, "$6.6B cut": the quarter before has a line with $6.08B and no shares: G9.
 - Morgan Stanley / WisdomTree, 2026-09-30, "$5.4B cut": about 70 WisdomTree funds linked to the sponsor in one data set: G10. The link itself is a 13F linking fault that also shows on WisdomTree's holder list; not fixed here.
+
+### Third run (2026-12-23): accepted
+
+148,595 events across 105 quarters (3,166 held back by the guards; `f13-moves` read 1,059 splits, including Honeywell 2026-06-30 at 0.5 across 1,684 holders). All three faults of the second run are gone, zero company-quarters show 60+ same-direction `big_change` events, and every event carries its company directory name. Reading the 75 largest events (down to $5.19B; largest $41.30B, PNC / Eli Lilly, 51.3M to 101.3M shares at $825.91, checked against `f13_position`) turned up none of the faults above.
+
+Comparison with `@1` (events lost per rule):
+
+| Rule | `@1` | `@2` | Difference | Over $10B (`@1` -> `@2`) |
+| --- | ---: | ---: | ---: | ---: |
+| `fund.big_change` | 92,546 | 88,856 | -3,690 (-4.0%) | 99 -> 16 |
+| `fund.new_position` | 31,737 | 31,003 | -734 (-2.3%) | 15 -> 1 |
+| `fund.exit` | 28,871 | 28,736 | -135 (-0.5%) | 0 -> 0 |
+| **Total** | **153,154** | **148,595** | **-4,559 (-3.0%)** | **114 -> 17** |
