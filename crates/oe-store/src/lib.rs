@@ -66,8 +66,9 @@ pub mod washington;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use as_of::{
-    company_as_of, AsOfRow, CompanyAsOf, Comparison, Correction as AsOfCorrection, HeldBack,
-    HoldingChange, HoldingPoint,
+    company_as_of, compare_stakes, eastern_cutoff_utc, AsOfRow, CompanyAsOf, Comparison,
+    Correction as AsOfCorrection, HeldBack, HoldingChange, HoldingPoint, StakeChange,
+    StakeComparison, StakeFiling, StakePerson, StakePoint, SCHEDULE13_XML_START,
 };
 pub use changes::{
     changes_from_rows, company_changes, company_changes_with, family_roots, group_families, Mover,

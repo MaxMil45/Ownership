@@ -137,6 +137,16 @@ pub fn as_of(args: &[String]) -> Result<(), String> {
         v.holdings_total,
         v.holdings_total + c.holdings_same
     );
+    let note_cap = |shown: usize, returned: usize, total: usize, what: &str| {
+        if total > returned {
+            println!(
+                "  ... showing {shown} of {total} {what} (capped at {})",
+                oe_store::as_of::LIST_CAP
+            );
+        } else if total > shown {
+            println!("  ... showing first {shown} of {total} {what}");
+        }
+    };
     let name = |n: &Option<String>, cik: i64| n.clone().unwrap_or_else(|| format!("CIK {cik}"));
     for r in c.late.iter().take(10) {
         println!(
@@ -149,6 +159,7 @@ pub fn as_of(args: &[String]) -> Result<(), String> {
             r.accession
         );
     }
+    note_cap(c.late.len().min(10), c.late.len(), v.late_total, "rows");
     for k in c.corrections.iter().take(10) {
         println!(
             "  corrected: {} row {} of {} -> {} ({}), changed {}",
@@ -160,6 +171,12 @@ pub fn as_of(args: &[String]) -> Result<(), String> {
             k.changed.join(", ")
         );
     }
+    note_cap(
+        c.corrections.len().min(10),
+        c.corrections.len(),
+        v.corrections_total,
+        "corrections",
+    );
     for h in c.holdings.iter().take(10) {
         let shares = |p: &Option<oe_store::HoldingPoint>| {
             p.as_ref()
@@ -173,12 +190,93 @@ pub fn as_of(args: &[String]) -> Result<(), String> {
             shares(&h.now)
         );
     }
+    note_cap(
+        c.holdings.len().min(10),
+        c.holdings.len(),
+        v.holdings_total,
+        "holdings",
+    );
     for b in v.held_back.iter().take(5) {
         println!(
             "  not applied: {} ({}), {}: {}",
             b.amendment.accession, b.amendment.known_on, b.outcome, b.reason
         );
     }
+    note_cap(
+        v.held_back.len().min(5),
+        v.held_back.len(),
+        v.held_back_total,
+        "unapplied amendments",
+    );
+    let st = &v.stakes;
+    println!(
+        "large stakes (13D/G XML from {}): {} over 5% public then ({} already below 5%); {} read differently with later filings ({} unchanged{})",
+        oe_store::SCHEDULE13_XML_START,
+        v.stakes_then_total,
+        st.exited_then,
+        v.stakes_changes_total,
+        st.unchanged,
+        if st.undated_after > 0 {
+            format!("; {} later filing(s) had no event date", st.undated_after)
+        } else {
+            String::new()
+        }
+    );
+    let fmt_pct = |p: Option<f64>| p.map_or("-".to_string(), |v| format!("{v:.2}%"));
+    let fmt_sh = |s: Option<f64>| s.map_or("-".to_string(), |v| format!("{v:.0}"));
+    for ch in st.changes.iter().take(10) {
+        let then_s = ch.then.as_ref().map_or("not public yet".to_string(), |t| {
+            format!(
+                "{} ({} sh, {})",
+                fmt_pct(t.percent),
+                fmt_sh(t.shares),
+                t.submission_type
+            )
+        });
+        let gap = ch.now.days_after_event.map_or(String::new(), |d| {
+            if d == 1 {
+                ", filed 1 day after the event".into()
+            } else {
+                format!(", filed {d} days after the event")
+            }
+        });
+        println!(
+            "  stake ({}): {} then [{}] -> now [{} ({} sh, {}, event {}, public {}{})]",
+            ch.kind,
+            ch.holder_name,
+            then_s,
+            fmt_pct(ch.now.percent),
+            fmt_sh(ch.now.shares),
+            ch.now.submission_type,
+            ch.now.event_date.as_deref().unwrap_or("?"),
+            ch.now.receipt.known_on,
+            gap
+        );
+    }
+    note_cap(
+        st.changes.len().min(10),
+        st.changes.len(),
+        v.stakes_changes_total,
+        "large-stake changes",
+    );
+    for p in st.then.iter().take(10) {
+        println!(
+            "  stake then: {} {} ({} sh, {}, event {}, public {}, {})",
+            p.holder_name,
+            fmt_pct(p.percent),
+            fmt_sh(p.shares),
+            p.submission_type,
+            p.event_date.as_deref().unwrap_or("?"),
+            p.receipt.known_on,
+            p.receipt.accession
+        );
+    }
+    note_cap(
+        st.then.len().min(10),
+        st.then.len(),
+        v.stakes_then_total,
+        "large stakes",
+    );
     eprintln!("worked out in {:.2} s", started.elapsed().as_secs_f64());
     Ok(())
 }

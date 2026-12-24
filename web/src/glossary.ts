@@ -86,7 +86,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     group: "filings",
     short: "Filed by anyone owning more than 5% of a company who may try to influence it.",
     long:
-      "Due within 10 days of passing 5%. Item 4 says what the holder intends: to talk to the board, seek seats, " +
+      "Due within five business days of passing 5% (ten calendar days before February 2024). Item 4 says what the holder intends: to talk to the board, seek seats, " +
       "push for a sale, or nothing in particular. Activist investors file these.",
   },
   {

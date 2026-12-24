@@ -1356,6 +1356,17 @@ main:focus {
 .topbar .status.attention {
   color: var(--sell-text);
 }
+/* Row titles are names, not column headings. */
+#then-vs-now tbody th {
+  color: var(--text-primary);
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+#then-vs-now tbody th .small {
+  font-size: 12px;
+  font-weight: 400;
+}
 table.health tbody th {
   color: var(--text-primary);
   font-weight: 600;

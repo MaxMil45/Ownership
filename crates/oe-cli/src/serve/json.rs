@@ -959,6 +959,23 @@ fn holding_point_json(p: Option<&oe_store::HoldingPoint>) -> String {
     })
 }
 
+fn stake_point_json(p: &oe_store::StakePoint) -> String {
+    format!(
+        "{{\"holder_name\":{},\"holder_cik\":{},\"reporting_persons\":{},\"submission_type\":{},\"schedule\":{},\"class_title\":{},\"event_date\":{},\"shares\":{},\"percent\":{},\"days_after_event\":{},\"receipt\":{}}}",
+        json_string(&p.holder_name),
+        p.holder_cik.map_or("null".into(), |c| c.to_string()),
+        p.reporting_persons,
+        json_string(&p.submission_type),
+        json_string(&p.schedule),
+        json_string(&p.class_title),
+        opt_str(p.event_date.as_deref()),
+        opt_num(p.shares),
+        opt_num(p.percent),
+        p.days_after_event.map_or("null".into(), |d| d.to_string()),
+        receipt_json(&p.receipt)
+    )
+}
+
 fn changed_json(c: &[&'static str]) -> String {
     format!(
         "[{}]",
@@ -1123,8 +1140,35 @@ pub(crate) fn as_of_json(v: &oe_store::CompanyAsOf) -> String {
             )
         })
         .collect();
+    let stakes_then: Vec<String> = v.stakes.then.iter().map(stake_point_json).collect();
+    let stakes_changes: Vec<String> = v
+        .stakes
+        .changes
+        .iter()
+        .map(|ch| {
+            format!(
+                "{{\"holder_name\":{},\"holder_cik\":{},\"kind\":{},\"then\":{},\"now\":{}}}",
+                json_string(&ch.holder_name),
+                ch.holder_cik.map_or("null".into(), |c| c.to_string()),
+                json_string(ch.kind),
+                ch.then.as_ref().map_or("null".into(), stake_point_json),
+                stake_point_json(&ch.now)
+            )
+        })
+        .collect();
+    let stakes = format!(
+        "{{\"coverage_from\":{},\"then_total\":{},\"then\":[{}],\"exited_then\":{},\"changes_total\":{},\"changes\":[{}],\"unchanged\":{},\"undated_after\":{}}}",
+        json_string(oe_store::SCHEDULE13_XML_START),
+        v.stakes_then_total,
+        stakes_then.join(","),
+        v.stakes.exited_then,
+        v.stakes_changes_total,
+        stakes_changes.join(","),
+        v.stakes.unchanged,
+        v.stakes.undated_after
+    );
     format!(
-        "{{\"cik\":{},\"as_of\":{},\"window_from\":{},\"cutoff\":{},\"then_total\":{},\"then\":[{}],\"late_total\":{},\"late\":[{}],\"corrections_total\":{},\"corrections\":[{}],\"restated_unchanged\":{},\"holdings_total\":{},\"holdings\":[{}],\"holdings_same\":{},\"held_back_total\":{},\"held_back\":[{}],\"list_cap\":{}}}",
+        "{{\"cik\":{},\"as_of\":{},\"window_from\":{},\"cutoff\":{},\"then_total\":{},\"then\":[{}],\"late_total\":{},\"late\":[{}],\"corrections_total\":{},\"corrections\":[{}],\"restated_unchanged\":{},\"holdings_total\":{},\"holdings\":[{}],\"holdings_same\":{},\"held_back_total\":{},\"held_back\":[{}],\"stakes\":{},\"list_cap\":{}}}",
         v.issuer_cik,
         json_string(&v.as_of),
         json_string(&v.window_from),
@@ -1141,6 +1185,7 @@ pub(crate) fn as_of_json(v: &oe_store::CompanyAsOf) -> String {
         c.holdings_same,
         v.held_back_total,
         held_back.join(","),
+        stakes,
         oe_store::as_of::LIST_CAP
     )
 }

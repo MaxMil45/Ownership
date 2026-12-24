@@ -113,6 +113,39 @@ export interface HoldingPoint {
   receipt: Receipt;
 }
 
+export interface StakePoint {
+  holder_name: string;
+  holder_cik: number | null;
+  reporting_persons: number;
+  submission_type: string;
+  schedule: string;
+  class_title: string;
+  event_date: string | null;
+  shares: number | null;
+  percent: number | null;
+  days_after_event: number | null;
+  receipt: Receipt;
+}
+
+export interface StakeChange {
+  holder_name: string;
+  holder_cik: number | null;
+  kind: "new" | "exited" | "changed";
+  then: StakePoint | null;
+  now: StakePoint;
+}
+
+export interface StakeComparison {
+  coverage_from: string;
+  then_total: number;
+  then: StakePoint[];
+  exited_then: number;
+  changes_total: number;
+  changes: StakeChange[];
+  unchanged: number;
+  undated_after: number;
+}
+
 export interface AsOfResponse {
   cik: number;
   as_of: string;
@@ -136,6 +169,7 @@ export interface AsOfResponse {
   holdings_same: number;
   held_back_total: number;
   held_back: { amendment: Receipt; original_accession: string | null; outcome: string; reason: string }[];
+  stakes: StakeComparison;
   list_cap: number;
 }
 

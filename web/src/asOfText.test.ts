@@ -4,8 +4,19 @@ import { ReplayResults, AsOfPanel } from "./AsOfPanel";
 import { companyTab, sectionParams } from "./companyTabs";
 import { hashFor, parseHash } from "./router";
 import { describe, expect, it } from "vitest";
-import type { AsOfResponse, AsOfRow } from "./api";
-import { changeLines, codeLabel, daysBetween, lateText, ownerText, summary } from "./asOfText";
+import type { AsOfResponse, AsOfRow, StakePoint } from "./api";
+import {
+  cappedLists,
+  changeLines,
+  codeLabel,
+  daysBetween,
+  lateText,
+  ownerText,
+  stakeJointLabel,
+  stakeKindLabel,
+  stakeTimingText,
+  summary,
+} from "./asOfText";
 
 const row = (o: Partial<AsOfRow>): AsOfRow => ({
   id: 1,
@@ -27,6 +38,21 @@ const row = (o: Partial<AsOfRow>): AsOfRow => ({
   ...o,
 });
 
+const stake = (o: Partial<StakePoint> = {}): StakePoint => ({
+  holder_name: "Alpha Fund LP",
+  holder_cik: 10,
+  reporting_persons: 2,
+  submission_type: "SCHEDULE 13D",
+  schedule: "D",
+  class_title: "Common Stock",
+  event_date: "2026-02-05",
+  shares: 840_000,
+  percent: 8.4,
+  days_after_event: 12,
+  receipt: { accession: "0000000010-26-000010", url: "", known_on: "2026-02-17", filing_date_only: false },
+  ...o,
+});
+
 const view = (o: Partial<AsOfResponse>): AsOfResponse => ({
   cik: 1,
   as_of: "2023-02-10",
@@ -44,6 +70,16 @@ const view = (o: Partial<AsOfResponse>): AsOfResponse => ({
   holdings_same: 0,
   held_back_total: 0,
   held_back: [],
+  stakes: {
+    coverage_from: "2024-12-23",
+    then_total: 0,
+    then: [],
+    exited_then: 0,
+    changes_total: 0,
+    changes: [],
+    unchanged: 0,
+    undated_after: 0,
+  },
   list_cap: 200,
   ...o,
 });
@@ -128,5 +164,72 @@ describe("company replay", () => {
     for (const r of [before, after]) expect(correction).toContain("#/filing?accession=" + r.receipt.accession);
     expect(html).toContain("Two candidates");
     expect(html).toContain("Showing 1 of 2 unapplied amendments");
+    expect(html).toContain("capped at 200");
+    expect(cappedLists(v)).toEqual(["rows public then", "unapplied amendments"]);
+  });
+
+  it("describes 13D/G event-to-filing days without judging legality", () => {
+    const text = stakeTimingText(stake(), "2026-02-10");
+    expect(text).toBe("event 2026-02-05: filed 12 days after the event (7 days after the day you chose)");
+    expect(text.toLowerCase()).not.toContain("late");
+    expect(text.toLowerCase()).not.toContain("violation");
+    expect(stakeTimingText(stake({ event_date: null, days_after_event: null }), "2026-02-10")).toBe(
+      "event date not stated (public 2026-02-17)",
+    );
+    expect(stakeJointLabel(1)).toBeNull();
+    expect(stakeJointLabel(2)).toBe("+1 joint filer");
+    expect(stakeJointLabel(4)).toBe("+3 joint filers");
+    expect(stakeKindLabel("exited")).toBe("dropped below 5% before that day");
+  });
+
+  it("renders large stakes then vs. now with receipts, joint filers, exits and cap notes", () => {
+    const pub = stake({
+      holder_name: "Quiet Seller LP",
+      reporting_persons: 1,
+      percent: 7.5,
+      shares: 750_000,
+      event_date: "2025-11-01",
+      days_after_event: 4,
+      receipt: { accession: "0000000080-25-000001", url: "", known_on: "2025-11-05", filing_date_only: false },
+    });
+    const exited = stake({
+      holder_name: "Quiet Seller LP",
+      reporting_persons: 1,
+      submission_type: "SCHEDULE 13D/A",
+      percent: 2.1,
+      shares: 210_000,
+      event_date: "2026-02-08",
+      days_after_event: 5,
+      receipt: { accession: "0000000080-26-000002", url: "", known_on: "2026-02-13", filing_date_only: true },
+    });
+    const hidden = stake({});
+    const v = view({
+      as_of: "2026-02-10",
+      then_total: 0,
+      stakes: {
+        coverage_from: "2024-12-23",
+        then_total: 1,
+        then: [pub],
+        exited_then: 1,
+        changes_total: 2,
+        changes: [
+          { holder_name: hidden.holder_name, holder_cik: hidden.holder_cik, kind: "new", then: null, now: hidden },
+          { holder_name: exited.holder_name, holder_cik: exited.holder_cik, kind: "exited", then: pub, now: exited },
+        ],
+        unchanged: 0,
+        undated_after: 1,
+      },
+    });
+    const html = renderToStaticMarkup(createElement(ReplayResults, { v }));
+    const section = html.slice(html.indexOf("Large stakes:"));
+    expect(section).toContain("Alpha Fund LP");
+    expect(section).toContain("+1 joint filer");
+    expect(section).toContain("filed 12 days after the event");
+    expect(section).toContain("below 5%");
+    expect(section).toContain("filing date; time of day not known");
+    expect(section).toContain("1 later 13D/G filing had no event date");
+    expect(section).toContain("#/filing?accession=0000000010-26-000010");
+    expect(section.toLowerCase()).not.toMatch(/\blate\b/);
+    expect(section.toLowerCase()).not.toContain("violation");
   });
 });
