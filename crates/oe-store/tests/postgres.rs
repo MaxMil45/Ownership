@@ -5463,6 +5463,154 @@ fn as_of_view_is_unchanged_by_filings_accepted_after_the_day() {
     s.finish();
 }
 
+/// Then vs. now for large stakes (Schedules 13D/13G): joint filers collapse to
+/// one stake, amendments accepted after the day do not alter what was public
+/// then, hidden events and exits surface with days passed, and US Eastern DST
+/// boundaries match Postgres `America/New_York`.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn as_of_stakes_replays_schedule13_and_dst_boundaries() {
+    let mut s = Scratch::new("as_of_stakes");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    let insert_s13 = |c: &mut Client,
+                      acc: &str,
+                      sub: &str,
+                      sched: &str,
+                      filer: i64,
+                      accepted_et: &str,
+                      source: &str,
+                      event_date: Option<&str>,
+                      persons: &[(&str, Option<i64>, f64, f64)]| {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256, source)
+             VALUES ($1, $2, $3, ($4::text::timestamp AT TIME ZONE 'America/New_York'), 'https://www.sec.gov/', 'x', $5)",
+            &[&acc, &sub, &filer, &accepted_et, &source],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO schedule13_filing (accession, submission_type, schedule, issuer_cik, issuer_name,
+                 class_title, event_date, rules)
+             VALUES ($1, $2, $3, 99, 'Example Co', 'Common Stock', $4::text::date, '{}')",
+            &[&acc, &sub, &sched, &event_date],
+        )
+        .unwrap();
+        for (pos, (name, pcik, shares, pct)) in persons.iter().enumerate() {
+            c.execute(
+                "INSERT INTO schedule13_person (accession, position, name, cik, aggregate_shares, percent_of_class)
+                 VALUES ($1, $2, $3, $4, $5::float8::numeric, $6::float8::numeric)",
+                &[&acc, &(pos as i32), name, pcik, shares, pct],
+            )
+            .unwrap();
+        }
+    };
+
+    // Joint filing public in winter before 2026-02-10 ends (23:30 EST).
+    insert_s13(
+        c,
+        "0000000010-26-000001",
+        "SCHEDULE 13D",
+        "D",
+        10,
+        "2026-02-10 23:30:00",
+        "xml",
+        Some("2026-02-05"),
+        &[
+            ("Alpha Fund LP", Some(10), 600_000.0, 6.0),
+            ("Alpha Manager LLC", Some(11), 600_000.0, 6.0),
+        ],
+    );
+    // Amendment accepted the next morning (00:30 EST): not public on 2026-02-10.
+    insert_s13(
+        c,
+        "0000000010-26-000002",
+        "SCHEDULE 13D/A",
+        "D",
+        10,
+        "2026-02-11 00:30:00",
+        "xml",
+        Some("2026-02-09"),
+        &[("Alpha Fund LP", Some(10), 850_000.0, 8.5)],
+    );
+    // New 13G event before 2026-02-10, filed 12 days after the event.
+    insert_s13(
+        c,
+        "0000000020-26-000001",
+        "SCHEDULE 13G",
+        "G",
+        20,
+        "2026-02-17 14:00:00",
+        "xml",
+        Some("2026-02-05"),
+        &[("Beta Passive LLC", None, 720_000.0, 7.2)],
+    );
+    // Hidden exit below 5% dated on 2026-02-08, accepted after 2026-02-10.
+    insert_s13(
+        c,
+        "0000000030-26-000001",
+        "SCHEDULE 13D",
+        "D",
+        30,
+        "2026-01-15 12:00:00",
+        "xml",
+        Some("2026-01-10"),
+        &[("Gamma Capital", Some(30), 700_000.0, 7.0)],
+    );
+    insert_s13(
+        c,
+        "0000000030-26-000002",
+        "SCHEDULE 13D/A",
+        "D",
+        30,
+        "2026-02-13 12:00:00",
+        "xml",
+        Some("2026-02-08"),
+        &[("Gamma Capital", Some(30), 200_000.0, 2.0)],
+    );
+    // Date-only filing on 2026-02-10 (23:59:59 ET, source = 'bulk').
+    insert_s13(
+        c,
+        "0000000040-26-000001",
+        "SCHEDULE 13G",
+        "G",
+        40,
+        "2026-02-10 23:59:59",
+        "bulk",
+        Some("2026-02-01"),
+        &[("Date Only Trust", None, 550_000.0, 5.5)],
+    );
+
+    let v = oe_store::company_as_of(c, 99, "2026-02-10")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        Some(v.cutoff.as_str()),
+        oe_store::eastern_cutoff_utc("2026-02-10").as_deref()
+    );
+    assert_eq!(v.stakes_then_total, 3, "joint filers counted once");
+    assert_eq!(v.stakes_changes_total, 3);
+    assert_eq!(v.stakes.unchanged, 1);
+    assert_eq!(v.stakes.changes[0].holder_name, "Beta Passive LLC");
+    assert_eq!(v.stakes.changes[0].kind, "new");
+    assert_eq!(v.stakes.changes[0].now.days_after_event, Some(12));
+    assert!(v
+        .stakes
+        .then
+        .iter()
+        .any(|p| p.holder_name == "Date Only Trust" && p.receipt.filing_date_only));
+
+    // Summer (EDT) cutoff parity with Postgres AT TIME ZONE 'America/New_York'.
+    let summer = oe_store::company_as_of(c, 99, "2026-07-10")
+        .unwrap()
+        .unwrap();
+    assert_eq!(summer.cutoff, "2026-07-11T04:00:00Z");
+    assert_eq!(
+        Some(summer.cutoff.as_str()),
+        oe_store::eastern_cutoff_utc("2026-07-10").as_deref()
+    );
+    s.finish();
+}
+
 /// The filing page (`oe_store::filing_view`): rows with what replaced them
 /// field by field, the amendment link in both directions, a held-back
 /// amendment's rows as filed, and the event that cites the filing.
