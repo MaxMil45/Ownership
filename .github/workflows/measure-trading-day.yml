@@ -46,7 +46,7 @@ jobs:
         run: |
           if [ "${{ inputs.range }}" = "test" ]; then MAX=10; else MAX=330; fi
           bash scripts/github/measure-part.sh 1 "$MAX"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: delays-part-1
@@ -69,7 +69,7 @@ jobs:
         env:
           OE_USER_AGENT: ${{ secrets.OE_USER_AGENT }}
         run: bash scripts/github/measure-part.sh 2 330
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: delays-part-2
