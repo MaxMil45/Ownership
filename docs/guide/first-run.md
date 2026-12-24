@@ -37,6 +37,12 @@ The app opens on the home page with one search box. With one day loaded:
 
 Some pages are empty until more is loaded: History needs a price file, Congress needs the House reports, funds need the 13F data sets.
 
+## Check a correction
+
+Open an insider filing from a receipt. **Day before** and **Public date** replay the company at the end of two New York days. These are whole days, so other filings can also affect the comparison. A single download can leave the earlier day empty.
+
+When linked rows differ, use **Compare linked rows** under **What it says**. Pick a field such as shares or price to see only the affected rows. Check the original row numbers and both filings, since reordering can look like a correction. Unapplied amendments stay separate.
+
 ## Load more
 
 Each of these adds to what is there; run them when you like, one at a time.
