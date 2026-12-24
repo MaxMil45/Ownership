@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { getFiling, type AsOfRow, type FilingResponse, type LinkedRow } from "../api";
-import { changeLines, codeLabel, fieldValue, ownerText } from "../asOfText";
-import { amendmentText, fingerprintText, kindLabel, publicText, rowSummary, sourceText } from "../filingText";
-import { count, ruleLabel } from "../format";
+import { changeLines, codeLabel, fieldLabel, fieldValue, ownerText } from "../asOfText";
+import { amendmentRows, amendmentText, fingerprintText, kindLabel, publicText, rowSummary, sourceText } from "../filingText";
+import { count, daysBefore, ruleLabel } from "../format";
 import { hashFor, type Route } from "../router";
 import { ExternalLink, Loaded, Term } from "../ui";
 import { useAsync } from "../useAsync";
@@ -36,9 +37,40 @@ function Linked({ self, l, replaces }: { self: AsOfRow; l: LinkedRow; replaces: 
 }
 
 function RowsTable({ f }: { f: FilingResponse }) {
+  const [filter, setFilter] = useState("");
+  const { visible, changed, counts } = amendmentRows(f.rows, filter);
+  return (
+    <>
+      {changed > 0 && (
+        <>
+          <div className="filters">
+            <label>
+              Compare linked rows
+              <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+                <option value="">All rows ({count(f.rows.length)})</option>
+                <option value="*">Any changed field ({count(changed)})</option>
+                {[...counts].map(([field, n]) => (
+                  <option key={field} value={field}>{fieldLabel(field)} ({count(n)})</option>
+                ))}
+              </select>
+            </label>
+            <span role="status">Showing {count(visible.length)} of {count(f.rows.length)} rows</span>
+          </div>
+          <p className="small muted">
+            Changes compare each row with its previous or next linked version. A row can have several changes.
+            Reordered rows can look like corrections. Check the linked filings.
+          </p>
+        </>
+      )}
+      <Rows rows={visible} />
+    </>
+  );
+}
+
+function Rows({ rows }: { rows: FilingResponse["rows"] }) {
   return (
     <table>
-      <caption className="sr-only">The filing's transaction rows as stored, with later amendments</caption>
+      <caption className="sr-only">Transaction rows and changes in linked filings</caption>
       <thead>
         <tr>
           <th scope="col" className="num">
@@ -56,11 +88,11 @@ function RowsTable({ f }: { f: FilingResponse }) {
           <th scope="col" className="num">
             Holding after
           </th>
-          <th scope="col">Since then</th>
+          <th scope="col">Linked versions</th>
         </tr>
       </thead>
       <tbody>
-        {f.rows.map(({ row, replaces, replaced_by }) => {
+        {rows.map(({ row, replaces, replaced_by }) => {
           return (
             <tr key={row.id}>
               <td className="num">{row.row + 1}</td>
@@ -131,6 +163,7 @@ function HeldRows({ rows }: { rows: AsOfRow[] }) {
 function View({ f }: { f: FilingResponse }) {
   const fingerprint = fingerprintText(f);
   const summary = rowSummary(f);
+  const prior = f.known_on > "2001-01-01" ? daysBefore(f.known_on, 1) : null;
   return (
     <>
       <div style={{ marginBottom: 12 }}>
@@ -160,10 +193,17 @@ function View({ f }: { f: FilingResponse }) {
         </p>
         {f.kind === "ownership" && f.issuer_cik !== null && (
           <p className="small">
+            Compare the company's loaded insider filings at the end of each New York day.{" "}
+            {prior && (
+              <>
+                <a href={hashFor("/company", { cik: String(f.issuer_cik), as_of: prior })}>
+                  Day before ({prior})
+                </a>{" · "}
+              </>
+            )}
             <a href={hashFor("/company", { cik: String(f.issuer_cik), as_of: f.known_on })}>
-              See the company's insider filings as they stood at the end of {f.known_on}
-            </a>{" "}
-            (Then vs. now).
+              Public date ({f.known_on})
+            </a>
           </p>
         )}
       </div>
@@ -250,7 +290,7 @@ function View({ f }: { f: FilingResponse }) {
         <div className="card">
           <h2>What it says</h2>
           {summary && <p className="sub">{summary}</p>}
-          {f.rows.length > 0 && <RowsTable f={f} />}
+          {f.rows.length > 0 && <RowsTable key={f.accession} f={f} />}
           {f.held_rows.length > 0 && <HeldRows rows={f.held_rows} />}
         </div>
       )}

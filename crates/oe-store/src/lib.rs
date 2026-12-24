@@ -15,20 +15,25 @@ pub mod amend;
 pub mod as_of;
 pub mod changes;
 pub mod company;
+pub mod company_context;
 pub mod db;
 pub mod delisting;
 pub mod distress_inputs;
 pub mod events;
 pub mod f13;
 pub mod f13_events;
+pub mod f13_moves;
 pub mod filing_view;
+pub mod form_d;
 pub mod forward;
 pub mod gate3;
 pub mod holders;
 pub mod house;
+pub mod house_rankings;
 pub mod lab;
 pub mod lab_recommend;
 pub mod leadership;
+pub mod market_trades;
 pub mod matching;
 pub mod members;
 pub mod mentions;
@@ -37,8 +42,10 @@ pub mod model_features;
 pub mod model_notice;
 pub mod model_sequences;
 pub mod models;
+pub mod network;
 pub mod notices;
 pub mod nport;
+pub mod npx;
 pub mod officials;
 pub mod other;
 pub mod people;
@@ -55,6 +62,7 @@ pub mod sources;
 pub mod stamp;
 pub mod study;
 pub mod study_read;
+pub mod washington;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use as_of::{
@@ -70,6 +78,11 @@ pub use company::{
     replace_fund_trusts, replace_issuer_aliases, replace_issuer_directory, replace_sec_companies,
     trade_marks, Company, CompanyInsider, CompanyTrade, DirectoryCounts, FormerNameRow, TradeMark,
     TradesOf,
+};
+pub use company_context::{
+    company_context, eight_k_item_name, status_badge, status_kind, AnnualPoint, CompanyContext,
+    ContestRow, EightK, EightKItem, FinItem, FinMetric, Financials, Form144Row, Industry, Peer,
+    PlanRow, SharesFact, StatusBadge, StatusEvent,
 };
 pub use db::{
     check_schema, connect, flow_by_day, link_amendments, link_pass, load_batch, load_batch_with,
@@ -95,11 +108,24 @@ pub use f13::{
     HolderRow, IssuerIndex, ManagerHoldings, Outstanding, PositionRow,
 };
 pub use f13_events::{
-    f13_cached_periods, f13_load_cached_events, f13_period_fingerprints, f13_position_changes,
-    f13_store_cached_events, F13CachedEvent, F13ChangeRow, F13EventScope, F13PeriodFingerprint,
+    directory_names, f13_cached_periods, f13_load_cached_events, f13_period_fingerprints,
+    f13_position_changes, f13_store_cached_events, f13_unusable, F13CachedEvent, F13ChangeRow,
+    F13EventScope, F13Holding, F13PeriodFingerprint,
+};
+pub use f13_moves::{
+    add_tickers, build_moves, class_signature, company_moves, compare_csv, compare_lines,
+    manager_compare, manager_list, move_periods, position_moves, security_group, select_rows,
+    split_factor, CompanyMove, CompareProblem, CompareRow, CompareSort, CompareView, ManagerList,
+    ManagerListRow, ManagerQuarter, ManagerSort, MoveFilter, MoveKind, MovePeriod, MovesPage,
+    MovesReport, PositionMove, QuarterCompare, QuarterLine,
 };
 pub use filing_view::{
     filing_view, is_accession, AmendmentRef, EventRef, FilingLine, FilingOwner, FilingView, Section,
+};
+pub use form_d::{
+    company_private_raises, investor_form_d, load_data_set as load_form_d_data_set,
+    FormDLoadReport, FormDRole, InvestorFormD, PrivateOffering, PrivateRaises, RelatedPersonOut,
+    YearTotal,
 };
 pub use forward::{
     append_forward_predictions, filing_days, filing_items_through, forward_log, NewPrediction,
@@ -108,10 +134,23 @@ pub use forward::{
 pub use gate3::{gate3_coverage, gate3_sample, Gate3Coverage, Gate3Line};
 pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
 pub use house::{
-    house_reports_to_read, member_activity, official_trades, replace_house_transactions,
-    HouseLoadReport, HouseRead, HouseTxRow, MemberActivity, OfficialTrade, OfficialTradeFilter,
+    house_reports_to_read, member_activity, member_activity_for, official_trades,
+    replace_house_transactions, HouseLoadReport, HouseRead, HouseTxRow, MemberActivity,
+    OfficialTrade, OfficialTradeFilter,
+};
+pub use house_rankings::{
+    build_ranking, company_cik, house_committee_choices, house_ranking, member_committees,
+    nest_seats, sec_ticker_index, CommitteeChoice, CommitteeChoices, CompanyRank, LeftOut,
+    MemberCommittee, MemberCommittees, RankMember, RankOrder, RankSide, Ranking, RankingFilter,
+    Seat, SectorRank, SideFigures, MAX_RANK_LIMIT,
 };
 pub use leadership::{item_words, leadership_changes, LeadershipChange};
+pub use market_trades::{
+    csv_cell, insider_trades, insider_trades_csv, is_ceo_title, is_cfo_title, pct_change,
+    role_groups, InsiderTrade, InsiderTradeFilter, InsiderTradePage, RoleGroup, Side as TradeSide,
+    Sort as TradeSort, TradeOwner, DEFAULT_DAYS as INSIDER_TRADES_DEFAULT_DAYS,
+    MAX_CSV_ROWS as INSIDER_CSV_MAX_ROWS, MAX_PAGE as INSIDER_PAGE_MAX,
+};
 pub use matching::{match_page, CompanyMatch, PageMatches, MAX_CANDIDATES};
 pub use members::{
     family_view, load_member_parts, member_sets, FamilyPart, FamilyView, IncludedManager,
@@ -137,11 +176,21 @@ pub use models::{
     MODEL_METHOD_V2_SPEC, MODEL_METHOD_V3, MODEL_METHOD_V3_SPEC, MODEL_METHOD_V4,
     MODEL_METHOD_V4_SPEC,
 };
+pub use network::{
+    board_interlocks, interlock_leaders, neighbourhood, Center, Interlock, Interlocks,
+    LeaderCompany, LeaderCompanyRow, LeaderPerson, Leaders, Limits, NetEdge, NetNode, Network,
+    SharedRole,
+};
 pub use notices::{investor_notices, Form144Class, Form144Item, InvestorNotices, PlanItem};
 pub use nport::{
     company_funds, find_funds, fund_series, link_fund_holdings, load_nport_set, nport_sets,
     rebuild_nport_current, ticker_index, CompanyFunds, FundRow, FundSeries, NportLoadReport,
     SeriesHolding,
+};
+pub use npx::{
+    clear_npx, company_votes, count_securities, filer_votes, link_securities, load_npx_filings,
+    matter_votes, npx_coverage, npx_loaded, rebuild_npx, CompanyVotes, FilerVotes, MatterVotes,
+    NpxLinks, NpxLoadReport, SeasonCoverage, SecurityNames, VotesOf,
 };
 pub use oe_core::sha256_hex;
 pub use officials::{
@@ -203,6 +252,15 @@ pub use study::{
     Yardstick, MAX_CLUSTER_SHARE, METHOD, METHOD_V2, METHOD_V3, METHOD_V4, SCENARIOS, STUDIES,
 };
 pub use study_read::{all_cases, latest_run, study_cases, CasePage, CaseRow};
+pub use washington::{
+    company_washington, contract_run_age_days, drop_unlinked_recipients, fiscal_year_of,
+    lda_resume_day, link_clients, link_recipient_names, link_recipients, load_reports,
+    log_contract_run, log_sweep, name_book, name_link, parse_recipient_review, recipient_review,
+    replace_recipient, strict_name, summarize_lobbying, Basis, ContractRecipient, ContractRun,
+    Contracts, CurrentReport, Firm, FiscalYear, IssueCount, LdaLoadReport, LinkCounts,
+    LinkedRecipient, LoadedPeriod, Lobbying, NameBook, NameLink, QuarterFigure, RecipientFigures,
+    RecipientLinks, RecipientReview, Sweep, Washington,
+};
 
 /// The database connection type, re-exported so callers need no driver dependency.
 pub use postgres::Client;

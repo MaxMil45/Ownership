@@ -1994,6 +1994,15 @@ pub fn run_study_with_yardstick(
         k,
         seed,
     } = compute_study(client, def, draws, yard)?;
+    if loaded.is_empty() {
+        // A study is registered on one version of a rule. Once the feed carries
+        // the next version it has no cases: keep the last run, do not store an
+        // empty one over it.
+        return Err(StoreError::Io(std::io::Error::other(format!(
+            "{} has no cases in the ledger now (its rule version may have been replaced); nothing was stored",
+            def.id()
+        ))));
+    }
     let cases: Vec<CaseRecord> = loaded.into_iter().map(|c| c.record).collect();
     let seconds = started.elapsed().as_secs_f64();
 

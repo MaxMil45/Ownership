@@ -2,6 +2,7 @@
 //! error status codes, JSON serializers, and CSV exports in `oe serve`.
 
 use super::auth::{check, Config, Decision};
+use super::fundsjson::{company_moves_json, compare_json, managers_json, position_moves_json};
 use super::handlers::{Shared, Worker, V1_ROUTES};
 use super::http::{parse_head, Request, Response};
 use super::json::*;
@@ -547,6 +548,69 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         &counts_json(&[("2026-11-18".into(), "insider.cluster_buy@1".into(), 2)]),
     );
 
+    let sample_trade = oe_store::InsiderTrade {
+        accession: "0000320193-26-000001".into(),
+        filed: "2026-11-18".into(),
+        first_trade: "2026-11-17".into(),
+        last_trade: "2026-11-17".into(),
+        issuer_cik: 320193,
+        issuer_name: "Example Corp".into(),
+        ticker: Some("EXMP".into()),
+        owner_cik: 1,
+        owner_name: "Example Person".into(),
+        investor_id: Some("inv:cik:1".into()),
+        is_director: true,
+        is_officer: true,
+        is_ten_percent: false,
+        is_other: false,
+        officer_title: Some("CEO".into()),
+        roles: vec![oe_store::RoleGroup::Ceo],
+        code: "P".into(),
+        shares: 1000.0,
+        priced_shares: 1000.0,
+        avg_price: Some(100.0),
+        value: Some(100_000.0),
+        shares_after: Some(11_000.0),
+        pct_change: Some(10.0),
+        plan: Some(false),
+        amended: false,
+        suspect: false,
+        suspect_reason: None,
+        owners: vec![oe_store::TradeOwner {
+            cik: 1,
+            name: "Example Person".into(),
+            investor_id: Some("inv:cik:1".into()),
+            is_director: true,
+            is_officer: true,
+            is_ten_percent: false,
+            is_other: false,
+            officer_title: Some("CEO".into()),
+            roles: vec![oe_store::RoleGroup::Ceo],
+        }],
+        filing_date_only: false,
+    };
+    check_payload(
+        "/v1/insider-trades",
+        &insider_trades_json(
+            &oe_store::InsiderTradePage {
+                total: 1,
+                since: "2026-10-19".into(),
+                rows: vec![sample_trade.clone()],
+            },
+            50,
+            0,
+        ),
+    );
+    let trades_hdr = oe_store::insider_trades_csv(&[sample_trade])
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        sections["/v1/insider-trades.csv"].contains(&trades_hdr),
+        "insider-trades.csv header not documented verbatim in docs/api-v1.md:\n{trades_hdr}"
+    );
+
     // Alert JSON embedded inside /v1/events
     let sample_alert = oe_alerts::Alert {
         key: "insider.cluster_buy@1|320193|2026-11-18".into(),
@@ -630,6 +694,127 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                 receipt: sample_receipt(),
             }],
             flow: vec![("2026-11-17".into(), 5000.0, 1, 0.0, 0)],
+        }),
+    );
+
+    check_payload(
+        "/v1/company/context",
+        &super::contextjson::context_json(&{
+            let item = |kind: &str| oe_store::FinItem {
+                concept: "Assets".into(),
+                kind: kind.into(),
+                period_start: None,
+                period_end: "2026-09-26".into(),
+                filed: "2026-11-03".into(),
+                value: 404.5e9,
+                receipt: sample_receipt(),
+            };
+            oe_store::CompanyContext {
+                cik: 320193,
+                industry: Some(oe_store::Industry {
+                    sic: "3571".into(),
+                    description: "Electronic Computers".into(),
+                    division: "D".into(),
+                    division_name: "Manufacturing".into(),
+                }),
+                peers: vec![oe_store::Peer {
+                    cik: 2,
+                    name: "Peer Corp".into(),
+                    ticker: Some("PEER".into()),
+                    managers: Some(100),
+                    shares: Some(1e9),
+                }],
+                peers_total: 20,
+                peers_basis: "managers".into(),
+                peers_period: Some("2026-06-30".into()),
+                former_names: vec![oe_store::FormerNameRow {
+                    name: "Old Corp".into(),
+                    from_on: None,
+                    to_on: Some("2020-01-01".into()),
+                }],
+                financials: oe_store::Financials {
+                    metrics: vec![oe_store::FinMetric {
+                        key: "total_assets".into(),
+                        label: "Total assets".into(),
+                        latest: Some(item("balance")),
+                        annual: Some(item("balance")),
+                    }],
+                    annual: vec![oe_store::AnnualPoint {
+                        period_end: "2026-09-26".into(),
+                        revenue: Some(1.0),
+                        revenue_concept: Some("Revenues".into()),
+                        net_income: Some(0.5),
+                        net_income_concept: Some("NetIncomeLoss".into()),
+                    }],
+                    shares_outstanding: Some(oe_store::SharesFact {
+                        shares: 1.5e10,
+                        period: "2026-06-30".into(),
+                        as_of: "2026-07-17".into(),
+                        concept: "dei:EntityCommonStockSharesOutstanding".into(),
+                        receipt: sample_receipt(),
+                    }),
+                },
+                badge: Some(oe_store::StatusBadge {
+                    kind: "delisting".into(),
+                    label: "Form 25".into(),
+                    known_on: "2026-01-02".into(),
+                    receipt: sample_receipt(),
+                }),
+                status: vec![oe_store::StatusEvent {
+                    kind: "delisting".into(),
+                    label: "Form 25".into(),
+                    known_on: "2026-01-02".into(),
+                    form: "25".into(),
+                    item: "".into(),
+                    receipt: sample_receipt(),
+                }],
+                eight_k: vec![oe_store::EightK {
+                    form: "8-K".into(),
+                    known_on: "2026-11-01".into(),
+                    items: vec![oe_store::EightKItem {
+                        item: "2.02".into(),
+                        name: "Reported results (earnings)".into(),
+                    }],
+                    receipt: sample_receipt(),
+                }],
+                eight_k_total: 1,
+                contests: vec![oe_store::ContestRow {
+                    form: "DFAN14A".into(),
+                    known_on: "2026-03-01".into(),
+                    filers: vec!["Activist LP".into()],
+                    receipt: sample_receipt(),
+                }],
+                contests_total: 1,
+                form144: vec![oe_store::Form144Row {
+                    notice_date: Some("2026-05-01".into()),
+                    filed_on: "2026-05-01".into(),
+                    seller: "Example Person".into(),
+                    investor_id: Some("inv:cik:1".into()),
+                    relationships: vec!["Officer".into()],
+                    classes: vec![oe_store::Form144Class {
+                        class_title: "Common".into(),
+                        units: Some(100.0),
+                        market_value: Some(5000.0),
+                    }],
+                    receipt: sample_receipt(),
+                }],
+                form144_total: 1,
+                plans: vec![oe_store::PlanRow {
+                    filed_on: "2026-05-02".into(),
+                    report_type: Some("10-Q".into()),
+                    period_end: Some("2026-03-31".into()),
+                    person: Some("Example Person".into()),
+                    title: Some("CEO".into()),
+                    investor_id: None,
+                    adopted: true,
+                    terminated: false,
+                    rule_10b5_1: true,
+                    adoption_date: Some("2026-02-01".into()),
+                    termination_date: None,
+                    receipt: sample_receipt(),
+                }],
+                plans_total: 1,
+            }
         }),
     );
 
@@ -755,6 +940,129 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                 prev_value_usd: Some(800_000.0),
                 pct_of_company: Some(1.0),
                 shares_suspect: false,
+            }],
+        }),
+    );
+
+    let move_quarter = oe_store::MovePeriod {
+        period: "2026-06-30".into(),
+        prev_period: "2026-03-31".into(),
+        managers_both: 2,
+        managers_only_now: 1,
+        managers_only_prev: 0,
+        companies: 1,
+        unlinked_positions: 1,
+        unlinked_value_usd: 1.0,
+        linked_value_usd: 2.0,
+        suspect_left_out: 0,
+        splits: 0,
+        matched_by_name: 0,
+    };
+    check_payload(
+        "/v1/holdings/managers",
+        &managers_json(&oe_store::ManagerList {
+            period: Some("2026-06-30".into()),
+            total: 1,
+            rows: vec![oe_store::ManagerListRow {
+                filer_cik: 1067983,
+                name: "Example Fund".into(),
+                period: "2026-06-30".into(),
+                positions: 3,
+                value_usd: 1_000_000.0,
+                quarters: 2,
+            }],
+        }),
+    );
+
+    let compare_row = oe_store::CompareRow {
+        issuer_cik: Some(320193),
+        issuer_name: "Example Corp".into(),
+        ticker: Some("EXMP".into()),
+        class_title: "COM".into(),
+        class_before: Some("COM SHS".into()),
+        matched_by_name: false,
+        shares_from: Some(100.0),
+        value_from: Some(1_000.0),
+        shares_to: Some(150.0),
+        value_to: Some(1_600.0),
+        kind: oe_store::MoveKind::Added,
+        split_factor: Some(2.0),
+        share_change_pct: Some(50.0),
+        value_change_usd: 600.0,
+        traded_usd: Some(533.0),
+    };
+    let comparison = oe_store::QuarterCompare {
+        filer_cik: 1067983,
+        name: "Example Fund".into(),
+        quarters: vec![oe_store::ManagerQuarter {
+            period: "2026-06-30".into(),
+            positions: 1,
+            value_usd: 1_600.0,
+        }],
+        from: Some("2026-03-31".into()),
+        to: Some("2026-06-30".into()),
+        problem: None,
+        missing: Vec::new(),
+        splits_unchecked: Vec::new(),
+        other_lines: 0,
+        rows: vec![compare_row.clone()],
+    };
+    check_payload(
+        "/v1/holdings/compare",
+        &compare_json(&comparison, 1, std::slice::from_ref(&compare_row)),
+    );
+    let compare_hdr = oe_store::compare_csv(&comparison, &[&compare_row])
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        sections["/v1/holdings/compare.csv"].contains(&compare_hdr),
+        "compare.csv header not documented verbatim in docs/api-v1.md:\n{compare_hdr}"
+    );
+
+    check_payload(
+        "/v1/holdings/moves",
+        &company_moves_json(&oe_store::MovesPage {
+            quarter: Some(move_quarter.clone()),
+            periods: vec!["2026-06-30".into()],
+            total: 1,
+            rows: vec![oe_store::CompanyMove {
+                issuer_cik: 320193,
+                issuer_name: "Example Corp".into(),
+                ticker: Some("EXMP".into()),
+                holders_prev: 1,
+                holders_now: 2,
+                new_n: 1,
+                added_n: 0,
+                trimmed_n: 0,
+                closed_n: 0,
+                new_value: 1.0,
+                added_value: 0.0,
+                trimmed_value: 0.0,
+                closed_value: 0.0,
+                value_now: 2.0,
+                largest: Some((1067983, "Example Fund".into())),
+                split_adjusted: false,
+            }],
+        }),
+    );
+    check_payload(
+        "/v1/holdings/moves/positions",
+        &position_moves_json(&oe_store::MovesPage {
+            quarter: Some(move_quarter),
+            periods: vec!["2026-06-30".into()],
+            total: 1,
+            rows: vec![oe_store::PositionMove {
+                filer_cik: 1067983,
+                manager: "Example Fund".into(),
+                issuer_cik: 320193,
+                issuer_name: "Example Corp".into(),
+                ticker: None,
+                value_prev: 0.0,
+                value_now: 5.0,
+                amount_usd: 5.0,
+                split_adjusted: false,
             }],
         }),
     );
@@ -940,6 +1248,96 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
     );
 
     check_payload(
+        "/v1/network",
+        &super::networkjson::network_json(&oe_store::Network {
+            center: "inv:cik:1".into(),
+            depth: 1,
+            all_time: false,
+            as_of: "2026-12-20".into(),
+            period_13f: Some("2026-09-30".into()),
+            nodes: vec![oe_store::NetNode {
+                id: "co:2".into(),
+                kind: "company",
+                label: "Example Corp".into(),
+                ticker: Some("EXM".into()),
+                cik: Some(2),
+                summary: "Director · Ann".into(),
+                depth: 1,
+                more: Some(3),
+            }],
+            edges: vec![oe_store::NetEdge {
+                from: "inv:cik:1".into(),
+                to: "co:2".into(),
+                kind: "director".into(),
+                label: "Director".into(),
+                why: "The latest Form 4 ticks Director.".into(),
+                on: Some("2026-06-01".into()),
+                since: Some("2025-01-01".into()),
+                accession: Some("0000000001-26-000001".into()),
+                url: Some("https://www.sec.gov/Archives/edgar/data/1/000000000126000001/".into()),
+                weight: 0.85,
+            }],
+            truncated: 3,
+            node_limit_hit: false,
+        }),
+    );
+
+    check_payload(
+        "/v1/network/interlocks",
+        &super::networkjson::interlocks_json(&oe_store::Interlocks {
+            cik: 1,
+            name: "Example Corp".into(),
+            ticker: Some("EXM".into()),
+            as_of: "2026-12-20".into(),
+            board_people: 5,
+            interlocks: vec![oe_store::Interlock {
+                cik: 2,
+                name: "Other Corp".into(),
+                ticker: None,
+                people: vec![oe_store::SharedRole {
+                    investor_id: "inv:cik:9".into(),
+                    name: "Ann".into(),
+                    role_here: "Director".into(),
+                    role_there: "CFO".into(),
+                    here_on: "2026-01-01".into(),
+                    there_on: "2026-02-01".into(),
+                    here_accession: "0000000001-26-000001".into(),
+                    here_url: "https://www.sec.gov/".into(),
+                    there_accession: "0000000002-26-000001".into(),
+                    there_url: "https://www.sec.gov/".into(),
+                }],
+            }],
+        }),
+    );
+
+    check_payload(
+        "/v1/network/leaders",
+        &super::networkjson::leaders_json(&oe_store::Leaders {
+            as_of: "2026-12-20".into(),
+            multi_board_people: 2,
+            people: vec![oe_store::LeaderPerson {
+                investor_id: "inv:cik:9".into(),
+                name: "Ann".into(),
+                companies_total: 2,
+                companies: vec![oe_store::LeaderCompany {
+                    cik: 1,
+                    name: "Example Corp".into(),
+                    ticker: Some("EXM".into()),
+                    role: "Director".into(),
+                    on: "2026-01-01".into(),
+                }],
+            }],
+            companies: vec![oe_store::LeaderCompanyRow {
+                cik: 1,
+                name: "Example Corp".into(),
+                ticker: None,
+                connected: 3,
+                shared_people: 2,
+            }],
+        }),
+    );
+
+    check_payload(
         "/v1/funds/company",
         &company_funds_json(&oe_store::CompanyFunds {
             issuer_cik: 320193,
@@ -1033,6 +1431,190 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                 first_on: Some("2025-01-01".into()),
                 last_on: Some("2026-01-01".into()),
                 other_is_parent: Some(false),
+            }],
+        }),
+    );
+
+    check_payload(
+        "/v1/company/washington",
+        &crate::serve::washingtonjson::washington_json(&washington_sample()),
+    );
+
+    let tally = oe_store::npx::Tally {
+        reports: 2,
+        for_: 10.0,
+        ..Default::default()
+    };
+    let matter = oe_store::npx::Matter {
+        matter_no: 1,
+        wording: "Say on pay".into(),
+        categories: vec!["SECTION 14A SAY-ON-PAY VOTES"],
+        by_holder: Some(false),
+        group: "say_on_pay",
+        funds: Some(tally.clone()),
+        managers: None,
+    };
+    check_payload(
+        "/v1/votes/company",
+        &crate::serve::votesjson::company_votes_json(
+            &oe_store::CompanyVotes {
+                cik: 99,
+                name: Some("Example Corp".into()),
+                seasons: vec![2026],
+                season: Some(2026),
+                meetings: vec![oe_store::npx::summarise_meeting(
+                    "2026-05-14".into(),
+                    2,
+                    0,
+                    vec![matter],
+                    25,
+                )],
+            },
+            &[oe_store::SeasonCoverage {
+                season: 2026,
+                fund_reports: 1,
+                manager_reports: 1,
+                last_filed: "2026-08-31".into(),
+            }],
+        ),
+    );
+    check_payload(
+        "/v1/votes/matter",
+        &crate::serve::votesjson::matter_votes_json(&oe_store::MatterVotes {
+            matter_no: 1,
+            cik: 99,
+            name: Some("Example Corp".into()),
+            meeting_date: "2026-05-14".into(),
+            wording: "Say on pay".into(),
+            voters_total: 1,
+            voters: vec![oe_store::npx::Voter {
+                filer_cik: 1100,
+                filer_name: "Example Trust".into(),
+                kind: "fund".into(),
+                series_id: Some("S000000001".into()),
+                series_name: Some("Example ETF".into()),
+                for_: 10.0,
+                against: 0.0,
+                abstain: 0.0,
+                withhold: 0.0,
+                other: 0.0,
+                against_mgmt: 0.0,
+                with_mgmt: 10.0,
+                mgmt_unknown: false,
+                known_on: "2026-08-20".into(),
+                url: "https://www.sec.gov/".into(),
+            }],
+        }),
+    );
+    let vote = oe_store::npx::FilerVote {
+        matter_no: 1,
+        cik: 99,
+        name: Some("Example Corp".into()),
+        date: "2026-05-14".into(),
+        wording: "Say on pay".into(),
+        for_: 0.0,
+        against: 10.0,
+        abstain: 0.0,
+        withhold: 0.0,
+        other: 0.0,
+        against_mgmt: 10.0,
+        with_mgmt: 0.0,
+    };
+    check_payload(
+        "/v1/votes/fund",
+        &format!(
+            "{{\"votes\":{}}}",
+            crate::serve::votesjson::filer_votes_json(&oe_store::FilerVotes {
+                filer_cik: 1100,
+                filer_name: "Example Trust".into(),
+                kind: "fund".into(),
+                series_id: Some("S000000001".into()),
+                series_name: Some("Example ETF".into()),
+                seasons: vec![2026],
+                season: 2026,
+                meetings_total: 1,
+                matters_total: 1,
+                against_mgmt_total: 1,
+                meetings: vec![oe_store::npx::FilerMeeting {
+                    cik: 99,
+                    name: Some("Example Corp".into()),
+                    ticker: Some("EXM".into()),
+                    date: "2026-05-14".into(),
+                    matters: 1,
+                    against_mgmt_matters: 1,
+                }],
+                against_mgmt: vec![vote.clone()],
+                company: vec![vote],
+                filings: vec![oe_store::npx::FilerReport {
+                    url: "https://www.sec.gov/".into(),
+                    filed_on: "2026-08-20".into(),
+                    amendment: false,
+                    mgmt_unknown: false,
+                }],
+            })
+        ),
+    );
+
+    check_payload(
+        "/v1/company/private-raises",
+        &private_raises_json(&oe_store::PrivateRaises {
+            cik: 99,
+            offerings_total: 1,
+            offerings: vec![oe_store::PrivateOffering {
+                accession: "0000000001-26-000001".into(),
+                url: "https://www.sec.gov/".into(),
+                file_number: Some("021-100001".into()),
+                filed_on: "2026-09-30".into(),
+                first_filed_on: "2026-09-01".into(),
+                statements: 2,
+                submission_type: "D/A".into(),
+                issuer_name: "Example Corp".into(),
+                entity_type: Some("Corporation".into()),
+                industry_group: Some("Other".into()),
+                fund_type: None,
+                exemptions: vec!["06b".into()],
+                first_sale_on: Some("2026-09-01".into()),
+                total_offering: Some(5_000_000.0),
+                total_offering_indefinite: false,
+                amount_sold: Some(1_000_000.0),
+                remaining: None,
+                remaining_indefinite: true,
+                investors: Some(12),
+                minimum_investment: Some(25_000.0),
+                related: vec![oe_store::RelatedPersonOut {
+                    name: "Jane Doe".into(),
+                    relationships: vec!["Director".into()],
+                    clarification: Some("Chair".into()),
+                    investor_id: Some("inv:cik:1".into()),
+                }],
+            }],
+            years: vec![oe_store::YearTotal {
+                year: 2026,
+                offerings: 1,
+                amount_sold: 1_000_000.0,
+                amount_offered: 5_000_000.0,
+            }],
+        }),
+    );
+
+    check_payload(
+        "/v1/investor/form-d",
+        &investor_form_d_json(&oe_store::InvestorFormD {
+            total: 1,
+            roles: vec![oe_store::FormDRole {
+                accession: "0000000001-26-000001".into(),
+                url: "https://www.sec.gov/".into(),
+                issuer_cik: 99,
+                issuer_name: "Example Corp".into(),
+                file_number: None,
+                filed_on: "2026-09-30".into(),
+                name_as_filed: "Jane Doe".into(),
+                relationships: vec!["Promoter".into()],
+                clarification: None,
+                total_offering: None,
+                total_offering_indefinite: true,
+                amount_sold: Some(1.0),
+                first_sale_on: None,
             }],
         }),
     );
@@ -1173,6 +1755,100 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             last_trade: Some("2026-01-01".into()),
             top_tickers: vec!["EXMP".into()],
         }]),
+    );
+
+    let side = |trades, members, low, high, open| oe_store::SideFigures {
+        trades,
+        members,
+        low,
+        high,
+        open,
+    };
+    check_payload(
+        "/v1/officials/rankings",
+        &super::rankingsjson::ranking_json(&oe_store::Ranking {
+            filter: oe_store::RankingFilter {
+                since: Some("2025-01-01".into()),
+                until: Some("2025-12-31".into()),
+                owner: Some("spouse".into()),
+                committee: Some("HSAG".into()),
+                sector: Some("D".into()),
+                limit: 25,
+                ..Default::default()
+            },
+            counted: 3,
+            repeats_merged: 1,
+            left_out: oe_store::LeftOut {
+                no_company: 1,
+                after_report: 2,
+                exchanges: 3,
+                not_linked: 4,
+            },
+            total_buys: 2,
+            total_sales: 1,
+            companies_total: 1,
+            companies: vec![oe_store::CompanyRank {
+                key: "cik:320193".into(),
+                cik: Some(320193),
+                ticker: Some("EXMP".into()),
+                tickers: vec!["EXMP".into()],
+                name: "Example Corp".into(),
+                sector: "D".into(),
+                sector_name: "Manufacturing".into(),
+                sic_description: Some("Electronic computers".into()),
+                buy: side(2, 2, 2002, 30000, true),
+                sale: side(1, 1, 1001, 15000, false),
+                latest: Some("2025-05-01".into()),
+                top_buyers: vec![oe_store::RankMember {
+                    bioguide: "P000197".into(),
+                    name: "Example Member".into(),
+                    trades: 2,
+                }],
+                top_sellers: vec![],
+            }],
+            sectors: vec![oe_store::SectorRank {
+                letter: "D".into(),
+                name: "Manufacturing".into(),
+                companies: 1,
+                buy: side(2, 2, 2002, 30000, true),
+                sale: side(1, 1, 1001, 15000, false),
+            }],
+            committee_as_of: Some("2026-11-24".into()),
+        }),
+    );
+    check_payload(
+        "/v1/officials/committees",
+        &super::rankingsjson::committee_choices_json(&oe_store::CommitteeChoices {
+            as_of: Some("2026-11-24".into()),
+            committees: vec![oe_store::CommitteeChoice {
+                id: "HSAG".into(),
+                name: "House Committee on Agriculture".into(),
+                chamber: "house".into(),
+                members: 50,
+                traded: 7,
+            }],
+        }),
+    );
+    let seat = |id: &str, parent: Option<&str>| oe_store::Seat {
+        id: id.into(),
+        parent_id: parent.map(str::to_string),
+        chamber: "house".into(),
+        name: "Example".into(),
+        title: Some("Chair".into()),
+        rank: Some(1),
+        side: Some("majority".into()),
+    };
+    // The member form shares the section with the list form.
+    check_payload(
+        "/v1/officials/committees",
+        &super::rankingsjson::member_committees_json(&oe_store::MemberCommittees {
+            bioguide: "P000197".into(),
+            as_of: Some("2026-11-24".into()),
+            committees: oe_store::nest_seats(vec![
+                seat("HSAG", None),
+                seat("HSAG03", Some("HSAG")),
+            ]),
+        }),
     );
 
     let sample_model_run = oe_store::StoredModelRun {
@@ -1399,4 +2075,51 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             caveats: vec!["caveat".into()],
         }),
     );
+}
+
+fn washington_sample() -> oe_store::Washington {
+    let report = oe_store::CurrentReport {
+        uuid: "11111111-1111-1111-1111-111111111111".into(),
+        filing_type: "Q1".into(),
+        year: 2026,
+        quarter: 1,
+        known_on: "2026-04-10".into(),
+        registrant: "Example Firm".into(),
+        client: "Example Corp".into(),
+        income: Some(20_000.0),
+        expenses: None,
+        lobbyists: 2,
+        covered_positions: 1,
+        url: "https://lda.gov/filings/public/filing/x/print/".into(),
+        issues: vec![("TAX".into(), "Taxation".into())],
+    };
+    let lobbying = oe_store::summarize_lobbying(
+        vec![oe_store::LoadedPeriod {
+            year: 2026,
+            quarter: 1,
+            read_on: "2026-05-01".into(),
+        }],
+        Some("2026-05-01".into()),
+        vec![report],
+    );
+    oe_store::Washington {
+        cik: 99,
+        lobbying,
+        contracts: Some(oe_store::Contracts {
+            loaded: true,
+            fetched_on: Some("2026-12-21".into()),
+            years: vec![oe_store::FiscalYear {
+                year: 2027,
+                amount: 1.0,
+                unfinished: true,
+            }],
+            agencies: vec![("Department of Defense".into(), 1.0)],
+            recipients: vec![oe_store::ContractRecipient {
+                id: "aaa-P".into(),
+                uei: Some("EXAMPLEUEI01".into()),
+                name: "EXAMPLE CORP".into(),
+                level: "P".into(),
+            }],
+        }),
+    }
 }

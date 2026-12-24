@@ -38,24 +38,24 @@ function amountText(row: EventRow): string {
 }
 
 /** Events as a scannable table-like list, one row per company, day and kind; each opens to details and SEC receipts. */
-export function EventList({ events }: { events: EventItem[] }) {
+export function EventList({ events, onCompanyPage = false }: { events: EventItem[]; onCompanyPage?: boolean }) {
   if (events.length === 0) return <div className="empty">No events match.</div>;
   return (
-    <div className="events">
+    <div className={onCompanyPage ? "events one-company" : "events"}>
       <div className="events-head" aria-hidden="true">
         <span>Public</span>
         <span>Event</span>
-        <span>Company &amp; filer</span>
+        <span>{onCompanyPage ? "Who" : "Company & filer"}</span>
         <span className="num">Amount</span>
       </div>
       {rowsOf(events).map((row) => (
-        <Row key={row.key} row={row} />
+        <Row key={row.key} row={row} onCompanyPage={onCompanyPage} />
       ))}
     </div>
   );
 }
 
-function Row({ row }: { row: EventRow }) {
+function Row({ row, onCompanyPage }: { row: EventRow; onCompanyPage: boolean }) {
   const e = row.events[0]!;
   const who = whoText(row);
   const routine = row.events.every(isRoutine);
@@ -71,8 +71,8 @@ function Row({ row }: { row: EventRow }) {
         </span>
         <KindBadge ruleId={e.rule_id} />
         <span className="what">
-          {ticker && <span className="ticker">{ticker}</span>}
-          {company && (
+          {!onCompanyPage && ticker && <span className="ticker">{ticker}</span>}
+          {!onCompanyPage && company && (
             <span className="company">
               <Name name={company} />
             </span>
@@ -102,7 +102,7 @@ function Row({ row }: { row: EventRow }) {
             <p>{explainRule(e.rule_id)!.text}</p>
           </details>
         )}
-        {e.issuer_cik !== null && (
+        {!onCompanyPage && e.issuer_cik !== null && (
           <p>
             <a href={hashFor("/company", { cik: String(e.issuer_cik) })}>
               {company ? displayName(company) : e.ticker}: company page

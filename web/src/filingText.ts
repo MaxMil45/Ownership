@@ -55,6 +55,19 @@ export function amendmentText(a: AmendmentRef): string {
   }
 }
 
+/** Each row counts once per field, even between two amendments to the same field. */
+export function amendmentRows(rows: FilingResponse["rows"], filter: string) {
+  const counts = new Map<string, number>();
+  let changed = 0;
+  const visible = rows.filter(({ replaces, replaced_by }) => {
+    const fields = new Set([...(replaces?.changed ?? []), ...(replaced_by?.changed ?? [])]);
+    if (fields.size) changed++;
+    for (const field of fields) counts.set(field, (counts.get(field) ?? 0) + 1);
+    return !filter || (filter === "*" ? fields.size > 0 : fields.has(filter));
+  });
+  return { visible, changed, counts };
+}
+
 /** How many rows changed later, for the summary line. */
 export function rowSummary(f: FilingResponse): string {
   const n = f.rows.length;

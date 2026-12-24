@@ -232,7 +232,7 @@ Run them one after another, never two at once: each `oe` keeps its own count of 
 
 starts Docker Desktop and the database if needed, builds `oe` and the web app when their sources changed (the first run installs the app's packages), applies any new migration, and runs `oe serve --open`: the app opens in your browser at <http://127.0.0.1:8730>, already signed in. Keep the window open while you use it; Ctrl+C stops it. `-Update` first runs `scripts\update.ps1` (every filing since the last run), `-NoBrowser` prints the link instead of opening it.
 
-The app is built around one search box, at the top of every page: type a person, a fund, a company or a ticker (`Elon Musk`, `NVDA`, `Nancy Pelosi`) and the Search page lists companies, members of Congress, and people or funds in SEC filings apart, one line each saying who they are. A profile opens with "In short", a few plain sentences: who they are in the filings, their roles, their latest open-market trade or stake. The home page says what each part of the app answers (insiders, planned sales, big holders, Congress, what happened after), with the latest events and the headline numbers below. Every page starts with a title, a sentence on what it shows and the words to know for it; those words (and others like them, dotted-underlined) explain themselves on hover and link to the Guide page, which has how to use the app, what it can and cannot tell you, and a glossary. Pages: Home, Latest events (filters, SEC links), Companies (insiders and their roles, trades on the price, buying and selling per month, events), Congress, What happened after, Guide. Names and companies link to each other.
+The app is built around one search box, at the top of every page: type a person, a fund, a company or a ticker (`Elon Musk`, `NVDA`, `Nancy Pelosi`) and the Search page lists companies, members of Congress, and people or funds in SEC filings apart, one line each saying who they are. A profile opens with "In short", a few plain sentences: who they are in the filings, their roles, their latest open-market trade or stake. The home page says what each part of the app answers (insiders, planned sales, big holders, Congress, what happened after), with the latest events and the headline numbers below. Every page starts with a title, a sentence on what it shows and the words to know for it; those words (and others like them, dotted-underlined) explain themselves on hover and link to the Guide page, which has how to use the app, what it can and cannot tell you, and a glossary. The top bar has Home, Companies (insiders and their roles, trades on the price, buying and selling per month, holders, events), Insiders, Funds, Congress and Events (filters, SEC links); the *Analysis* menu has Network, What happened after, Studies, Prediction research, Models and Strategy lab; the *More* menu has the Guide, Data health, Review queue and Settings. Names and companies link to each other.
 
 **What the filings show.** Each company page and each insider in Lookup opens with a few plain sentences worked out from their open-market trades, for example "Mostly a seller: bought $1.12B in 2015, 2017-2020 and 2025; sold $39.96B in 2016 and 2021-2022" or "no insider has bought since (7 years)". Every sentence is counted from the filings: who bought or sold, how much, when, how much of it under pre-arranged 10b5-1 plans. None says why someone traded, because the filings do not say. Folded "What does this mean?" notes beside the charts and on every event explain what a buy, a sale, a plan, a cluster buy or a 13D usually means.
 
@@ -265,6 +265,50 @@ Every `oe` command in this guide runs the same way (`exec app oe ...`); `scripts
 
 The app listens only on this computer: `oe serve --container` refuses to run outside a container, and compose publishes port 8730 on 127.0.0.1 alone, like the database's 55432. Do not run the app and a local `oe serve` at the same time; both use port 8730. Without `--profile app`, compose starts only the database, as before.
 
+### Private offerings (Form D)
+
+```powershell
+& $oe bulk-form-d        # the newest 4 quarterly data sets (3-4 MB each); --last N, --all (back to 2008)
+& $oe registry-build     # ties related persons to insiders of the same company
+```
+
+Downloads the SEC's Form D data sets into `data\form_d\` (once each) and loads every Form D and D/A: issuer, amounts offered and sold, investors, exemption claimed, first sale date and the related persons (officers, directors, promoters). No street address or phone number is read. A repeat run writes nothing. The whole history (2008 to now, about 780,000 filings and 3 million related persons) loads in about 100 seconds. Company pages show it under "Events & Congress" (`GET /v1/company/private-raises`), person pages under "Named in private offerings" (`GET /v1/investor/form-d`). `scripts\update.ps1` runs it before the registry build. See ADR 0019.
+
+### Lobbying and federal contracts
+
+The company page card "Washington: lobbying and federal contracts" shows two separate public records (ADR 0020). Nothing links either to a trade.
+
+**Lobbying reports** (Lobbying Disclosure Act, `https://lda.gov/api/v1/`). Each quarter is about 27,000 reports, about 1,100 requests: about 80 minutes without a key (78 measured), about 10 minutes with one (a year is four of these). A free key (120 requests a minute instead of 15) is registered at lda.gov; you set it yourself:
+
+```powershell
+$env:OE_LDA_API_KEY = "<your key>"     # optional; never printed, never part of a URL
+```
+
+The first sweep is yours to run, in your own PowerShell window (a stopped run goes on where it was; saved pages are under `data\lda\`):
+
+```powershell
+& $oe lda-reports --year 2026                          # all four quarters
+& $oe lda-reports --year 2025                          # then earlier years, as far back as you want (2008 on)
+& $oe lda-reports --year 2026 --period q1 --refresh    # read one quarter again if it was not marked complete
+& $oe lda-reports --offline                            # only relink client names to companies
+```
+
+After a first sweep, `& $oe lda-reports` (no range) reads what was posted since the last run; `scripts\update.ps1` does that (last, and not with `-Quick`; a failure there does not hold up the day). A quarter is shown only once it has been read after its reports were due (the 20th of the month after it), because before that most are missing. A period is used only when the number of reports kept equals the number the service states. **Terms:** cite the date of access, do not present changed content as LDA.gov's, and do not get around the request limits. The app repeats the statement its terms require.
+
+**Federal contracts** (`https://api.usaspending.gov/api/v2/`, no key):
+
+```powershell
+& $oe federal-contracts --limit 20      # a short first run
+& $oe federal-contracts                 # every matched recipient, at most 2 requests a second
+& $oe federal-contracts --offline       # load again from data\contracts\
+```
+
+A full run takes about an hour (20 minutes for the recipient list, 45 for the figures of about 1,400 companies' recipients, measured 2026-12-22); a stopped run goes on from what it saved. It reads the list of about 186,000 contract recipients (saved for 30 days, without DUNS numbers), matches parents and stand-alone recipients to companies by name (strict rules, ADR 0020), keeps those confirmed in `registry\contract-recipients.tsv`, then reads each match's obligations by fiscal year (contract awards only) and top agencies. Figures are dated by the day fetched; the service revises them, so they are never used in a study, a model or the Lab. `scripts\update.ps1` runs it at most once every 30 days, last, and not with `-Quick`.
+
+**New recipients need a check.** Many contractors share a listed company's exact name, so a new match is not used. It is written to `data\contracts\to-review.tsv`. Open `https://www.usaspending.gov/recipient/<recipient_id>/latest`, compare the home state and the subsidiaries with the company's, then add the line to `registry\contract-recipients.tsv` with `yes` or `no`, a short basis and the state. Rebuild (`scripts\start.ps1` does) and run `& $oe federal-contracts`.
+
+Both send the plain product User-Agent, never your name and email (those are for the SEC only).
+
 ### Funds' holdings (Form 13F)
 
 ```powershell
@@ -292,7 +336,7 @@ Downloads the SEC's Form 13F data sets into `data\13f\` (once each), reads every
 & $oe shares-outstanding   # two requests per quarter (SEC XBRL frames), cached in data\sec\frames\
 ```
 
-reads each company's shares outstanding at every 13F quarter end (the report's cover page first, the balance sheet second; a company that reports once a year gets its latest count from up to 15 months before). Company pages then show the share of the company funds hold, the top 10's share and each holder's percent; fund pages show each holding's percent of the company. It also checks the links: a security whose holders report more than three times the company's shares is not that company, and a position whose value per share is over five times off what other managers reported has a share count that cannot be right (usually a dollar value in the shares column); it is left out of company totals and marked on the fund's page. Companies the frames leave out because they report shares per class (Meta, Berkshire, Comcast, UPS, Visa) get their count from the cover page of their latest 10-Q, 10-K, 20-F or 40-F, all classes added together; `--no-covers` skips that (the first run read 2,845 cover pages for 1,239 companies in 15 minutes; later runs only fetch what is new). `scripts\update.ps1` runs it after `bulk-13f`. Run `oe bulk-13f --relink` once after the first `shares-outstanding`, so the size check applies to the loaded quarters.
+reads each company's shares outstanding at every 13F quarter end (the report's cover page first, the balance sheet second; a company that reports once a year gets its latest count from up to 15 months before). Company pages then show the share of the company funds hold, the top 10's share and each holder's percent; fund pages show each holding's percent of the company. It also checks the links: a security whose holders report more than three times the company's shares is not that company, and a position whose value per share is over five times off what other managers reported has a share count that cannot be right (usually a dollar value in the shares column); it is left out of company totals and marked on the fund's page. Companies the frames leave out because they report shares per class (Meta, Berkshire, Comcast, UPS, Visa) get their count from the cover page of their latest 10-Q, 10-K, 20-F or 40-F, all classes added together; `--no-covers` skips that (the first run read 2,845 cover pages for 1,239 companies in 15 minutes; later runs only fetch what is new). `scripts\update.ps1` runs it after `bulk-13f`. Run `oe bulk-13f --relink` once after the first `shares-outstanding`, so the size check applies to the loaded quarters. Data sets loaded before 2026-12-22 need `oe bulk-13f --relink --all --rebuild` once (ADR 0012 addendum 10).
 
 **A fund's profile.** A manager's page adds, from its quarterly reports: how concentrated it is (the largest holding and the ten largest as a share of its reported value, and how many holdings make half the value), what it did each quarter (new, closed, added-to and trimmed holdings; turnover = the smaller of what it bought and what it sold, as a percent of the average value of the two quarters, shares changed valued at the later quarter's price), the positions it has held longest (quarters in a row, among the quarters loaded), and its industry mix by the SIC code of each company. The industry codes come from the SEC's filing list of each company:
 
@@ -305,6 +349,15 @@ Shares only (options and bonds are left out) and without share counts marked as 
 **Who holds it (one view).** Company pages start with a list that puts every kind of filing that says who holds the company together, one line per investor: the 13F managers, the 13D/G stakes over 5% (the latest filing of each person; those that fell below 5% are counted, not listed) and the insiders' shares after their latest trade (Form 4, last three years, with their roles). Each line shows all its sources with their dates, numbers and filing links, newest first, and is ranked by its largest number: the numbers differ because the dates and rules differ (a 13G is as of its event date, a 13F as of a quarter end). Lines are joined by the same SEC number, or by exactly the same name when a 13G gives no number (the line says so); funds of one family and members of one group stay separate lines until the investor registry (Phase 2) links them. API: `GET /v1/holders?cik=797468&limit=30` (1 to 100 lines, about a second).
 
 API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` (both take `period=YYYY-MM-DD` and `limit`), `GET /v1/holdings/periods`.
+
+**The Funds pages.** The app's Funds page finds a manager by name (or lists the largest), compares any two of their loaded quarters (new, closed, added, trimmed, unchanged; CSV) and ranks, for one quarter against the one before, the companies the most managers newly reported, added to, trimmed or closed, and the largest single new positions and additions. The lists count only managers that filed both quarters, only quarters most managers have filed, stock only; securities linked to no company are counted apart, and a share split is allowed for only where it shows plainly in at least five managers' reports. The figures are kept in tables that `bulk-13f` rebuilds with the positions. Every quarter a new data set adds filings to is compared again, and late filings reach far back, so loading one can take up to the full fill time longer. **For data loaded before this version, fill them once:**
+
+```powershell
+& $oe db-migrate
+& $oe f13-moves              # no download; reads the loaded positions (about 16 minutes for 27 compared quarters, 2020 to 2026)
+```
+
+API: `GET /v1/holdings/managers`, `/v1/holdings/compare?cik=1067983` (and `compare.csv`), `/v1/holdings/moves`, `/v1/holdings/moves/positions`.
 
 ### Investor registry
 
@@ -327,6 +380,17 @@ API: `GET /v1/holdings/company?cik=320193`, `GET /v1/holdings/fund?cik=1067983` 
 ```
 
 It keeps each fund's stock held in shares (no bonds, cash or derivatives) and links it to its company; no CUSIPs are stored. Company pages then show "Mutual funds and ETFs that hold it", and `#/fund?id=` one fund's holdings. A fund's shares are also in its manager's 13F, so never add the two cards together. `scripts\update.ps1` runs it. Decision and measurements: [ADR 0014](adr/0014-n-port.md).
+
+### Proxy voting records (Form N-PX)
+
+```powershell
+& $oe npx                  # first run: every structured N-PX filing since 2024 (about 34,000; 2 hours and 3 GB of disk)
+& $oe npx --max 2000       # at most 2,000 new filings this run (a random part of what is left)
+& $oe npx --relink         # empty the tables and load the kept files again (new names or link rules)
+& $oe npx --offline        # load what is kept without asking the SEC
+```
+
+Each filing is downloaded once; only a reduced compressed copy is kept in `data\npx\` (no addresses, phones or people's names), and the download can be stopped and run again. Only votes on companies matched to the SEC's list are loaded; `data\npx\linked.tsv` and `refused.tsv` say what was and was not matched, and are worth a look after a run. Company pages then show "How funds and managers voted", fund and manager pages "How it voted". `scripts\update.ps1` runs it after a first load. Funds report every vote, managers only say-on-pay, and the two are never added. Decision and measurements: [ADR 0021](adr/0021-n-px-proxy-votes.md).
 
 `oe registry-build` also ties Form 144 sellers and Item 408 plan holders to the insider they are (by the filer's SEC number, or by exact name among the company's Form 3/4/5 owners) and prints how many it matched, left for review or could not match.
 
@@ -456,6 +520,20 @@ Three ways in: the toolbar popup (type a name or ticker), selecting a name on an
 
 It reads a page only when you ask: the popup's **Find people and companies on this page** button underlines names and tickers that have one clear match (hover or Tab to one for a card with who they are, and a button that opens the profile in the app), and a second click removes the marks. In the options you can add sites where this runs by itself; the browser asks you to allow each site, and none is allowed at install. The page's text stays in the browser: only candidate names and tickers (at most 300 of each) go to `oe serve` on this computer, through the extension's background worker, which alone holds the token. A name needs two full words and exactly one matching person or fund in your data; many ordinary names have exactly one filer, so the card says to check it is the same person. It stores the token in the browser's local extension storage (not synced), and sends it only to `127.0.0.1` or `localhost`: other addresses are refused in the options. Firefox is not supported yet (it runs Manifest V3 background scripts differently). See `extension/README.md`.
 
+### When the database cannot be reached
+
+`start.ps1` and `update.ps1` check that the database answers on port 55432 of this computer, not only inside Docker, before they do anything else. If the container runs without its port they start it again once. If Windows has reserved the port (it hands out ranges at random after a restart, and an error such as "os error 10061" or "bind: An attempt was made to access a socket in a way forbidden" is the sign), they print the fix. Your data is not affected. In PowerShell **as administrator**, once:
+
+```powershell
+net stop winnat
+netsh int ipv4 add excludedportrange protocol=tcp startport=55432 numberofports=1 store=persistent
+net start winnat
+```
+
+then, in a normal window, `docker restart -t 60 oe-postgres`. The port is then set aside for good.
+
+Both scripts also say so when the newest backup in `data\backup` is a week old or more, and `start.ps1` says when the data was last brought up to date.
+
 ### Keeping the database fast
 
 `docker/compose.yaml` gives PostgreSQL memory for the 40 GB database (2 GB shared buffers, 64 MB per sort, SSD costs, parallel scans, no JIT) and a minute to shut down cleanly; run `docker-compose -f docker/compose.yaml up -d` once after upgrading to apply it (the data stays). `& $oe db-maintain` refreshes the statistics the query planner uses (`VACUUM (ANALYZE)`, about 10 seconds); `scripts\update.ps1` runs it with `--if-changed`. All rebuild steps in `update.ps1` use `--if-changed` (`oe step-stamps` lists recorded runs, `oe step-stamps --clear` forces a full rebuild): on the 49 GB database an unchanged `update.ps1` run takes ~12 s instead of 36 min. `docker\bench.sql` times the queries the app uses:
@@ -475,6 +553,7 @@ The database is about **43 GB** (2026-12-11, 81 tables). Where it goes:
 | Form 13F holdings: `f13_holding` 12 GB, `f13_holding_member` 5.4 GB, `f13_link_override` 0.7 GB | 18 GB | Yes, from the kept zips in `data/13f` (`oe bulk-13f`, about 6 minutes a quarter) |
 | `f13_position` (derived from the holdings) | 12 GB | Yes: `oe bulk-13f --rebuild` (about 3 minutes for 5 data sets) |
 | Form N-PORT: `nport_holding` | 3.4 GB | Yes: `oe bulk-nport` |
+| Form N-PX votes: `npx_vote`, `npx_matter`, `npx_matter_total` | 5 GB | Yes, from the kept files in `data/npx`: `oe npx --relink` |
 | Prices and what happened after: `price_daily` 1.5 GB, `outcome` 0.4 GB | 1.9 GB | Yes, from your Stooq file: `oe prices-import`, `oe outcomes-build` |
 | The ledger: `insider_transaction` 1.3 GB, `filing` 0.9 GB, `filing_owner`, `ownership_issuer`, `ownership_filing`, Form 144, 13D/G and the rest | about 4 GB | Reloadable from the SEC, but it is the record: back it up |
 | Evidence and models: `study_case` 0.5 GB, `model_score` 0.7 GB, runs and figures | 1.4 GB | Studies yes (`oe study all`); a model's **spent lockbox window cannot be rebuilt**, so back it up |

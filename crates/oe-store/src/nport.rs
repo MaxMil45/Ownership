@@ -98,7 +98,12 @@ pub fn link_fund_holdings(
             rows: h.rows,
         })
         .collect();
-    let by_name = link_holdings_checked(&as13f, &index.names, &index.outstanding);
+    let by_name = link_holdings_checked(
+        &as13f,
+        &index.names,
+        &index.outstanding,
+        &std::collections::HashMap::new(),
+    );
     // Ticker votes per CUSIP issuer.
     let mut votes: HashMap<&str, HashMap<i64, usize>> = HashMap::new();
     for h in holdings {

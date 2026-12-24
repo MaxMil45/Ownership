@@ -105,7 +105,12 @@ fn migrate_is_idempotent() {
             "0040_schedule13_text_versions",
             "0041_step_stamp",
             "0042_lab",
-            "0043_price_raw_close_index"
+            "0043_price_raw_close_index",
+            "0044_open_market_index",
+            "0045_form_d",
+            "0046_washington",
+            "0047_fund_moves",
+            "0048_npx_votes"
         ]
     );
     assert!(
@@ -1299,6 +1304,23 @@ fn the_event_feed_is_replaced_whole_and_filtered() {
         ],
         "largest first, events without an amount last"
     );
+    // An event stored without a company name takes it from the company
+    // directory; a name of its own is kept.
+    s.client
+        .batch_execute(
+            "INSERT INTO issuer_directory (cik, name, source)
+             VALUES (9999901, 'Example \"Directory\" Name', 'sec_list');
+             UPDATE event_feed SET issuer_name = NULL,
+                    body = '{\"key\":\"b\",\"issuer_name\":null}' WHERE alert_key = 'b'",
+        )
+        .unwrap();
+    let named = keys(&mut s.client, all.clone()).1;
+    assert_eq!(
+        named[0],
+        r#"{"key":"b","issuer_name":"Example \"Directory\" Name"}"#
+    );
+    assert_eq!(named[1], r#"{"key":"a"}"#);
+    oe_store::replace_event_feed(&mut s.client, &rows).unwrap();
     let f = |g: fn(&mut oe_store::EventFilter)| {
         let mut x = all.clone();
         g(&mut x);
@@ -3230,6 +3252,58 @@ fn fund_position_events_and_investor_feed_filter() {
     keys_b.sort();
     assert_eq!(keys_t, keys_b, "targeted and bulk scan paths must match");
 
+    // A value per share that no other manager reported is caught, a second share
+    // class with its own price is not, and names come from the directory.
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, filed_on, accession)
+             SELECT m, date '2026-06-30', 'c5001|CLASS B||SH', 5001, 'Invented Alpha Corp', 'CLASS B', 'SH', 10, 1000000, date '2026-08-10', 'b' || m
+             FROM generate_series(2001, 2006) m
+             UNION ALL
+             SELECT 2010, date '2026-06-30', 'c5001|COM||SH', 5001, 'Invented Alpha Corp', 'COM', 'SH', 1000000, 1000000000, date '2026-08-10', 'c2010'
+             UNION ALL
+             SELECT 2011, date '2026-06-30', 'c5001|NOTE 3 875 11 3||SH', 5001, 'Invented Alpha Corp', 'NOTE', 'SH', 1000000, 100000000, date '2026-08-10', 'c2011'
+             UNION ALL
+             SELECT m, date '2026-06-30', 'c' || i || '|COM||SH', i, 'Co', 'COM', 'SH', 1000000, 100000000, date '2026-08-10', 'd' || m
+             FROM (VALUES (2012), (2013)) f(m), (VALUES (5001), (5002), (5003)) g(i)
+             UNION ALL
+             SELECT 2014, date '2026-06-30', 'c5001|' || k || '||SH', 5001, 'Co', k, 'SH', n, 100000000, date '2026-08-10', 'e2014'
+             FROM (VALUES ('COM', 1000000), ('CL A', 0)) f(k, n)
+             UNION ALL
+             SELECT 2015, date '2026-06-30', 'c5001|' || k || '||SH', 5001, 'Co', k, 'SH', 1000000, 100000000, date '2026-08-10', 'f2015'
+             FROM unnest(ARRAY['US VALUE FD', 'INTL EQUITY FD', 'CORE ETF']) k;
+             UPDATE f13_position SET value_scaled = 3
+             WHERE filer_cik = 2013 OR (filer_cik = 2012 AND issuer_cik = 5001);
+             DELETE FROM f13_implied_price;
+             INSERT INTO f13_implied_price (issuer_cik, period, median_price, managers)
+             VALUES (5001, '2026-06-30', 100, 12);
+             DELETE FROM issuer_directory;
+             INSERT INTO issuer_directory (cik, name, source) VALUES (5001, 'Invented Alpha Corporation', 'sec_list');",
+        )
+        .unwrap();
+    let side = |filer: i64, issuer: i64| (filer, issuer, "2026-06-30".to_string());
+    let off = oe_store::f13_unusable(
+        &mut s.client,
+        &[
+            side(1001, 5001), // $100 a share, as everyone else
+            side(2001, 5001), // $100,000 a share, as every other class B holder
+            side(2010, 5001), // $1,000 a share: ten times the others
+            side(2011, 5001), // notes entered as shares
+            side(2012, 5001), // the only value of its report that was put right
+            side(2013, 5001), // the whole report was put right: trusted
+            side(2014, 5001), // a line with a value and no shares
+            side(2015, 5001), // the sponsor's funds, not the company
+            side(1001, 5003), // no median: not judged
+        ],
+        |a, b| a / b <= 1.25 && b / a <= 1.25,
+    )
+    .unwrap();
+    let mut off: Vec<i64> = off.into_iter().map(|h| h.0).collect();
+    off.sort_unstable();
+    assert_eq!(off, [2010, 2011, 2012, 2014, 2015]);
+    let names = oe_store::directory_names(&mut s.client).unwrap();
+    assert_eq!(names[&5001], "Invented Alpha Corporation");
+
     // Verify investor_ciks and event_feed investor_id GIN filtering.
     let (cid, ciks) = oe_store::investor_ciks(&mut s.client, "cik:1001")
         .unwrap()
@@ -3637,6 +3711,65 @@ fn f13_event_cache_roundtrip_invalidation_and_race_guard() {
 
 #[test]
 #[ignore = "needs OE_TEST_DATABASE_URL"]
+fn a_value_in_the_wrong_unit_is_put_right_by_the_company_not_a_mistaken_class() {
+    let mut s = Scratch::new("f13unit");
+    migrate(&mut s.client).unwrap();
+    // Twenty managers write class COM at $100 a share. Of the six that write
+    // EQUITY, five filed 1,000 times too much and one (3006) filed it right.
+    // CL A really costs 1,500 times as much. Manager 3001 also holds a company
+    // nobody else has, in the same wrong unit; 3006 holds another, right.
+    s.client
+        .batch_execute(
+            "INSERT INTO f13_data_set (name, url, starts_on, ends_on, filings, holdings, linked_holdings)
+             VALUES ('2026q2', 'u', '2026-06-01', '2026-08-31', 1, 1, 1);
+             CREATE TEMP TABLE t (m bigint, k text, issuer bigint, shares float8, value float8);
+             INSERT INTO t SELECT 2000 + g, 'c5001|COM||SH', 5001, 10, 1000 FROM generate_series(1, 20) g;
+             INSERT INTO t SELECT 3000 + g, 'c5001|EQUITY||SH', 5001, 10, 1000000 FROM generate_series(1, 5) g;
+             INSERT INTO t VALUES (3006, 'c5001|EQUITY||SH', 5001, 10, 1000);
+             INSERT INTO t SELECT 2000 + g, 'c5001|CL A||SH', 5001, 10, 1500000 FROM generate_series(1, 5) g;
+             INSERT INTO t SELECT 2000 + g, k || '|COM||SH', substr(k, 2)::bigint, 10, 1000
+               FROM generate_series(1, 5) g, unnest(ARRAY['c5002', 'c5003']) k;
+             INSERT INTO t SELECT 3001, k || '|COM||SH', substr(k, 2)::bigint, 10, 1000000
+               FROM unnest(ARRAY['c5002', 'c5003', 'c5009']) k;
+             INSERT INTO t VALUES (3006, 'c5008|COM||SH', 5008, 10, 1000);
+             INSERT INTO f13_filing (accession, filer_cik, filer_name, period, filed_on, submission_type, report_type, is_amendment, data_set)
+             SELECT DISTINCT 'a' || m, m, 'Fund ' || m, '2026-06-30'::date, '2026-08-10'::date, '13F-HR', '13F HOLDINGS REPORT', false, '2026q2' FROM t;
+             INSERT INTO f13_holding (accession, line, issuer_cik, issuer_name, class_title, share_type, shares, value_usd, security_key)
+             SELECT 'a' || m, row_number() OVER (PARTITION BY m ORDER BY k), issuer, 'Co', split_part(k, '|', 2), 'SH', shares, value, k FROM t;",
+        )
+        .unwrap();
+    let check = |c: &mut oe_store::Client, how: &str| {
+        let mut value = |m: i64, k: &str| -> f64 {
+            c.query_one(
+                "SELECT value_usd FROM f13_position WHERE filer_cik = $1 AND security_key = $2",
+                &[&m, &k],
+            )
+            .unwrap()
+            .get(0)
+        };
+        assert_eq!(value(3001, "c5001|EQUITY||SH"), 1000.0, "{how}: put right");
+        assert_eq!(value(3006, "c5001|EQUITY||SH"), 1000.0, "{how}: was right");
+        assert_eq!(
+            value(2001, "c5001|CL A||SH"),
+            1_500_000.0,
+            "{how}: dear class"
+        );
+        assert_eq!(
+            value(3001, "c5009|COM||SH"),
+            1000.0,
+            "{how}: follows its report"
+        );
+        assert_eq!(value(3006, "c5008|COM||SH"), 1000.0, "{how}: left alone");
+    };
+    oe_store::rebuild_positions(&mut s.client).unwrap();
+    check(&mut s.client, "full");
+    oe_store::rebuild_positions_for(&mut s.client, &["2026q2".to_string()]).unwrap();
+    check(&mut s.client, "incremental");
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
 fn a_combination_report_is_split_by_whose_accounts_each_line_is() {
     let mut s = Scratch::new("f13fam");
     migrate(&mut s.client).unwrap();
@@ -3994,8 +4127,17 @@ fn studies_use_only_roles_and_share_counts_known_when_the_case_became_public() {
     // Every study's population query runs on this schema; method@2 studies
     // store their cluster unit.
     for d in oe_store::STUDIES {
-        let run = oe_store::run_study_with(&mut s.client, d, 50)
-            .unwrap_or_else(|e| panic!("{}: {e}", d.id()));
+        let run = match oe_store::run_study_with(&mut s.client, d, 50) {
+            Ok(run) => run,
+            // No case of this kind here: the query ran, and nothing is stored.
+            Err(e) if e.to_string().contains("has no cases") => {
+                assert!(oe_store::latest_run(&mut s.client, &d.id())
+                    .unwrap()
+                    .is_none());
+                continue;
+            }
+            Err(e) => panic!("{}: {e}", d.id()),
+        };
         let unit: Option<String> = s
             .client
             .query_one(
@@ -5710,4 +5852,2412 @@ mod lab_tests {
         assert_eq!(format!("{:?}", a.rows), format!("{:?}", b.rows));
         s.finish();
     }
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn the_market_wide_insider_list_reads_current_open_market_trades_only() {
+    use oe_store::{InsiderTradeFilter, RoleGroup, TradeSide, TradeSort};
+    let mut s = Scratch::new("insider_trades");
+    migrate(&mut s.client).unwrap();
+    // Invented filings, all accepted in January 2026 (15:00 UTC = 10:00 Eastern).
+    let filings = [
+        ("0000000001-26-000001", "2026-01-10"),
+        ("0000000001-26-000002", "2026-01-12"),
+        ("0000000001-26-000003", "2026-01-13"),
+        ("0000000001-26-000004", "2026-01-14"),
+        ("0000000001-26-000005", "2026-01-20"),
+        ("0000000001-26-000006", "2026-01-15"),
+        ("0000000001-26-000007", "2026-01-16"),
+        ("0000000001-26-000008", "2026-01-17"),
+    ];
+    for (acc, day) in filings {
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '{day}T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', 100, 'Acme Corp', 'ACME');"
+            ))
+            .unwrap();
+    }
+    // (accession, owner, name, director, officer, ten%, title)
+    let roles = [
+        (1, 11, "Doe Jane", true, true, false, "President and CEO"),
+        (2, 12, "Roe Rick", false, true, false, "EVP, CFO"),
+        (3, 13, "Poe Pat", true, false, false, ""),
+        (4, 14, "Big Fund LP", false, false, true, ""),
+        (5, 14, "Big Fund LP", false, false, true, ""),
+        (6, 15, "Typo Tim", true, false, false, ""),
+        (7, 16, "Deriv Dee", true, false, false, ""),
+        (8, 17, "Typo Ted", true, false, false, ""),
+    ];
+    for (n, owner, name, dir, off, ten, title) in roles {
+        let title_sql = if title.is_empty() {
+            "NULL".to_string()
+        } else {
+            format!("'{title}'")
+        };
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('0000000001-26-00000{n}', 0, {owner});
+                 INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director,
+                        is_officer, is_ten_percent_owner, is_other, officer_title)
+                 VALUES ('0000000001-26-00000{n}', 0, {owner}, '{name}', {dir}, {off}, {ten}, false, {title_sql});"
+            ))
+            .unwrap();
+    }
+    // (id, accession, row, owner, derivative, date, code, shares, price, A/D, after, plan, supersedes)
+    let rows = [
+        (
+            1,
+            1,
+            1,
+            11,
+            false,
+            "2026-01-07",
+            "P",
+            1000,
+            "10",
+            "A",
+            6000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            2,
+            1,
+            2,
+            11,
+            false,
+            "2026-01-08",
+            "P",
+            1000,
+            "20",
+            "A",
+            11000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            3,
+            2,
+            1,
+            12,
+            false,
+            "2026-01-09",
+            "S",
+            500,
+            "100",
+            "D",
+            4500,
+            "true",
+            "NULL",
+        ),
+        (
+            4,
+            3,
+            1,
+            13,
+            false,
+            "2026-01-10",
+            "P",
+            100,
+            "3000000",
+            "A",
+            100,
+            "false",
+            "NULL",
+        ),
+        (
+            5,
+            4,
+            1,
+            14,
+            false,
+            "2026-01-12",
+            "P",
+            10000,
+            "5",
+            "A",
+            90000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            6,
+            5,
+            1,
+            14,
+            false,
+            "2026-01-12",
+            "P",
+            8000,
+            "5",
+            "A",
+            88000,
+            "NULL",
+            "5",
+        ),
+        // A date after the filing: a typo, left out.
+        (
+            7,
+            6,
+            1,
+            15,
+            false,
+            "2026-02-01",
+            "P",
+            1000,
+            "10",
+            "A",
+            1000,
+            "NULL",
+            "NULL",
+        ),
+        // A derivative row and a grant: not open-market trades.
+        (
+            8,
+            7,
+            1,
+            16,
+            true,
+            "2026-01-10",
+            "P",
+            1000,
+            "10",
+            "A",
+            1000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            9,
+            7,
+            2,
+            16,
+            false,
+            "2026-01-10",
+            "A",
+            1000,
+            "10",
+            "A",
+            2000,
+            "NULL",
+            "NULL",
+        ),
+        (
+            10,
+            8,
+            1,
+            17,
+            false,
+            "2026-01-16",
+            "P",
+            5000000,
+            "1",
+            "A",
+            5000000,
+            "NULL",
+            "NULL",
+        ),
+    ];
+    // Typo Ted: 5 million shares of a company with 1 million outstanding.
+    s.client
+        .batch_execute(
+            "INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession)
+             VALUES (100, '2025-12-31', 1000000, '2025-12-31', 'dei:x', 'x')",
+        )
+        .unwrap();
+    // Row 6 amends row 5 (ids are explicit so the amendment can point at it).
+    for (id, n, row, owner, deriv, date, code, shares, price, ad, after, plan, sup) in rows {
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect, plan_10b5_1, supersedes_id)
+                 SELECT {id}, '0000000001-26-00000{n}', {row}, 100, {owner}, {deriv}, '{date}',
+                        f.accepted_at, '{code}', {shares}, {price}, '{ad}', {after}, 'D', {plan}, {sup}
+                 FROM filing f WHERE f.accession = '0000000001-26-00000{n}';"
+            ))
+            .unwrap();
+    }
+    s.client
+        .batch_execute("INSERT INTO identity (identity_key, investor_id, kinds) VALUES ('cik:11', 'inv:cik:11', 'insider')")
+        .unwrap();
+    let base = InsiderTradeFilter {
+        since: Some("2026-01-01".into()),
+        until: Some("2026-01-31".into()),
+        limit: 50,
+        ..Default::default()
+    };
+    let all = oe_store::insider_trades(&mut s.client, &base).unwrap();
+    // Jane's two buys sum; Rick's sale; Pat's buy (no plausible value); the
+    // fund's amended buy once. Not: the typo date, the derivative, the grant.
+    assert_eq!(all.total, 5, "{:?}", all.rows);
+    let order: Vec<_> = all.rows.iter().map(|t| t.owner_cik).collect();
+    // by value: 50,000 (Rick), 40,000 (Fund), 30,000 (Jane), none (Pat) last
+    assert_eq!(order, vec![12, 14, 11, 17, 13]);
+    let jane = &all.rows[2];
+    assert_eq!(jane.shares, 2000.0);
+    assert_eq!(jane.value, Some(30_000.0));
+    assert_eq!(jane.avg_price, Some(15.0));
+    assert_eq!(jane.first_trade, "2026-01-07");
+    assert_eq!(jane.last_trade, "2026-01-08");
+    assert_eq!(jane.filed, "2026-01-10");
+    assert_eq!(jane.investor_id.as_deref(), Some("inv:cik:11"));
+    assert!((jane.pct_change.unwrap() - 2000.0 / 9000.0 * 100.0).abs() < 1e-9);
+    assert_eq!(
+        jane.roles,
+        vec![RoleGroup::Ceo, RoleGroup::Officer, RoleGroup::Director]
+    );
+    assert_eq!(jane.plan, None);
+    let rick = &all.rows[0];
+    assert_eq!((rick.code.as_str(), rick.plan), ("S", Some(true)));
+    assert!((rick.pct_change.unwrap() - 10.0).abs() < 1e-9);
+    let fund = &all.rows[1];
+    assert_eq!(
+        (fund.shares, fund.value, fund.amended),
+        (8000.0, Some(40_000.0), true)
+    );
+    // The 5 M-share row of a 1 M-share company is marked, kept in the list and
+    // ranked as having no value (the newest of the unranked first).
+    let ted = &all.rows[3];
+    assert!(ted.suspect);
+    assert_eq!(ted.value, Some(5_000_000.0));
+    assert!(all.rows.iter().filter(|t| t.suspect).count() == 1);
+    let pat = &all.rows[4];
+    assert_eq!(pat.value, None, "an implausible price is never a value");
+    assert_eq!(pat.plan, Some(false));
+
+    let mut only = |f: InsiderTradeFilter| {
+        oe_store::insider_trades(&mut s.client, &f)
+            .unwrap()
+            .rows
+            .iter()
+            .map(|t| t.owner_cik)
+            .collect::<Vec<_>>()
+    };
+    let with = |edit: &dyn Fn(&mut InsiderTradeFilter)| {
+        let mut f = base.clone();
+        edit(&mut f);
+        f
+    };
+    assert_eq!(
+        only(with(&|f| f.side = TradeSide::Buy)),
+        vec![14, 11, 17, 13]
+    );
+    assert_eq!(only(with(&|f| f.side = TradeSide::Sell)), vec![12]);
+    assert_eq!(only(with(&|f| f.roles = vec![RoleGroup::Ceo])), vec![11]);
+    assert_eq!(only(with(&|f| f.roles = vec![RoleGroup::Cfo])), vec![12]);
+    assert_eq!(
+        only(with(
+            &|f| f.roles = vec![RoleGroup::Ceo, RoleGroup::TenPercent]
+        )),
+        vec![14, 11]
+    );
+    assert_eq!(
+        only(with(&|f| f.roles = vec![RoleGroup::Director])),
+        vec![11, 17, 13]
+    );
+    assert_eq!(only(with(&|f| f.exclude_plan = true)), vec![14, 11, 17, 13]);
+    assert_eq!(only(with(&|f| f.min_value = Some(35_000.0))), vec![12, 14]);
+    assert_eq!(only(with(&|f| f.max_value = Some(35_000.0))), vec![11]);
+    assert_eq!(only(with(&|f| f.ticker = Some("acme".into()))).len(), 5);
+    assert!(only(with(&|f| f.ticker = Some("NOPE".into()))).is_empty());
+    assert!(only(with(&|f| f.issuer_cik = Some(999))).is_empty());
+    assert_eq!(
+        only(with(&|f| f.sort = TradeSort::Filed)),
+        vec![14, 17, 13, 12, 11]
+    );
+    assert_eq!(
+        only(with(&|f| f.sort = TradeSort::PctChange))[..2],
+        [11, 12],
+        "22% before 10%; the rest follow"
+    );
+    // Paging keeps the total; a window outside the filings is empty.
+    let page = oe_store::insider_trades(
+        &mut s.client,
+        &with(&|f| {
+            f.limit = 2;
+            f.offset = 4
+        }),
+    )
+    .unwrap();
+    assert_eq!((page.total, page.rows.len()), (5, 1));
+    // A page past the end still reports the total.
+    let past = oe_store::insider_trades(
+        &mut s.client,
+        &with(&|f| {
+            f.limit = 50;
+            f.offset = 500
+        }),
+    )
+    .unwrap();
+    assert_eq!((past.total, past.rows.len()), (5, 0));
+    assert_eq!(
+        oe_store::insider_trades(
+            &mut s.client,
+            &with(&|f| f.since = Some("2026-02-01".into()))
+        )
+        .unwrap()
+        .total,
+        0
+    );
+    // The filing day is the US Eastern date: until the day before cuts it off.
+    assert_eq!(
+        oe_store::insider_trades(
+            &mut s.client,
+            &with(&|f| f.until = Some("2026-01-11".into()))
+        )
+        .unwrap()
+        .total,
+        1
+    );
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn insider_trades_far_from_the_companys_own_prices_or_too_big_to_check_are_suspect() {
+    use oe_store::InsiderTradeFilter;
+    let mut s = Scratch::new("insider_price");
+    migrate(&mut s.client).unwrap();
+    // (n, day, issuer, owner, shares, price)
+    let trades: [(u32, &str, i64, i64, i64, i64); 8] = [
+        (1, "2026-01-05", 200, 21, 1000, 10),
+        (2, "2026-01-06", 200, 22, 1000, 11),
+        (3, "2026-01-07", 200, 23, 1000, 9),
+        // $50 M at $500 a share against a median of $10: price far from the company.
+        (4, "2026-01-20", 200, 24, 100_000, 500),
+        // $12 M at $12: fine.
+        (5, "2026-01-21", 200, 25, 1_000_000, 12),
+        // $2 B, a company with no history and no share count: unverifiable.
+        (6, "2026-01-22", 300, 26, 100_000_000, 20),
+        // $20 M at $2: 100,000 other rows are not there, but only two prices exist.
+        (7, "2026-01-23", 400, 27, 10_000_000, 2),
+        (8, "2026-01-24", 400, 28, 1000, 2),
+    ];
+    for (n, day, issuer, owner, shares, price) in trades {
+        let acc = format!("0000000002-26-00000{n}");
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '{day}T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', {issuer}, 'Co {issuer}', 'C{issuer}');
+                 INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('{acc}', 0, {owner});
+                 INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect)
+                 VALUES ({n}, '{acc}', 1, {issuer}, {owner}, false, '{day}', '{day}T15:00:00Z', 'P',
+                         {shares}, {price}, 'A', {shares} * 2, 'D');"
+            ))
+            .unwrap();
+    }
+    // A joint trade: two filings (one per owner) list the same two owners and the same
+    // $3 M trade; one row. Issuer 700, owner 32 is its CFO.
+    for (n, owner) in [(20, 31), (21, 32)] {
+        let acc = format!("0000000002-26-0000{n}");
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '2026-01-26T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', 700, 'Joint Co', 'JNT');
+                 INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('{acc}', 0, {owner}), ('{acc}', 1, {});
+                 INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director,
+                        is_officer, is_ten_percent_owner, is_other, officer_title)
+                 VALUES ('{acc}', 0, 31, 'Joint Director', true, false, false, false, NULL),
+                        ('{acc}', 1, 32, 'Joint Cfo', false, true, false, false, 'Chief Financial Officer');
+                 INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect)
+                 VALUES ({n}0, '{acc}', 0, 700, {owner}, false, '2026-01-25', '2026-01-26T15:00:00Z', 'P',
+                         300000, 10, 'A', 900000, 'D');",
+                if owner == 31 { 32 } else { 31 }
+            ))
+            .unwrap();
+    }
+    // Market check: issuer 800's verified series closes at $10; $20 M at $100 a share is far from it,
+    // $20 M at $11 (issuer 900, close $10) is not. A mismatched series (issuer 950) is used only from $100 M.
+    s.client
+        .batch_execute(
+            "INSERT INTO price_daily (symbol, day, close, n) VALUES
+                 ('m800.us', '2026-01-26', 10, 1), ('m900.us', '2026-01-26', 10, 1), ('m950.us', '2026-01-26', 10, 1);
+             INSERT INTO issuer_price_series (issuer_cik, symbol, compared, median_gap, status) VALUES
+                 (800, 'm800.us', 5, 0.01, 'ok'), (900, 'm900.us', 5, 0.01, 'ok'), (950, 'm950.us', 5, 0.9, 'mismatch');",
+        )
+        .unwrap();
+    for (n, issuer, owner, shares, price) in [
+        (30, 800, 51, 200_000, 100),
+        (31, 900, 52, 1_818_000, 11),
+        (32, 950, 53, 199_000, 100),
+        (33, 950, 54, 2_000_000, 100),
+    ] {
+        let acc = format!("0000000002-26-0000{n}");
+        s.client
+            .batch_execute(&format!(
+                "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256)
+                 VALUES ('{acc}', '4', 1, '2026-01-27T15:00:00Z', 'invented', 'x');
+                 INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+                 VALUES ('{acc}', {issuer}, 'Co {issuer}', 'C{issuer}');
+                 INSERT INTO filing_owner (accession, position, owner_cik) VALUES ('{acc}', 0, {owner});
+                 INSERT INTO insider_transaction (id, accession, row_in_filing, issuer_cik, owner_cik,
+                        is_derivative, transaction_date, known_at, code, shares, price_per_share,
+                        acquired_disposed, shares_after, direct_indirect)
+                 VALUES ({n}0, '{acc}', 0, {issuer}, {owner}, false, '2026-01-26', '2026-01-27T15:00:00Z', 'P',
+                         {shares}, {price}, 'A', {shares} * 2, 'D');"
+            ))
+            .unwrap();
+    }
+    let page = oe_store::insider_trades(
+        &mut s.client,
+        &InsiderTradeFilter {
+            since: Some("2026-01-01".into()),
+            limit: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reason = |owner: i64| {
+        page.rows
+            .iter()
+            .find(|t| t.owner_cik == owner)
+            .map(|t| t.suspect_reason.clone())
+            .unwrap()
+    };
+    assert_eq!(reason(24).as_deref(), Some("price_far_from_company"));
+    assert_eq!(reason(25), None);
+    assert_eq!(reason(26).as_deref(), Some("unverifiable_size"));
+    assert_eq!(
+        reason(27),
+        None,
+        "$20 M with fewer than 3 prices is not over $1 B"
+    );
+    assert_eq!(reason(21), None);
+    // Suspect rows keep their value but rank after every row with one.
+    assert_eq!(page.rows[0].owner_cik, 27);
+    assert!(page.rows[page.rows.len() - 2..].iter().all(|t| t.suspect));
+    let market = |owner: i64| {
+        page.rows
+            .iter()
+            .find(|t| t.owner_cik == owner)
+            .map(|t| t.suspect_reason.clone())
+            .unwrap()
+    };
+    assert_eq!(market(51).as_deref(), Some("price_far_from_market"));
+    assert_eq!(market(52), None);
+    assert_eq!(
+        market(53),
+        None,
+        "a mismatched series is not used under $100 M"
+    );
+    assert_eq!(market(54).as_deref(), Some("price_far_from_market"));
+    // The joint trade is one row with both owners; any owner's role matches the filter.
+    let joint: Vec<_> = page.rows.iter().filter(|t| t.issuer_cik == 700).collect();
+    assert_eq!(joint.len(), 1, "{joint:?}");
+    assert_eq!(joint[0].accession, "0000000002-26-000020");
+    assert_eq!(
+        joint[0].owners.iter().map(|o| o.cik).collect::<Vec<_>>(),
+        vec![31, 32]
+    );
+    assert_eq!(joint[0].owners[1].name, "Joint Cfo");
+    assert_eq!(joint[0].shares, 300_000.0);
+    let cfo = oe_store::insider_trades(
+        &mut s.client,
+        &InsiderTradeFilter {
+            since: Some("2026-01-01".into()),
+            roles: vec![oe_store::RoleGroup::Cfo],
+            limit: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(cfo.rows.len(), 1);
+    assert_eq!(cfo.rows[0].issuer_cik, 700);
+    let big = oe_store::insider_trades(
+        &mut s.client,
+        &InsiderTradeFilter {
+            since: Some("2026-01-01".into()),
+            min_value: Some(1e7),
+            limit: 50,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let owners: Vec<_> = big.rows.iter().map(|t| t.owner_cik).collect();
+    assert_eq!(
+        owners,
+        vec![27, 52, 53, 25],
+        "suspect rows pass no dollar filter"
+    );
+    s.finish();
+}
+
+/// The company page's context reads only what is stored for that company:
+/// same-SIC peers (not itself, not another code), first-filed financials,
+/// the status badge, 8-K items of the last three years with plain names, and
+/// the company-level lists with their totals.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn company_context_collects_industry_financials_status_and_lists() {
+    let mut s = Scratch::new("company_context");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO issuer_sic (cik, sic, sic_description, fetched_on) VALUES
+            (500, '3571', 'Electronic Computers', current_date),
+            (501, '3571', 'Electronic Computers', current_date),
+            (502, '3571', 'Electronic Computers', current_date),
+            (503, '2834', 'Pharmaceutical Preparations', current_date);
+         INSERT INTO issuer_directory (cik, name, ticker, source) VALUES
+            (500, 'Main Corp', 'MAIN', 'sec_list'), (501, 'Peer One', 'PONE', 'sec_list'),
+            (502, 'Peer Two', NULL, 'sec_list'), (503, 'Other Industry', 'OTHR', 'sec_list');
+         INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession) VALUES
+            (501, '2026-06-30', 5000, '2026-07-30', 'dei:EntityCommonStockSharesOutstanding', '0000000501-26-000001'),
+            (502, '2026-06-30', 9000, '2026-07-30', 'dei:EntityCommonStockSharesOutstanding', '0000000502-26-000001'),
+            (500, '2026-06-30', 100, '2026-07-30', 'dei:EntityCommonStockSharesOutstanding', '0000000500-26-000001');
+         INSERT INTO financial_fact (cik, concept, period_start, period_end, filed, value, accession) VALUES
+            (500, 'NetIncomeLoss', current_date - 800, current_date - 435, current_date - 400, 2000, '0000000500-25-000001'),
+            (500, 'Revenues', current_date - 800, current_date - 435, current_date - 400, 9000, '0000000500-25-000001'),
+            (500, 'Assets', '', current_date - 435, current_date - 400, 50000, '0000000500-25-000001'),
+            (500, 'Assets', '', current_date - 70, current_date - 40, 60000, '0000000500-26-000002');
+         INSERT INTO delisting (issuer_cik, known_on, form, accession, item) VALUES
+            (500, current_date - 900, '25', '0000000500-23-000009', ''),
+            (500, current_date - 900, '8-K', '0000000500-23-000010', '3.01');
+         INSERT INTO issuer_filing_item (issuer_cik, known_on, form, accession, item) VALUES
+            (500, current_date - 10, '8-K', '0000000500-26-000011', '2.02'),
+            (500, current_date - 10, '8-K', '0000000500-26-000011', '9.01'),
+            (500, current_date - 20, '8-K/A', '0000000500-26-000010', '5.02'),
+            (500, current_date - 30, 'NT 10-Q', '0000000500-26-000009', ''),
+            (500, current_date - 1500, '8-K', '0000000500-21-000001', '1.01');
+         INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+            ('0000000900-26-000001', 'DFAN14A', 900, now() - interval '5 days', 'u', 'x'),
+            ('0000000800-26-000001', '144', 800, now() - interval '4 days', 'u', 'x'),
+            ('0000000500-26-000003', '10-Q', 500, now() - interval '3 days', 'u', 'x');
+         INSERT INTO contest_filing (accession, form, subject_cik, subject_name)
+            VALUES ('0000000900-26-000001', 'DFAN14A', 500, 'Main Corp');
+         INSERT INTO contest_filer (accession, position, cik, name)
+            VALUES ('0000000900-26-000001', 0, 900, 'Activist LP');
+         INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships,
+                                     notice_date, plan_adoption_dates)
+            VALUES ('0000000800-26-000001', 500, 'Main Corp', 'Jane Seller', '{Officer}', current_date - 4, '{}');
+         INSERT INTO form144_security (accession, position, class_title, units, aggregate_market_value) VALUES
+            ('0000000800-26-000001', 0, 'Common', 100, 5000), ('0000000800-26-000001', 1, 'Preferred', 10, 700);
+         INSERT INTO trading_arrangement (accession, position, registrant_cik, report_type, period_end, person,
+                                          title, rule_10b5_1_adopted, rule_10b5_1_terminated, non_rule_adopted,
+                                          non_rule_terminated, adoption_date)
+            VALUES ('0000000500-26-000003', 0, 500, '10-Q', current_date - 40, 'Jane Seller', 'CEO',
+                    true, false, false, false, current_date - 60);",
+    )
+    .unwrap();
+
+    let x = oe_store::company_context(c, 500).unwrap();
+    let ind = x.industry.as_ref().unwrap();
+    assert_eq!((ind.sic.as_str(), ind.division.as_str()), ("3571", "D"));
+    // Peers: the other two with the same code, the bigger share count first
+    // (no 13F data loaded); never itself or the other code.
+    assert_eq!(x.peers_basis, "shares");
+    assert_eq!(x.peers_total, 2);
+    let peer_ciks: Vec<i64> = x.peers.iter().map(|p| p.cik).collect();
+    assert_eq!(peer_ciks, vec![502, 501]);
+
+    let net = x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "net_income")
+        .unwrap();
+    assert_eq!(net.annual.as_ref().unwrap().value, 2000.0);
+    let rev = x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "revenue")
+        .unwrap();
+    assert_eq!(rev.latest.as_ref().unwrap().concept, "Revenues");
+    let assets = x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "total_assets")
+        .unwrap();
+    assert_eq!(assets.latest.as_ref().unwrap().value, 60000.0);
+    assert_eq!(assets.annual.as_ref().unwrap().value, 50000.0);
+    assert!(x
+        .financials
+        .metrics
+        .iter()
+        .find(|m| m.key == "cash")
+        .unwrap()
+        .latest
+        .is_none());
+    assert_eq!(
+        x.financials.shares_outstanding.as_ref().unwrap().shares,
+        100.0
+    );
+
+    // Status: both rows, but a badge only if the company went quiet. It filed
+    // 8-Ks long after the Form 25, so there is none.
+    assert_eq!(x.status.len(), 2);
+    assert!(x.badge.is_none());
+
+    // 8-K: two filings in three years (the 2021 one and the late-filing
+    // notice are out), items named in plain words.
+    assert_eq!(x.eight_k_total, 2);
+    assert_eq!(x.eight_k[0].form, "8-K");
+    assert_eq!(x.eight_k[0].items.len(), 2);
+    assert_eq!(x.eight_k[0].items[0].name, "Reported results (earnings)");
+    assert_eq!(x.eight_k[1].form, "8-K/A");
+
+    assert_eq!(
+        (x.contests_total, x.contests[0].filers.clone()),
+        (1, vec!["Activist LP".to_string()])
+    );
+    assert_eq!((x.form144_total, x.form144[0].classes.len()), (1, 2));
+    assert_eq!(x.form144[0].classes[1].class_title, "Preferred");
+    assert_eq!(
+        (x.plans_total, x.plans[0].rule_10b5_1, x.plans[0].adopted),
+        (1, true, true)
+    );
+
+    // A company with nothing stored: empty lists, no error.
+    let none = oe_store::company_context(c, 999).unwrap();
+    assert!(none.industry.is_none() && none.eight_k.is_empty() && none.plans_total == 0);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn form_d_loads_once_supersedes_by_file_number_and_links_exact_names_only() {
+    let mut s = Scratch::new("formd");
+    migrate(&mut s.client).unwrap();
+    load_batch(&mut s.client, &real_fixtures()).unwrap();
+    // A real insider of a real fixture issuer: the Form D names them as officer.
+    let row = s
+        .client
+        .query_one(
+            "SELECT o.issuer_cik, r.owner_name FROM filing_owner_role r
+             JOIN ownership_filing o USING (accession)
+             WHERE r.owner_name ~ '^[A-Za-z]+ [A-Za-z]+$' ORDER BY r.accession LIMIT 1",
+            &[],
+        )
+        .unwrap();
+    let (cik, owner): (i64, String) = (row.get(0), row.get(1));
+    let (last, first) = owner.split_once(' ').unwrap();
+    let person = format!("{first} {last}");
+
+    let sub = "ACCESSIONNUMBER\tFILE_NUM\tFILING_DATE\tSUBMISSIONTYPE\tTESTORLIVE\n\
+        0000000001-26-000001\t021-900001\t01-SEP-2026\tD\tLIVE\n\
+        0000000002-26-000002\t021-900001\t01-OCT-2026\tD/A\tLIVE\n\
+        0000000003-26-000003\t021-900002\t05-OCT-2026\tD\tLIVE\n";
+    let issuer = |acc: &str| {
+        format!(
+            "{acc}\tYES\t101\t{cik:010}\tPrivate Raise Co\t1 Hidden St\tTown\tNY\t10001\t555-0100\tDELAWARE\tCorporation\t\t2020\n"
+        )
+    };
+    let issuers = format!(
+        "ACCESSIONNUMBER\tIS_PRIMARYISSUER_FLAG\tISSUER_SEQ_KEY\tCIK\tENTITYNAME\tSTREET1\tCITY\tSTATEORCOUNTRY\tZIPCODE\tISSUERPHONENUMBER\tJURISDICTIONOFINC\tENTITYTYPE\tENTITYTYPEOTHERDESC\tYEAROFINC_VALUE_ENTERED\n{}{}{}",
+        issuer("0000000001-26-000001"),
+        issuer("0000000002-26-000002"),
+        issuer("0000000003-26-000003")
+    );
+    let offering = "ACCESSIONNUMBER\tINDUSTRYGROUPTYPE\tFEDERALEXEMPTIONS_ITEMS_LIST\tISAMENDMENT\tPREVIOUSACCESSIONNUMBER\tSALE_DATE\tYETTOOCCUR\tMORETHANONEYEAR\tMINIMUMINVESTMENTACCEPTED\tTOTALOFFERINGAMOUNT\tTOTALAMOUNTSOLD\tTOTALREMAINING\tTOTALNUMBERALREADYINVESTED\n\
+        0000000001-26-000001\tOther\t06b\tfalse\t\t2026-08-15\tfalse\ttrue\t10000\t5000000\t1000000\t4000000\t5\n\
+        0000000002-26-000002\tOther\t06b\ttrue\t0000000001-26-000001\t2026-08-15\tfalse\ttrue\t10000\t5000000\t3000000\t2000000\t9\n\
+        0000000003-26-000003\tOther\t06c\tfalse\t\t2026-10-01\tfalse\tfalse\t0\tIndefinite\t100\tIndefinite\t1\n";
+    let persons = format!(
+        "ACCESSIONNUMBER\tRELATEDPERSON_SEQ_KEY\tFIRSTNAME\tMIDDLENAME\tLASTNAME\tSTREET1\tCITY\tZIPCODE\tRELATIONSHIP_1\tRELATIONSHIP_2\tRELATIONSHIP_3\tRELATIONSHIPCLARIFICATION\n\
+        0000000001-26-000001\t101\t{first}\t\t{last}\t9 Home Rd\tTown\t10001\tExecutive Officer\t\t\t\n\
+        0000000001-26-000001\t102\tNobody\t\tKnown\t9 Home Rd\tTown\t10001\tPromoter\t\t\t\n\
+        0000000002-26-000002\t101\t{first}\t\t{last}\t9 Home Rd\tTown\t10001\tExecutive Officer\tDirector\t\tChair\n\
+        0000000003-26-000003\t101\t{first}\t\t{last}\t9 Home Rd\tTown\t10001\tDirector\t\t\t\n"
+    );
+    let read = oe_bulk::form_d::read_tables(sub, &issuers, offering, &persons).unwrap();
+    assert_eq!(read.filings.len(), 3);
+    let one = oe_store::load_form_d_data_set(&mut s.client, "2026q3", "file:x", &read).unwrap();
+    assert_eq!(
+        (one.filings, one.related_persons, one.already_loaded),
+        (3, 4, 0)
+    );
+    // The same data set again writes nothing.
+    let two = oe_store::load_form_d_data_set(&mut s.client, "2026q3", "file:x", &read).unwrap();
+    assert_eq!(
+        (two.filings, two.related_persons, two.already_loaded),
+        (0, 0, 3)
+    );
+    let n: i64 = s
+        .client
+        .query_one("SELECT count(*) FROM form_d_filing", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(n, 3);
+    let logged: i32 = s
+        .client
+        .query_one(
+            "SELECT filings FROM form_d_data_set WHERE name = '2026q3'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(logged, 3, "a repeat load does not inflate the log");
+
+    // Append-only; and no address, phone or street column anywhere.
+    assert!(s
+        .client
+        .batch_execute("UPDATE form_d_filing SET issuer_name = 'x'")
+        .is_err());
+    assert!(s
+        .client
+        .batch_execute("DELETE FROM form_d_related_person")
+        .is_err());
+    let bad: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name LIKE 'form_d_%'
+               AND column_name ~ '(street|city|zip|address|phone|state|signature|recipient)'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(bad, 0);
+
+    // The offering as last stated: the amendment replaces the Form D, which
+    // stays in the table and in the statement count; as of before the
+    // amendment the first statement stands.
+    let now = oe_store::company_private_raises(&mut s.client, cik, None).unwrap();
+    assert_eq!(now.offerings_total, 2);
+    let amended = now
+        .offerings
+        .iter()
+        .find(|o| o.file_number.as_deref() == Some("021-900001"))
+        .unwrap();
+    assert_eq!(
+        (
+            amended.accession.as_str(),
+            amended.statements,
+            amended.amount_sold,
+            amended.investors
+        ),
+        ("0000000002-26-000002", 2, Some(3_000_000.0), Some(9))
+    );
+    assert_eq!(amended.first_filed_on, "2026-09-01");
+    let indefinite = now
+        .offerings
+        .iter()
+        .find(|o| o.total_offering_indefinite)
+        .unwrap();
+    assert_eq!(indefinite.total_offering, None);
+    assert_eq!(now.years.len(), 1);
+    assert_eq!(
+        (
+            now.years[0].year,
+            now.years[0].offerings,
+            now.years[0].amount_sold,
+            now.years[0].amount_offered
+        ),
+        (2026, 2, 3_000_100.0, 5_000_000.0)
+    );
+    let before = oe_store::company_private_raises(&mut s.client, cik, Some("2026-09-15")).unwrap();
+    assert_eq!(before.offerings_total, 1);
+    assert_eq!(before.offerings[0].amount_sold, Some(1_000_000.0));
+    assert_eq!(before.offerings[0].statements, 1);
+    let empty = oe_store::company_private_raises(&mut s.client, cik, Some("2026-08-01")).unwrap();
+    assert_eq!(empty.offerings_total, 0);
+
+    // The registry ties the exact name at that issuer to the insider, and only
+    // that name.
+    oe_store::build_people_index(&mut s.client, &Default::default()).unwrap();
+    oe_store::build_registry(&mut s.client, &[]).unwrap();
+    let linked: Vec<(String, String, String)> = s
+        .client
+        .query(
+            "SELECT i.identity_key, l.rule_id, l.tier::text FROM identity i
+             JOIN investor_link l USING (identity_key) WHERE i.identity_key LIKE 'fd:%'",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .collect();
+    assert_eq!(linked.len(), 1, "{linked:?}");
+    assert_eq!(linked[0].1, "registry.form_d_related@1");
+    assert_eq!(linked[0].2, "B");
+    assert!(linked[0].0.starts_with(&format!("fd:{cik}:")));
+    let now = oe_store::company_private_raises(&mut s.client, cik, None).unwrap();
+    let who = &amended_related(&now, "021-900001");
+    assert!(who
+        .iter()
+        .any(|r| r.investor_id.is_some() && r.name == person));
+    assert!(who
+        .iter()
+        .all(|r| r.name == person || r.investor_id.is_none()));
+    let roles = oe_store::investor_form_d(
+        &mut s.client,
+        &format!("cik:{}", {
+            let id = who.iter().find_map(|r| r.investor_id.clone()).unwrap();
+            id.strip_prefix("inv:cik:").unwrap().to_string()
+        }),
+    )
+    .unwrap();
+    assert_eq!(roles.total, 2, "one row per offering, not per amendment");
+    assert!(roles
+        .roles
+        .iter()
+        .all(|r| r.issuer_cik == cik && r.url.contains("/Archives/edgar/data/")));
+    assert_eq!(roles.roles[0].accession, "0000000003-26-000003");
+    assert_eq!(roles.roles[1].accession, "0000000002-26-000002");
+    assert_eq!(
+        roles.roles[1].relationships,
+        ["Executive Officer", "Director"]
+    );
+    // An unknown investor: nothing, no error.
+    let none = oe_store::investor_form_d(&mut s.client, "cik:1").unwrap();
+    assert_eq!(none.total, 0);
+    s.finish();
+}
+
+fn amended_related(
+    p: &oe_store::PrivateRaises,
+    file_number: &str,
+) -> Vec<oe_store::RelatedPersonOut> {
+    p.offerings
+        .iter()
+        .find(|o| o.file_number.as_deref() == Some(file_number))
+        .unwrap()
+        .related
+        .clone()
+}
+
+/// The network page: every kind of edge from invented rows, the windows, the
+/// caps, the board interlocks, and the rule that a name the registry did not
+/// accept (no identity) never becomes an edge.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn network_edges_windows_caps_and_interlocks() {
+    use oe_store::{Center, Limits};
+    let mut s = Scratch::new("network");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+           ('r-ann-alpha', '4', 10, '2026-06-01T12:00:00-04:00', 'u', 'a1'),
+           ('r-ann-beta', '4', 10, '2026-07-01T12:00:00-04:00', 'u', 'a2'),
+           ('r-ann-gamma', '4', 10, '2022-01-01T12:00:00-05:00', 'u', 'a3'),
+           ('r-bob-beta', '4', 40, '2026-05-01T12:00:00-04:00', 'u', 'a4'),
+           ('r-bob-alpha', '4', 40, '2026-05-02T12:00:00-04:00', 'u', 'a5'),
+           ('r-carol-alpha', '4', 50, '2025-01-01T12:00:00-05:00', 'u', 'a6'),
+           ('r-nobody-alpha', '4', 60, '2026-05-02T12:00:00-04:00', 'u', 'a7'),
+           ('g-big', 'SCHEDULE 13D', 20, '2026-03-01T12:00:00-05:00', 'u', 'b1'),
+           ('g-child', 'SCHEDULE 13G/A', 30, '2026-03-02T12:00:00-05:00', 'u', 'b2'),
+           ('d-alpha', 'D', 500, '2026-01-10T12:00:00-05:00', 'u', 'b3');
+         INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker) VALUES
+           ('r-ann-alpha', 500, 'Alpha Corp', 'ALPH'), ('r-ann-beta', 600, 'Beta Corp', 'BETA'),
+           ('r-ann-gamma', 700, 'Gamma Corp', 'GAMA'), ('r-bob-beta', 600, 'Beta Corp', 'BETA'),
+           ('r-bob-alpha', 500, 'Alpha Corp', 'ALPH'), ('r-carol-alpha', 500, 'Alpha Corp', 'ALPH'),
+           ('r-nobody-alpha', 500, 'Alpha Corp', 'ALPH');
+         INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director, is_officer,
+                                        is_ten_percent_owner, is_other, officer_title) VALUES
+           ('r-ann-alpha', 0, 10, 'Person Ann', true, true, false, false, 'CEO'),
+           ('r-ann-beta', 0, 10, 'Person Ann', true, false, false, false, NULL),
+           ('r-ann-gamma', 0, 10, 'Person Ann', true, false, false, false, NULL),
+           ('r-bob-beta', 0, 40, 'Bob', true, false, false, false, NULL),
+           ('r-bob-alpha', 0, 40, 'Bob', false, false, true, false, NULL),
+           ('r-carol-alpha', 0, 50, 'Carol', true, false, false, false, NULL),
+           ('r-nobody-alpha', 0, 60, 'Nobody Known', true, false, false, false, NULL);
+         INSERT INTO issuer_directory (cik, name, ticker, source) VALUES
+           (500, 'Alpha Corp', 'ALPH', 'forms345'), (600, 'Beta Corp', 'BETA', 'forms345'),
+           (700, 'Gamma Corp', 'GAMA', 'forms345');
+         INSERT INTO investor (investor_id, anchor, kind, kind_by, display_name, filings, built_by) VALUES
+           ('inv:cik:10', 'cik:10', 'person', 'insider_default', 'Ann Person', 3, 't'),
+           ('inv:cik:40', 'cik:40', 'person', 'insider_default', 'Bob Builder', 2, 't'),
+           ('inv:cik:50', 'cik:50', 'person', 'insider_default', 'Carol Old', 1, 't'),
+           ('inv:cik:20', 'cik:20', 'organisation', '13f_manager', 'Big Fund', 1, 't'),
+           ('inv:cik:30', 'cik:30', 'organisation', '13f_manager', 'Child Fund', 1, 't'),
+           ('inv:bioguide:X1', 'bioguide:X1', 'person', 'official', 'Rep Smith', 1, 't');
+         INSERT INTO identity (identity_key, investor_id, kinds) VALUES
+           ('cik:10', 'inv:cik:10', 'cik'), ('cik:40', 'inv:cik:40', 'cik'), ('cik:50', 'inv:cik:50', 'cik'),
+           ('cik:20', 'inv:cik:20', 'cik'), ('cik:30', 'inv:cik:30', 'cik'),
+           ('bioguide:X1', 'inv:bioguide:X1', 'bioguide'),
+           ('fd:500:ANN PERSON', 'inv:cik:10', 'fd');
+         INSERT INTO investor_relationship (from_investor, to_investor, kind, rule_id, tier, evidence_accession, filings, first_on, last_on, parent) VALUES
+           ('inv:cik:20', 'inv:cik:30', 'reports_for', 'registry.f13_included_manager@1', 'B', 'g-big', 3, '2025-01-01', '2026-03-01', 'inv:cik:20'),
+           ('inv:cik:20', 'inv:cik:30', 'reports_for', 'registry.f13_notice@1', 'B', 'g-child', 2, '2025-01-01', '2026-03-02', 'inv:cik:30'),
+           ('inv:cik:10', 'inv:cik:40', 'joint_filer', 'registry.joint_filer@1', 'B', 'r-bob-beta', 1, '2026-05-01', '2026-05-01', NULL);
+         INSERT INTO f13_period (period, managers, positions, value_usd) VALUES ('2026-09-30', 1, 2, 1e10);
+         INSERT INTO f13_position (filer_cik, period, security_key, issuer_cik, issuer_name, class_title, put_call,
+                                   share_type, shares, value_usd, filed_on, accession) VALUES
+           (20, '2026-09-30', 'k1', 500, 'ALPHA CORP', 'COM', NULL, 'SH', 100000, 5e9, '2026-11-10', 'f13-big'),
+           (20, '2026-09-30', 'k2', 600, 'BETA CORP', 'COM', NULL, 'SH', 10, 1e5, '2026-11-10', 'f13-big'),
+           (20, '2026-09-30', 'k3', 600, 'BETA CORP', 'COM', 'Call', 'SH', 99999999, 9e9, '2026-11-10', 'f13-big');
+         INSERT INTO issuer_shares (issuer_cik, period, shares, as_of, concept, accession) VALUES
+           (500, '2026-09-30', 1000000, '2026-09-30', 'dei:x', 'x');
+         INSERT INTO schedule13_filing (accession, submission_type, schedule, issuer_cik, issuer_name, class_title, rules) VALUES
+           ('g-big', 'SCHEDULE 13D', 'D', 500, 'Alpha Corp', 'COM', '{}'),
+           ('g-child', 'SCHEDULE 13G/A', 'G', 500, 'Alpha Corp', 'COM', '{}');
+         INSERT INTO schedule13_person (accession, position, name, cik, percent_of_class) VALUES
+           ('g-big', 0, 'Big Fund', 20, 6.0), ('g-child', 0, 'Child Fund', 30, 3.0);
+         INSERT INTO form_d_data_set (name, url, filings, related_persons, test_filings, bad_filings)
+           VALUES ('t', 'u', 1, 2, 0, 0);
+         INSERT INTO form_d_filing (accession, filed_on, submission_type, issuer_cik, issuer_name, data_set) VALUES
+           ('d-alpha', '2026-01-10', 'D', 500, 'Alpha Corp', 't');
+         INSERT INTO form_d_related_person (accession, seq, name, relationships) VALUES
+           ('d-alpha', 1, 'Ann Person', ARRAY['Executive Officer']),
+           ('d-alpha', 2, 'Unknown Person', ARRAY['Director']);
+         INSERT INTO official (bioguide_id, first_name, last_name) VALUES ('X1', 'Rep', 'Smith');
+         INSERT INTO house_report (doc_id, year, filing_type, prefix, last_name, first_name, suffix, state_district, scanned, source_url)
+           VALUES ('20000001', 2026, 'P', '', 'Smith', 'Rep', '', 'TX01', false, 'https://disclosures-clerk.house.gov/x.pdf');
+         INSERT INTO house_report_link (doc_id, bioguide_id, basis) VALUES ('20000001', 'X1', 'test');
+         INSERT INTO house_transaction (doc_id, line_no, owner, asset, ticker, tx_type, tx_date, amount, issuer_cik) VALUES
+           ('20000001', 1, NULL, 'Alpha Corp', 'ALPH', 'P', '2026-04-01', '$1,001 - $15,000', 500),
+           ('20000001', 2, 'SP', 'Alpha Corp', 'ALPH', 'S', '2026-05-01', '$1,001 - $15,000', 500);",
+    )
+    .unwrap();
+    let day = "2026-12-20";
+    let lim = Limits::for_depth(1);
+    let kinds = |n: &oe_store::Network| -> Vec<(String, String, String)> {
+        let mut v: Vec<_> = n
+            .edges
+            .iter()
+            .map(|e| (e.from.clone(), e.to.clone(), e.kind.clone()))
+            .collect();
+        v.sort();
+        v
+    };
+
+    // A person: officer and Form D at Alpha, director at Beta; Gamma (2022) only all-time.
+    let ann = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        1,
+        false,
+        day,
+        &lim,
+    )
+    .unwrap()
+    .unwrap();
+    let k = kinds(&ann);
+    assert!(
+        k.contains(&("inv:cik:10".into(), "co:500".into(), "officer".into())),
+        "{k:?}"
+    );
+    assert!(k.contains(&(
+        "inv:cik:10".into(),
+        "co:500".into(),
+        "form_d_related".into()
+    )));
+    assert!(k.contains(&("inv:cik:10".into(), "co:600".into(), "director".into())));
+    assert!(k.contains(&(
+        "inv:cik:10".into(),
+        "inv:cik:40".into(),
+        "relationship:joint_filer".into()
+    )));
+    assert!(
+        !k.iter().any(|e| e.1 == "co:700"),
+        "outside the 3-year window"
+    );
+    let officer = ann.edges.iter().find(|e| e.kind == "officer").unwrap();
+    assert_eq!(officer.label, "CEO, Director");
+    assert_eq!(officer.accession.as_deref(), Some("r-ann-alpha"));
+    assert!(officer
+        .url
+        .as_deref()
+        .unwrap()
+        .contains("/Archives/edgar/data/10/"));
+    assert!(officer.why.contains("Form 4"));
+    let all = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        1,
+        true,
+        day,
+        &lim,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        kinds(&all).iter().any(|e| e.1 == "co:700"),
+        "all_time lifts the window"
+    );
+    // Depth 1 does not expand neighbours; the centre is expanded.
+    assert_eq!(ann.nodes[0].id, "inv:cik:10");
+    assert_eq!(ann.nodes[0].more, Some(0));
+    assert!(ann
+        .nodes
+        .iter()
+        .filter(|n| n.depth == 1)
+        .all(|n| n.more.is_none()));
+
+    // A company: every kind of edge, exits left out, unmatched names left out.
+    let alpha = oe_store::neighbourhood(c, &Center::Company(500), 1, false, day, &lim)
+        .unwrap()
+        .unwrap();
+    let k = kinds(&alpha);
+    for want in [
+        ("inv:cik:10", "co:500", "officer"),
+        ("inv:cik:40", "co:500", "ten_percent"),
+        ("inv:cik:20", "co:500", "holds_13f"),
+        ("inv:cik:20", "co:500", "holds_13dg"),
+        ("inv:bioguide:X1", "co:500", "congress_trade"),
+        ("inv:cik:10", "co:500", "form_d_related"),
+        ("inv:cik:50", "co:500", "director"),
+    ] {
+        assert!(
+            k.contains(&(want.0.into(), want.1.into(), want.2.into())),
+            "missing {want:?} in {k:?}"
+        );
+    }
+    assert!(
+        !k.iter().any(|e| e.0 == "inv:cik:30"),
+        "a 3% filing is an exit"
+    );
+    assert_eq!(
+        alpha.nodes.iter().filter(|n| n.kind == "company").count(),
+        1
+    );
+    assert!(
+        alpha
+            .nodes
+            .iter()
+            .all(|n| !n.label.contains("Nobody") && !n.label.contains("Unknown")),
+        "people without a registry identity are never nodes"
+    );
+    let f13 = alpha.edges.iter().find(|e| e.kind == "holds_13f").unwrap();
+    assert!(
+        f13.label.contains("$5.0B") && f13.label.contains("10% of shares"),
+        "{}",
+        f13.label
+    );
+    assert!(f13.label.contains("2026-09"));
+    let cong = alpha
+        .edges
+        .iter()
+        .find(|e| e.kind == "congress_trade")
+        .unwrap();
+    assert!(
+        cong.label.starts_with("2 trades (1 buy, 1 sale)"),
+        "{}",
+        cong.label
+    );
+    assert!(cong.why.contains("1 of them by a spouse"));
+    assert_eq!(
+        cong.url.as_deref(),
+        Some("https://disclosures-clerk.house.gov/x.pdf")
+    );
+    // Roles older than 18 months stay but weigh half.
+    let carol = alpha.edges.iter().find(|e| e.from == "inv:cik:50").unwrap();
+    let ann_e = alpha.edges.iter().find(|e| e.kind == "officer").unwrap();
+    assert!(carol.weight < ann_e.weight / 1.5 && carol.why.contains("may have ended"));
+    let all = oe_store::neighbourhood(c, &Center::Company(500), 1, true, day, &lim)
+        .unwrap()
+        .unwrap();
+    let exit = all
+        .edges
+        .iter()
+        .find(|e| e.from == "inv:cik:30")
+        .expect("exit kept all-time");
+    assert!(exit.label.starts_with("exited"), "{}", exit.label);
+
+    // Relationships: contradicting parents are drawn as a family, not directed.
+    let big = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:20".into()),
+        1,
+        false,
+        day,
+        &lim,
+    )
+    .unwrap()
+    .unwrap();
+    let fam = big
+        .edges
+        .iter()
+        .find(|e| e.kind == "relationship:reports_for")
+        .unwrap();
+    assert_eq!(fam.label, "13F family");
+    assert!(fam.why.contains("do not agree"));
+    assert!(fam.url.is_some(), "evidence url from the filing table");
+
+    // Caps: two neighbours kept, the rest counted.
+    let tiny = Limits {
+        center: 2,
+        hop: 1,
+        max_nodes: 120,
+    };
+    let capped = oe_store::neighbourhood(c, &Center::Company(500), 1, false, day, &tiny)
+        .unwrap()
+        .unwrap();
+    assert_eq!(capped.edges.len(), 2);
+    assert!(capped.nodes[0].more.unwrap() >= alpha.edges.len() - 2);
+    assert_eq!(capped.truncated, capped.nodes[0].more.unwrap());
+
+    // Depth 2: from Ann through Beta to Bob; the node limit stops the second hop.
+    let two = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        2,
+        false,
+        day,
+        &Limits::for_depth(2),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(two
+        .nodes
+        .iter()
+        .any(|n| n.id == "inv:cik:40" && n.depth == 1));
+    assert!(
+        two.nodes
+            .iter()
+            .any(|n| n.id == "inv:cik:20" && n.depth == 2),
+        "Big Fund holds Alpha"
+    );
+    let few = Limits {
+        center: 25,
+        hop: 15,
+        max_nodes: 4,
+    };
+    let limited = oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:10".into()),
+        2,
+        false,
+        day,
+        &few,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(limited.node_limit_hit);
+    assert_eq!(
+        limited.nodes.len(),
+        4.max(limited.nodes.iter().filter(|n| n.depth < 2).count())
+    );
+
+    // Unknown centres.
+    assert!(
+        oe_store::neighbourhood(c, &Center::Company(9), 1, false, day, &lim)
+            .unwrap()
+            .is_none()
+    );
+    assert!(oe_store::neighbourhood(
+        c,
+        &Center::Investor("inv:cik:999".into()),
+        1,
+        false,
+        day,
+        &lim
+    )
+    .unwrap()
+    .is_none());
+    assert!(
+        oe_store::neighbourhood(c, &Center::Company(500), 1, false, "2026-12-2'", &lim).is_err()
+    );
+
+    // Board interlocks: Ann sits at Alpha and Beta; Bob is a 10% owner at Alpha only;
+    // Carol's last role report is over 18 months old.
+    let il = oe_store::board_interlocks(c, 500, day).unwrap().unwrap();
+    assert_eq!(
+        il.board_people, 1,
+        "only Ann is a current director or officer of Alpha"
+    );
+    assert_eq!(il.interlocks.len(), 1);
+    assert_eq!(il.interlocks[0].cik, 600);
+    assert_eq!(il.interlocks[0].people[0].name, "Ann Person");
+    assert_eq!(il.interlocks[0].people[0].role_here, "CEO, Director");
+    assert_eq!(il.interlocks[0].people[0].role_there, "Director");
+    let beta = oe_store::board_interlocks(c, 600, day).unwrap().unwrap();
+    assert_eq!(beta.board_people, 2);
+    assert_eq!(beta.interlocks.len(), 1, "Bob is no director of Alpha");
+    assert!(oe_store::board_interlocks(c, 9, day).unwrap().is_none());
+    let leaders = oe_store::interlock_leaders(c, 10, day).unwrap();
+    assert_eq!(leaders.multi_board_people, 1);
+    assert_eq!(leaders.people[0].name, "Ann Person");
+    assert_eq!(leaders.people[0].companies_total, 2);
+    assert_eq!(leaders.companies.len(), 2);
+    assert!(leaders
+        .companies
+        .iter()
+        .all(|c| c.connected == 1 && c.shared_people == 1));
+    s.finish();
+}
+
+/// The House rankings: a repeat in another report counts once (lines within
+/// one report stay), whose account, committees of the latest snapshot only,
+/// rows with no company left out and counted, open top bands, the ticker
+/// list's company accepted or rejected by name, sectors that add up to the
+/// companies, and a trade dated after its report left out.
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn house_rankings_count_repeats_once_and_use_the_latest_committee_snapshot() {
+    use oe_store::{RankOrder, RankSide, RankingFilter};
+    let mut s = Scratch::new("houserank");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO official (bioguide_id, first_name, last_name, official_full) VALUES
+           ('Z1', 'Zed', 'One', 'Zed One'), ('Z2', 'Zoe', 'Two', 'Zoe Two');
+         INSERT INTO committee (committee_id, parent_id, chamber, name) VALUES
+           ('HSAG', NULL, 'house', 'House Committee on Agriculture'),
+           ('HSAG03', 'HSAG', 'house', 'Nutrition'),
+           ('HSFA', NULL, 'house', 'House Committee on Foreign Affairs'),
+           ('SSAG', NULL, 'senate', 'Senate Committee on Agriculture');
+         INSERT INTO committee_membership (taken_on, committee_id, bioguide_id, rank, title, side) VALUES
+           ('2026-01-01', 'HSFA', 'Z1', 1, NULL, 'majority'),
+           ('2026-11-24', 'HSAG', 'Z1', 1, 'Chair', 'majority'),
+           ('2026-11-24', 'HSAG03', 'Z1', 2, NULL, 'majority'),
+           ('2026-11-24', 'HSFA', 'Z2', 3, NULL, 'minority');
+         INSERT INTO house_report (doc_id, year, filing_type, prefix, last_name, first_name, suffix, state_district, filed_on, scanned, source_url) VALUES
+           ('20000001', 2026, 'P', '', 'One', 'Zed', '', 'ZZ01', '2026-06-30', false, 'https://disclosures-clerk.house.gov/1.pdf'),
+           ('20000002', 2026, 'P', '', 'One', 'Zed', '', 'ZZ01', '2026-07-30', false, 'https://disclosures-clerk.house.gov/2.pdf'),
+           ('20000003', 2026, 'P', '', 'Two', 'Zoe', '', 'ZZ02', '2026-06-30', false, 'https://disclosures-clerk.house.gov/3.pdf');
+         INSERT INTO house_report_link (doc_id, bioguide_id, basis) VALUES
+           ('20000001', 'Z1', 't'), ('20000002', 'Z1', 't'), ('20000003', 'Z2', 't');
+         INSERT INTO sec_company (cik, ticker, name) VALUES
+           (900, 'XOM', 'ExxonMobil Holdings Corp'), (901, 'MDT', 'Medtronic plc'),
+           (902, 'DUP', 'Dup One Inc'), (903, 'DUP', 'Dup Two Inc');
+         INSERT INTO issuer_sic (cik, sic, sic_description, fetched_on) VALUES
+           (100, '3571', 'Electronic computers', '2026-12-01'),
+           (200, '6021', 'National commercial banks', '2026-12-01');
+         INSERT INTO house_transaction (doc_id, line_no, owner, asset, ticker, tx_type, tx_date, amount, amount_min, amount_max, issuer_cik) VALUES
+           -- the same spouse purchase twice in report 1 and once more in report 2
+           ('20000001', 1, 'SP', 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-01', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000001', 2, 'SP', 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-01', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000002', 1, 'SP', 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-01', '$1,001 - $15,000', 1001, 15000, 100),
+           -- the list's company, name fits; a reused ticker, name does not; an ambiguous ticker
+           ('20000001', 3, NULL, 'Exxon Mobil Corporation (XOM) [ST]', 'XOM', 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           ('20000001', 4, NULL, 'Mid Day Mining Ltd (MDT) [ST]', 'MDT', 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           ('20000001', 5, NULL, 'Dup One Inc (DUP) [ST]', 'DUP', 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           -- no company, after its report, an exchange
+           ('20000001', 6, NULL, 'US Treasury Bond', NULL, 'P', '2026-05-02', '$1,001 - $15,000', 1001, 15000, NULL),
+           ('20000001', 7, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'S', '2026-07-15', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000001', 8, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'E', '2026-05-03', '$1,001 - $15,000', 1001, 15000, 100),
+           -- the other member: own account, a sale, and an open top band
+           ('20000003', 1, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'P', '2026-05-04', '$15,001 - $50,000', 15001, 50000, 100),
+           ('20000003', 2, NULL, 'Alpha Corp (ALPH) [ST]', 'ALPH', 'S', '2026-05-05', '$1,001 - $15,000', 1001, 15000, 100),
+           ('20000003', 3, NULL, 'Beta Bank (BETA) [ST]', 'BETA', 'P', '2026-05-06', 'Over $50,000,000', 50000001, NULL, 200);",
+    )
+    .unwrap();
+    let base = RankingFilter {
+        limit: 25,
+        ..Default::default()
+    };
+    let by_key = |r: &oe_store::Ranking, k: &str| r.companies.iter().find(|c| c.key == k).cloned();
+
+    let all = oe_store::house_ranking(c, &base).unwrap();
+    assert_eq!(all.committee_as_of.as_deref(), Some("2026-11-24"));
+    assert_eq!(all.repeats_merged, 1, "report 2 repeats a line of report 1");
+    assert_eq!(
+        (
+            all.left_out.no_company,
+            all.left_out.after_report,
+            all.left_out.exchanges,
+            all.left_out.not_linked
+        ),
+        (1, 1, 1, 0)
+    );
+    let alpha = by_key(&all, "cik:100").unwrap();
+    assert_eq!(
+        (alpha.buy.trades, alpha.buy.members),
+        (3, 2),
+        "two lines in one report stay; the repeat in report 2 adds none; plus Zoe's purchase"
+    );
+    assert_eq!(
+        (alpha.buy.low, alpha.buy.high, alpha.buy.open),
+        (2 * 1001 + 15001, 2 * 15000 + 50000, false)
+    );
+    assert_eq!(
+        (alpha.sale.trades, alpha.sale.members),
+        (1, 1),
+        "the sale dated after its report is out"
+    );
+    assert_eq!(alpha.sector, "D");
+    assert_eq!(alpha.name, "Alpha Corp");
+    assert_eq!(
+        alpha.sic_description.as_deref(),
+        Some("Electronic computers")
+    );
+    assert_eq!(alpha.top_buyers[0].bioguide, "Z1");
+
+    // The list's company is accepted when the name fits and rejected when it does not.
+    let xom = by_key(&all, "cik:900").expect("Exxon is found through the ticker list");
+    assert_eq!(xom.name, "ExxonMobil Holdings Corp");
+    assert!(
+        by_key(&all, "cik:901").is_none(),
+        "Medtronic's name is not in the asset text"
+    );
+    assert!(by_key(&all, "ticker:MDT").is_some_and(|m| m.cik.is_none()));
+    assert!(
+        by_key(&all, "ticker:DUP").is_some(),
+        "a ticker on two companies is not resolved"
+    );
+
+    // An open top band makes the total "at least".
+    let beta = by_key(&all, "cik:200").unwrap();
+    assert_eq!(
+        (beta.buy.low, beta.buy.high, beta.buy.open),
+        (50_000_001, 50_000_001, true)
+    );
+    assert_eq!(beta.sector, "H");
+
+    // Sector totals reconcile with the companies, including "no industry code".
+    let (sb, ss) = all
+        .sectors
+        .iter()
+        .fold((0, 0), |a, s| (a.0 + s.buy.trades, a.1 + s.sale.trades));
+    assert_eq!((sb, ss), (all.total_buys, all.total_sales));
+    assert!(all.sectors.iter().any(|s| s.letter == "?"));
+    let d_only = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            sector: Some("D".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(d_only.companies.len(), 1);
+    assert_eq!(
+        d_only.sectors.len(),
+        all.sectors.len(),
+        "sectors stay comparable"
+    );
+
+    // Whose account.
+    let spouse = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            owner: Some("spouse".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    let a = by_key(&spouse, "cik:100").unwrap();
+    assert_eq!((a.buy.trades, a.buy.members), (2, 1));
+    assert!(spouse.companies.iter().all(|c| c.key == "cik:100"));
+    let own = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            owner: Some("self".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(by_key(&own, "cik:100").unwrap().buy.trades, 1);
+
+    // Committees: the latest snapshot only. Zed sat on Foreign Affairs in January.
+    let ag = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            committee: Some("HSAG".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(by_key(&ag, "cik:100").unwrap().buy.members, 1);
+    assert!(
+        by_key(&ag, "cik:200").is_none(),
+        "Zoe is not on Agriculture"
+    );
+    let sub = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            committee: Some("HSAG03".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sub.counted, ag.counted,
+        "a subcommittee seats the same member"
+    );
+    let fa = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            committee: Some("HSFA".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    let fa_alpha = by_key(&fa, "cik:100").unwrap();
+    assert_eq!(
+        (fa_alpha.buy.trades, fa_alpha.buy.members),
+        (1, 1),
+        "only Zoe: Zed's January seat is not used"
+    );
+
+    // Dates, side and order.
+    let late = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            since: Some("2026-05-04".into()),
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        late.counted, 3,
+        "Zoe's three rows; Zed's later sale is dated after its report"
+    );
+    let sales = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            side: RankSide::Sale,
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(sales.companies_total, 1);
+    let value = oe_store::house_ranking(
+        c,
+        &RankingFilter {
+            order: RankOrder::Value,
+            ..base.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        value.companies[0].key, "cik:200",
+        "the largest lower end first"
+    );
+
+    // Trade list and member list take the same filters.
+    let mut trades = |g: fn(&mut oe_store::OfficialTradeFilter)| {
+        let mut f = oe_store::OfficialTradeFilter {
+            limit: 100,
+            ..Default::default()
+        };
+        g(&mut f);
+        oe_store::official_trades(c, &f).unwrap().0
+    };
+    assert_eq!(trades(|f| f.owner = Some("spouse".into())), 3);
+    assert_eq!(trades(|f| f.committee = Some("HSFA".into())), 3);
+    assert_eq!(trades(|f| f.committee = Some("HSAG".into())), 9);
+    let active = oe_store::member_activity_for(c, None, None, Some("HSFA"), 10).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].bioguide, "Z2");
+    let spouse_active = oe_store::member_activity_for(c, None, Some("spouse"), None, 10).unwrap();
+    assert_eq!(spouse_active[0].trades, 3);
+
+    // Committees to choose from and one member's seats.
+    let choices = oe_store::house_committee_choices(c).unwrap();
+    assert_eq!(choices.as_of.as_deref(), Some("2026-11-24"));
+    let ids: Vec<&str> = choices.committees.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["HSAG", "HSFA"],
+        "House committees, no subcommittee or Senate"
+    );
+    assert_eq!(
+        (choices.committees[0].members, choices.committees[0].traded),
+        (1, 1)
+    );
+    let mine = oe_store::member_committees(c, "Z1").unwrap();
+    assert_eq!(mine.committees.len(), 1, "January's seat is not shown");
+    assert_eq!(mine.committees[0].seat.title.as_deref(), Some("Chair"));
+    assert_eq!(mine.committees[0].subcommittees[0].id, "HSAG03");
+    s.finish();
+}
+
+// ---------------------------------------------------------------------------
+// Lobbying reports and federal contracts (ADR 0020). All names are invented.
+
+fn lda(
+    uuid: &str,
+    filing_type: &str,
+    posted: &str,
+    registrant: (i64, &str),
+    client: (i64, &str),
+    income: Option<f64>,
+    expenses: Option<f64>,
+) -> oe_edgar::lda::Report {
+    oe_edgar::lda::Report {
+        uuid: uuid.into(),
+        filing_type: filing_type.into(),
+        year: 2026,
+        period: "first_quarter".into(),
+        posted_at: posted.into(),
+        client_id: client.0,
+        client_name: client.1.into(),
+        registrant_id: registrant.0,
+        registrant_name: registrant.1.into(),
+        income,
+        expenses,
+        lobbyists: 2,
+        covered_positions: 1,
+        document_url: format!("https://lda.gov/filings/public/filing/{uuid}/print/"),
+        activities: vec![oe_edgar::lda::Activity {
+            issue_code: "TAX".into(),
+            issue_name: "Taxation".into(),
+            description: "An invented matter".into(),
+            government_entities: vec!["SENATE".into()],
+        }],
+    }
+}
+
+fn sweep(client: &mut Client, kept: u64) {
+    oe_store::log_sweep(
+        client,
+        &oe_store::Sweep {
+            period: Some((2026, "first_quarter".into())),
+            since: None,
+            started_at: 1_780_000_000,
+            expected: kept,
+            kept,
+        },
+    )
+    .unwrap();
+}
+
+fn invented_companies(client: &mut Client) {
+    client
+        .batch_execute(
+            "INSERT INTO sec_company (cik, ticker, name) VALUES
+                 (101, 'EXM', 'Example Widgets Inc'),
+                 (201, 'TWA', 'Twin Industries Inc'),
+                 (202, 'TWB', 'Twin Industries Corp')",
+        )
+        .unwrap();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn lobbying_amendments_supersede_by_posting_time_and_outside_firms_are_not_added() {
+    let mut s = Scratch::new("washington_lda");
+    migrate(&mut s.client).unwrap();
+    invented_companies(&mut s.client);
+    let own = (1, "Example Widgets Inc");
+    let us = (10, "EXAMPLE WIDGETS, INC.");
+    let reports = [
+        lda(
+            "own-1",
+            "Q1",
+            "2026-04-10T10:00:00-04:00",
+            own,
+            us,
+            None,
+            Some(100_000.0),
+        ),
+        lda(
+            "firm-1",
+            "Q1",
+            "2026-04-15T10:00:00-04:00",
+            (2, "Firm A"),
+            (11, "Example Widgets Inc"),
+            Some(20_000.0),
+            None,
+        ),
+        // Under $5,000 or none reported: no amount, not zero.
+        lda(
+            "firm-2",
+            "Q1",
+            "2026-04-16T10:00:00-04:00",
+            (3, "Firm B"),
+            (12, "Example Widgets Inc"),
+            None,
+            None,
+        ),
+        // A later amendment of the company's own report: the current one.
+        lda(
+            "own-2",
+            "1A",
+            "2026-05-20T23:30:00-04:00",
+            own,
+            us,
+            None,
+            Some(150_000.0),
+        ),
+        // A registration never supersedes a report.
+        lda(
+            "reg-1",
+            "RR",
+            "2026-06-01T10:00:00-04:00",
+            (2, "Firm A"),
+            (11, "Example Widgets Inc"),
+            None,
+            None,
+        ),
+        // Two companies have this name: not linked.
+        lda(
+            "twin",
+            "Q1",
+            "2026-04-10T10:00:00-04:00",
+            (4, "Firm C"),
+            (13, "Twin Industries"),
+            Some(9_999.0),
+            None,
+        ),
+    ];
+    let first = oe_store::load_reports(&mut s.client, &reports).unwrap();
+    assert_eq!((first.new, first.known), (6, 0));
+    let again = oe_store::load_reports(&mut s.client, &reports).unwrap();
+    assert_eq!(
+        (again.new, again.known),
+        (0, 6),
+        "a repeat load writes nothing"
+    );
+    sweep(&mut s.client, 6);
+    let links = oe_store::link_clients(&mut s.client).unwrap();
+    assert_eq!((links.names, links.linked, links.ambiguous), (3, 2, 1));
+    assert!(links.changed);
+    assert!(!oe_store::link_clients(&mut s.client).unwrap().changed);
+
+    let now = oe_store::company_washington(&mut s.client, 101, None).unwrap();
+    let q = &now.lobbying.quarters[0];
+    assert_eq!(
+        (q.own, q.firms, q.total, q.basis),
+        (
+            Some(150_000.0),
+            Some(20_000.0),
+            Some(150_000.0),
+            oe_store::Basis::Own
+        )
+    );
+    assert_eq!(
+        (q.own_reports, q.firm_reports, q.reports_without_amount),
+        (1, 2, 1)
+    );
+    assert_eq!(now.lobbying.reports_total, 3);
+    assert_eq!(now.lobbying.firms.len(), 2);
+    assert!(now
+        .lobbying
+        .firms
+        .iter()
+        .any(|f| f.name == "Firm B" && f.income.is_none()));
+    assert_eq!(now.lobbying.latest[0].uuid, "own-2");
+    assert_eq!(now.lobbying.issues[0].reports, 3);
+    // Contracts were never loaded.
+    assert!(!now.contracts.unwrap().loaded);
+
+    // As known on 20 April: the amendment (posted 20 May) does not exist yet.
+    let then = oe_store::company_washington(&mut s.client, 101, Some("2026-04-20")).unwrap();
+    assert_eq!(then.lobbying.quarters[0].own, Some(100_000.0));
+    assert!(then.contracts.is_none());
+    // The Eastern posting date is known_on.
+    let day: String = s
+        .client
+        .query_one(
+            "SELECT known_on::text FROM lda_report WHERE uuid = 'own-2'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(day, "2026-05-20");
+
+    // The ledger is append-only.
+    assert!(s
+        .client
+        .execute("UPDATE lda_report SET income = 0", &[])
+        .is_err());
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn contract_recipients_skip_children_and_a_repeat_writes_nothing() {
+    let mut s = Scratch::new("washington_contracts");
+    migrate(&mut s.client).unwrap();
+    invented_companies(&mut s.client);
+    let recipient = |id: &str, name: &str, level: &str| oe_edgar::usaspending::Recipient {
+        id: id.into(),
+        uei: "EXAMPLEUEI01".into(),
+        name: name.into(),
+        level: level.into(),
+        amount: 5.0,
+    };
+    let review = oe_store::parse_recipient_review(
+        "recipient_id\tissuer_cik\tlink\tbasis\trecipient_name\tstate\n\
+         a-P\t101\tyes\tinvented\tEXAMPLE WIDGETS INC\t\n\
+         d-P\t101\tno\tinvented\tEXAMPLE WIDGETS INC\t\n",
+    )
+    .unwrap();
+    let links = oe_store::link_recipients(
+        &mut s.client,
+        &[
+            recipient("a-P", "EXAMPLE WIDGETS INC", "P"),
+            recipient("b-C", "EXAMPLE WIDGETS INC", "C"),
+            recipient("c-R", "TWIN INDUSTRIES", "R"),
+            recipient("d-P", "EXAMPLE WIDGETS INC", "P"),
+            recipient("e-P", "EXAMPLE WIDGETS INC", "P"),
+        ],
+        &review,
+    )
+    .unwrap();
+    assert_eq!((links.refused, links.to_review.len()), (1, 1));
+    assert_eq!(
+        (links.considered, links.linked.len(), links.ambiguous),
+        (4, 1, 1)
+    );
+    let figures = oe_store::RecipientFigures {
+        recipient: links.linked[0].clone(),
+        fetched_on: "2026-12-21".into(),
+        years: vec![(2026, 1000.0), (2027, 10.0)],
+        agencies: vec![("Department of Invented Things".into(), 1010.0)],
+    };
+    assert!(oe_store::replace_recipient(&mut s.client, &figures).unwrap());
+    assert!(!oe_store::replace_recipient(&mut s.client, &figures).unwrap());
+    let revised = oe_store::RecipientFigures {
+        years: vec![(2026, 900.0)],
+        ..figures.clone()
+    };
+    assert!(oe_store::replace_recipient(&mut s.client, &revised).unwrap());
+    oe_store::log_contract_run(
+        &mut s.client,
+        &oe_store::ContractRun {
+            started_at: 1_790_000_000,
+            listed: 2,
+            linked: 1,
+            fetched: 1,
+            failed: 0,
+            complete: true,
+        },
+    )
+    .unwrap();
+    let c = oe_store::company_washington(&mut s.client, 101, None)
+        .unwrap()
+        .contracts
+        .unwrap();
+    assert!(c.loaded);
+    assert_eq!(c.years.len(), 1);
+    assert_eq!((c.years[0].amount, c.years[0].unfinished), (900.0, false));
+    assert_eq!(c.agencies[0].0, "Department of Invented Things");
+    assert_eq!(
+        oe_store::drop_unlinked_recipients(&mut s.client, &[]).unwrap(),
+        1
+    );
+    let none = oe_store::company_washington(&mut s.client, 101, None).unwrap();
+    assert!(none.contracts.unwrap().recipients.is_empty());
+
+    // No address, phone, lobbyist name or DUNS column anywhere.
+    let bad: i64 = s
+        .client
+        .query_one(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_schema = current_schema()
+               AND (table_name LIKE 'lda\\_%' OR table_name LIKE 'contract\\_%')
+               AND column_name ~ 'address|street|city|zip|phone|telephone|contact|duns|lobbyist_name|first_name|last_name|posted_by|conviction'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(bad, 0);
+    s.finish();
+}
+
+/// (manager CIK, filing date, quarter end, lines of (issuer, class, shares, price)).
+type Invented13f<'a> = (i64, &'a str, &'a str, Vec<(&'a str, &'a str, u64, u64)>);
+
+/// Loads invented 13F filings for `fund_moves_...`: one original holdings report
+/// per (manager, quarter), each line `(issuer, class, shares, price)`, linked to
+/// the issuer CIK given by name.
+fn load_13f_quarters(
+    client: &mut Client,
+    set: &str,
+    reports: &[Invented13f],
+    ciks: &[(&str, i64)],
+    // (issuer, quarter end) pairs the load leaves unlinked.
+    lost: &[(&str, &str)],
+    restatement: bool,
+) {
+    let mut sub =
+        String::from("ACCESSION_NUMBER\tFILING_DATE\tSUBMISSIONTYPE\tCIK\tPERIODOFREPORT\n");
+    let mut cover = String::from(
+        "ACCESSION_NUMBER\tISAMENDMENT\tAMENDMENTNO\tAMENDMENTTYPE\tFILINGMANAGER_NAME\tREPORTTYPE\n",
+    );
+    let summary = "ACCESSION_NUMBER\tTABLEENTRYTOTAL\tTABLEVALUETOTAL\n";
+    let mut info = String::from(
+        "ACCESSION_NUMBER\tNAMEOFISSUER\tTITLEOFCLASS\tCUSIP\tPUTCALL\tVALUE\tSSHPRNAMT\tSSHPRNAMTTYPE\tFIGI\tVOTING_AUTH_SOLE\tVOTING_AUTH_SHARED\tVOTING_AUTH_NONE\n",
+    );
+    for (n, (cik, filed, period, lines)) in reports.iter().enumerate() {
+        let acc = format!("{:010}-{}-{n:06}", cik, if restatement { 27 } else { 26 });
+        let (form, amend) = if restatement {
+            ("13F-HR/A", "Y\t1\tRESTATEMENT")
+        } else {
+            ("13F-HR", "N\t\t")
+        };
+        sub += &format!("{acc}\t{filed}\t{form}\t{cik}\t{period}\n");
+        cover += &format!("{acc}\t{amend}\tInvented Manager {cik}\t13F HOLDINGS REPORT\n");
+        for (issuer, class, shares, price) in lines {
+            info += &format!(
+                "{acc}\t{issuer}\t{class}\t{}{:06}\t\t{}\t{shares}\tSH\t\t0\t0\t0\n",
+                &issuer[..3],
+                issuer.len(),
+                shares * price
+            );
+        }
+    }
+    let read = oe_bulk::f13::read_tables(&sub, &cover, summary, &info).unwrap();
+    let links: Vec<Option<i64>> = read
+        .holdings
+        .iter()
+        .map(|h| {
+            // The accession ends with the report's place in the list.
+            let n: usize = h.accession[h.accession.len() - 6..].parse().unwrap();
+            let gone = lost.contains(&(h.issuer_name.as_str(), reports[n].2));
+            ciks.iter()
+                .filter(|_| !gone)
+                .find(|(name, _)| *name == h.issuer_name)
+                .map(|(_, cik)| *cik)
+        })
+        .collect();
+    let index = oe_store::issuer_name_index(client).unwrap();
+    let ds = oe_bulk::f13::DataSet::parse(set).unwrap();
+    oe_store::load_data_set(client, &ds, "x", &read, &links, &index.sec_only).unwrap();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn fund_moves_compare_quarters_and_count_across_managers() {
+    let mut s = Scratch::new("f13moves");
+    migrate(&mut s.client).unwrap();
+    let ciks = [
+        ("ALPHA CORP", 101),
+        ("BETA CORP", 102),
+        ("GAMMA CORP", 103),
+        ("DELTA CORP", 104),
+        ("EPSILON CORP", 105),
+        ("EPSILON CORP INC", 999),
+    ];
+    let (q4, q1, q2) = ("31-DEC-2025", "31-MAR-2026", "30-JUN-2026");
+    let (f4, f1, f2) = ("13-FEB-2026", "14-MAY-2026", "14-AUG-2026");
+    let mut reports = Vec::new();
+    // 3001..3006 report both quarters. BETA splits 2-for-1 for all of them
+    // (and 3006 buys half as much again on top).
+    for m in 3001..=3006i64 {
+        let mut before = vec![
+            ("ALPHA CORP", "COM", 100, 10),
+            ("BETA CORP", "COM", 100, 20),
+        ];
+        let mut after = vec![("BETA CORP", "COM", if m == 3006 { 300 } else { 200 }, 10)];
+        match m {
+            // Only the class is written another way: not a new position.
+            3001 => {
+                after.push(("ALPHA CORP", "COM SHS", 100, 10));
+                before.push(("MYSTERY FUND", "COM", 10, 10));
+                after.push(("MYSTERY FUND", "COM", 10, 10));
+            }
+            3004 => {}
+            3005 => after.push(("ALPHA CORP", "COM", 50, 10)),
+            _ => after.push(("ALPHA CORP", "COM", 100, 10)),
+        }
+        if m == 3002 || m == 3003 {
+            after.push(("GAMMA CORP", "COM", 40, 5));
+        }
+        if m <= 3005 {
+            after.push(("DELTA CORP", "COM", 1000 + (m - 3000) as u64, 7));
+        }
+        reports.push((m, f1, q1, before));
+        reports.push((m, f2, q2, after));
+    }
+    // EPSILON loses its company link in the later quarter (a data set linked
+    // differently): the same name is taken as the same company.
+    for r in &mut reports {
+        if (3001..=3006).contains(&r.0) {
+            r.3.push(("EPSILON CORP", "COM", 10, 10));
+        }
+    }
+    // One filer's line linked to the wrong company does not stop that.
+    for r in &mut reports {
+        if r.0 == 3006 && r.2 == q1 {
+            r.3.push(("EPSILON CORP INC", "COM", 1, 10));
+        }
+    }
+    // Only the later quarter, only the earlier one, and a quarter missed.
+    reports.push((3007, f2, q2, vec![("GAMMA CORP", "COM", 40, 5)]));
+    reports.push((3008, f1, q1, vec![("ALPHA CORP", "COM", 100, 10)]));
+    reports.push((3009, f4, q4, vec![("ALPHA CORP", "COM", 100, 10)]));
+    reports.push((3009, f2, q2, vec![("ALPHA CORP", "COM", 100, 10)]));
+    reports.push((3001, f4, q4, vec![("ALPHA CORP", "COM", 100, 10)]));
+    load_13f_quarters(
+        &mut s.client,
+        "01jan2026-28feb2026",
+        &reports,
+        &ciks,
+        &[("EPSILON CORP", q2)],
+        false,
+    );
+    let built = oe_store::rebuild_positions(&mut s.client).unwrap();
+    assert_eq!(
+        built.compared_quarters, 1,
+        "the quarter most managers did not file is not compared"
+    );
+
+    // One manager, side by side.
+    use oe_store::{CompareProblem, MoveKind};
+    let c = oe_store::manager_compare(&mut s.client, 3001, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (c.from.as_deref(), c.to.as_deref(), c.problem),
+        (Some("2026-03-31"), Some("2026-06-30"), None)
+    );
+    assert!(c.splits_unchecked.is_empty());
+    let row = |cik: Option<i64>| c.rows.iter().find(|r| r.issuer_cik == cik).unwrap();
+    assert_eq!(c.rows.len(), 5);
+    let epsilon = row(Some(105));
+    assert_eq!(
+        (epsilon.kind, epsilon.matched_by_name),
+        (MoveKind::Unchanged, true),
+        "a lost link is not a close and a new position"
+    );
+    assert_eq!(row(Some(101)).kind, MoveKind::Unchanged);
+    assert_eq!(row(Some(101)).class_before.as_deref(), Some("COM"));
+    assert_eq!(row(Some(102)).kind, MoveKind::Unchanged);
+    assert_eq!(row(Some(102)).split_factor, Some(2.0));
+    assert_eq!(row(Some(104)).kind, MoveKind::New);
+    assert_eq!(row(None).kind, MoveKind::Unchanged, "unlinked rows stay");
+
+    let problem = |c: &mut Client, m: i64| {
+        oe_store::manager_compare(c, m, None, None)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        problem(&mut s.client, 3007).problem,
+        Some(CompareProblem::OneQuarter)
+    );
+    let skipped = problem(&mut s.client, 3009);
+    assert_eq!(
+        (skipped.from.as_deref(), skipped.problem),
+        (Some("2026-03-31"), Some(CompareProblem::NoEarlierReport)),
+        "the quarter before is missing, so nothing is called new"
+    );
+    let gap = oe_store::manager_compare(&mut s.client, 3009, Some("2025-12-31"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(gap.problem, Some(CompareProblem::Gap));
+    assert_eq!(gap.missing, ["2026-03-31"]);
+    assert!(gap.rows.is_empty(), "nothing is compared across a gap");
+    let none =
+        oe_store::manager_compare(&mut s.client, 3007, Some("2026-03-31"), Some("2026-06-30"))
+            .unwrap()
+            .unwrap();
+    assert_eq!(none.problem, Some(CompareProblem::NoEarlierReport));
+    assert!(none.rows.is_empty());
+    assert!(oe_store::manager_compare(&mut s.client, 424242, None, None)
+        .unwrap()
+        .is_none());
+
+    // Across managers: only the six that filed both quarters.
+    let moves = |c: &mut Client, kind: MoveKind| {
+        oe_store::company_moves(
+            c,
+            &oe_store::MoveFilter {
+                kind,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let new = moves(&mut s.client, MoveKind::New);
+    let q = new.quarter.clone().unwrap();
+    assert_eq!(
+        (q.period.as_str(), q.prev_period.as_str()),
+        ("2026-06-30", "2026-03-31")
+    );
+    assert_eq!(
+        (q.managers_both, q.managers_only_now, q.managers_only_prev),
+        (6, 2, 1)
+    );
+    assert_eq!((q.companies, q.unlinked_positions, q.splits), (6, 1, 1));
+    assert_eq!(q.matched_by_name, 6);
+    let counts: Vec<(i64, i32)> = new.rows.iter().map(|r| (r.issuer_cik, r.new_n)).collect();
+    assert_eq!(counts, [(104, 5), (103, 2)], "3007 is not counted for 103");
+    let closed = moves(&mut s.client, MoveKind::Closed);
+    assert_eq!(
+        closed.rows.len(),
+        2,
+        "ALPHA, and the company of the wrongly linked line"
+    );
+    assert_eq!(
+        (
+            closed.rows[0].issuer_cik,
+            closed.rows[0].closed_n,
+            closed.rows[0].closed_value
+        ),
+        (101, 1, 1000.0),
+        "3008 sold nothing that is counted; a renamed class is not a close"
+    );
+    let trimmed = moves(&mut s.client, MoveKind::Trimmed);
+    assert_eq!(
+        (trimmed.rows[0].issuer_cik, trimmed.rows[0].trimmed_n),
+        (101, 1)
+    );
+    let added = moves(&mut s.client, MoveKind::Added);
+    assert_eq!(added.rows.len(), 1, "a split alone is not an addition");
+    let beta = &added.rows[0];
+    assert_eq!(
+        (beta.issuer_cik, beta.added_n, beta.split_adjusted),
+        (102, 1, true)
+    );
+    assert_eq!(beta.added_value, 1000.0);
+    assert_eq!(beta.largest.as_ref().map(|l| l.0), Some(3006));
+
+    // Single positions: only companies five managers reported (not GAMMA).
+    let top = oe_store::position_moves(&mut s.client, &oe_store::MoveFilter::default()).unwrap();
+    assert_eq!(top.rows.len(), 5);
+    assert!(top.rows.iter().all(|r| r.issuer_cik == 104));
+    assert_eq!(top.rows[0].filer_cik, 3005);
+
+    // The list of managers: the latest complete quarter, or a name search.
+    let list =
+        oe_store::manager_list(&mut s.client, None, oe_store::ManagerSort::Value, 50, 0).unwrap();
+    assert_eq!(
+        (list.period.as_deref(), list.total),
+        (Some("2026-06-30"), 8)
+    );
+    assert!(list
+        .rows
+        .windows(2)
+        .all(|w| w[0].value_usd >= w[1].value_usd));
+    let found = oe_store::manager_list(
+        &mut s.client,
+        Some("manager 3008"),
+        oe_store::ManagerSort::Name,
+        50,
+        0,
+    )
+    .unwrap();
+    assert_eq!(found.total, 1);
+    assert_eq!(found.rows[0].period, "2026-03-31");
+
+    // A later data set restates one report: the incremental rebuild gives what
+    // a full one does.
+    let restated = vec![(
+        3002,
+        "20-NOV-2026",
+        q2,
+        vec![
+            ("ALPHA CORP", "COM", 100, 10),
+            ("BETA CORP", "COM", 200, 10),
+        ],
+    )];
+    load_13f_quarters(
+        &mut s.client,
+        "01nov2026-31jan2027",
+        &restated,
+        &ciks,
+        &[],
+        true,
+    );
+    oe_store::rebuild_positions_for(&mut s.client, &["01nov2026-31jan2027".to_string()]).unwrap();
+    let snapshot = |c: &mut Client| -> Vec<String> {
+        c.query(
+            "SELECT 'c' || (to_jsonb(x) - 'built_at')::text FROM f13_company_move x
+             UNION ALL SELECT 't' || to_jsonb(x)::text FROM f13_top_move x
+             UNION ALL SELECT 's' || to_jsonb(x)::text FROM f13_split x
+             UNION ALL SELECT 'p' || (to_jsonb(x) - 'built_at')::text FROM f13_move_period x
+             UNION ALL SELECT 'm' || to_jsonb(x)::text FROM f13_manager_quarter x
+             ORDER BY 1",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect()
+    };
+    let incremental = snapshot(&mut s.client);
+    let new = moves(&mut s.client, MoveKind::New);
+    assert_eq!(
+        new.rows
+            .iter()
+            .map(|r| (r.issuer_cik, r.new_n))
+            .collect::<Vec<_>>(),
+        [(104, 4), (103, 1)]
+    );
+    oe_store::build_moves(&mut s.client).unwrap();
+    assert_eq!(snapshot(&mut s.client), incremental);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn proxy_votes_are_summed_and_a_restatement_replaces_its_series() {
+    use oe_bulk::npx::{FilerKind, NpxFiling, Shares, VoteRow, CAT_DIRECTORS, CAT_SAY_ON_PAY};
+    let mut s = Scratch::new("npx");
+    migrate(&mut s.client).unwrap();
+    s.client
+        .batch_execute(
+            "INSERT INTO sec_company (cik, ticker, name)
+             VALUES (3001, 'INVR', 'Invented Robotics Corp');",
+        )
+        .unwrap();
+    let meeting: oe_core::Date = "2026-05-14".parse().unwrap();
+    let row =
+        |name: &str, key: &str, cat: u16, by_holder: bool, series: Option<&str>, x: Shares| {
+            VoteRow {
+                cusip: "000000AA1".into(),
+                issuer_name: name.into(),
+                meeting,
+                wording: key.to_uppercase(),
+                key: key.into(),
+                categories: cat,
+                by_holder: Some(by_holder),
+                series: series.map(str::to_string),
+                shares: x,
+            }
+        };
+    let for_with = |n: f64| Shares {
+        for_: n,
+        with_mgmt: n,
+        ..Shares::default()
+    };
+    let against_against = |n: f64| Shares {
+        against: n,
+        against_mgmt: n,
+        ..Shares::default()
+    };
+    let filing = |acc: &str, form: &str, kind: FilerKind, accepted: &str, rows: Vec<VoteRow>| {
+        let fund = kind == FilerKind::Fund;
+        NpxFiling {
+            accession: acc.into(),
+            form: form.into(),
+            cik: if fund { 1100 } else { 2200 },
+            filer_name: if fund {
+                "Invented Index Trust".into()
+            } else {
+                "Made Up Capital".into()
+            },
+            kind,
+            report_type: None,
+            period: "2026-06-30".parse().unwrap(),
+            filed_on: accepted[..10].parse().unwrap(),
+            accepted: accepted.into(),
+            amendment_type: (form == "N-PX/A").then(|| "RESTATEMENT".to_string()),
+            amendment_no: (form == "N-PX/A").then_some(1),
+            series: if fund {
+                vec![("S000000001".into(), "Invented 500 ETF".into())]
+            } else {
+                Vec::new()
+            },
+            table_rows: rows.len() as u64,
+            rows,
+            bad_rows: 0,
+            mgmt_suspect: false,
+        }
+    };
+    let s1 = Some("S000000001");
+    let mut stranger = row("Unknown Holding", "other", 0, false, s1, for_with(5.0));
+    stranger.cusip = "999999ZZ9".into();
+    let original = filing(
+        "0000000001-26-000001",
+        "N-PX",
+        FilerKind::Fund,
+        "2026-08-20T10:00:00",
+        vec![
+            row(
+                "Invented Robotics Corp",
+                "director",
+                CAT_DIRECTORS,
+                false,
+                s1,
+                for_with(100.0),
+            ),
+            row(
+                "Invented Robotics Corp",
+                "pay",
+                CAT_SAY_ON_PAY,
+                false,
+                s1,
+                against_against(50.0),
+            ),
+            row(
+                "Invented Robotics Corp",
+                "report",
+                0,
+                true,
+                s1,
+                for_with(10.0),
+            ),
+            stranger,
+        ],
+    );
+    let manager = filing(
+        "0000000002-26-000002",
+        "N-PX",
+        FilerKind::Manager,
+        "2026-08-21T10:00:00",
+        vec![
+            row(
+                "Invented Robotics Corp",
+                "pay",
+                CAT_SAY_ON_PAY,
+                false,
+                None,
+                for_with(200.0),
+            ),
+            VoteRow {
+                meeting: "2047-05-14".parse().unwrap(),
+                ..row(
+                    "Invented Robotics Corp",
+                    "mistyped date",
+                    CAT_SAY_ON_PAY,
+                    false,
+                    None,
+                    for_with(1.0),
+                )
+            },
+        ],
+    );
+    let book = oe_store::name_book(&mut s.client).unwrap();
+    let mut names = oe_store::SecurityNames::default();
+    for f in [&original, &manager] {
+        oe_store::count_securities(&mut names, f);
+    }
+    let links = oe_store::link_securities(&names, &book);
+    let first = [original.clone(), manager.clone()];
+    let r = oe_store::load_npx_filings(&mut s.client, &first, &links).unwrap();
+    assert_eq!((r.filings, r.votes, r.unlinked), (2, 5, 1));
+    oe_store::rebuild_npx(&mut s.client).unwrap();
+
+    let v = oe_store::company_votes(&mut s.client, 3001, None, None, 25).unwrap();
+    // The meeting typed as 2047 is kept but is not offered as a season.
+    assert_eq!((v.season, v.seasons.clone()), (Some(2026), vec![2026]));
+    let m = &v.meetings[0];
+    assert_eq!(
+        (m.fund_reports, m.manager_reports, m.matters_total),
+        (1, 1, 3)
+    );
+    let pay = m.matters.iter().find(|x| x.group == "say_on_pay").unwrap();
+    let funds = pay.funds.as_ref().unwrap();
+    assert_eq!(
+        (
+            funds.reports_against_mgmt,
+            funds.against,
+            funds.against_mgmt
+        ),
+        (1, 50.0, 50.0)
+    );
+    // Funds and managers are kept apart.
+    assert_eq!(pay.managers.as_ref().unwrap().for_, 200.0);
+    assert!(m.matters.iter().any(|x| x.group == "shareholder"));
+    let who = oe_store::matter_votes(&mut s.client, pay.matter_no, false, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(who.voters_total, 2);
+    assert_eq!(who.voters[0].filer_cik, 2200, "most shares first");
+    let against = oe_store::matter_votes(&mut s.client, pay.matter_no, true, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(against.voters_total, 1);
+    assert_eq!(
+        against.voters[0].series_name.as_deref(),
+        Some("Invented 500 ETF")
+    );
+    let pay_no = pay.matter_no;
+
+    // A restatement of the series replaces the original's votes.
+    let restated = filing(
+        "0000000001-26-000003",
+        "N-PX/A",
+        FilerKind::Fund,
+        "2026-09-01T10:00:00",
+        vec![row(
+            "Invented Robotics Corp",
+            "pay",
+            CAT_SAY_ON_PAY,
+            false,
+            s1,
+            // A small part against: not a vote against management.
+            Shares {
+                against: 1.0,
+                against_mgmt: 1.0,
+                ..for_with(50.0)
+            },
+        )],
+    );
+    let all = [original, manager, restated];
+    let r = oe_store::load_npx_filings(&mut s.client, &all, &links).unwrap();
+    assert_eq!((r.filings, r.votes), (1, 1), "loaded filings are skipped");
+    let built = oe_store::rebuild_npx(&mut s.client).unwrap();
+    assert_eq!(built.superseded, 1);
+    let v = oe_store::company_votes(&mut s.client, 3001, Some(2026), None, 25).unwrap();
+    let m = &v.meetings[0];
+    assert_eq!((m.fund_reports, m.matters_total), (1, 1));
+    let pay = &m.matters[0];
+    assert_eq!(pay.matter_no, pay_no);
+    let funds = pay.funds.as_ref().unwrap();
+    assert_eq!(
+        (funds.for_, funds.against, funds.reports_against_mgmt),
+        (50.0, 1.0, 0)
+    );
+    let split = oe_store::matter_votes(&mut s.client, pay_no, true, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(split.voters_total, 0);
+
+    let series = oe_store::filer_votes(
+        &mut s.client,
+        &oe_store::VotesOf::Series("S000000001".into()),
+        None,
+        Some(3001),
+        0,
+        25,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (
+            series.season,
+            series.meetings_total,
+            series.matters_total,
+            series.against_mgmt_total
+        ),
+        (2026, 1, 1, 0)
+    );
+    assert_eq!(series.meetings[0].ticker.as_deref(), None);
+    assert_eq!(series.company.len(), 1);
+    assert_eq!(series.filings.len(), 1, "the replaced report is not listed");
+    let by_cik = oe_store::filer_votes(
+        &mut s.client,
+        &oe_store::VotesOf::Filer(2200),
+        Some(2026),
+        None,
+        0,
+        25,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((by_cik.kind.as_str(), by_cik.matters_total), ("manager", 1));
+    assert!(oe_store::filer_votes(
+        &mut s.client,
+        &oe_store::VotesOf::Filer(9),
+        None,
+        None,
+        0,
+        25
+    )
+    .unwrap()
+    .is_none());
+    let c = oe_store::npx_coverage(&mut s.client).unwrap();
+    assert_eq!(
+        (c[0].season, c[0].fund_reports, c[0].manager_reports),
+        (2026, 2, 1)
+    );
+    assert_eq!(oe_store::npx_loaded(&mut s.client).unwrap().len(), 3);
+    oe_store::clear_npx(&mut s.client).unwrap();
+    assert!(oe_store::npx_loaded(&mut s.client).unwrap().is_empty());
+    // A series id of all zeros must not collide with the filer's own line.
+    let row = VoteRow {
+        cusip: "000000AA1".into(),
+        issuer_name: "Invented Robotics Corp".into(),
+        meeting,
+        wording: "DIRECTOR".into(),
+        key: "director".into(),
+        categories: CAT_DIRECTORS,
+        by_holder: None,
+        series: Some("S000000000".into()),
+        shares: Shares {
+            for_: 1.0,
+            ..Shares::default()
+        },
+    };
+    let mut zero = all[0].clone();
+    zero.rows = vec![row];
+    oe_store::load_npx_filings(&mut s.client, &[zero], &links).unwrap();
+    assert_eq!(
+        oe_store::rebuild_npx(&mut s.client).unwrap().matters_summed,
+        1
+    );
+    s.finish();
 }

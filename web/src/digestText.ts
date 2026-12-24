@@ -141,6 +141,30 @@ export function topItems(lists: EventItem[][], sort: Group["sort"], n: number): 
   return all.slice(0, n);
 }
 
+/** The first `n` items about different companies, so one busy company does not fill a card. */
+export function oneEach(items: EventItem[], n: number): EventItem[] {
+  const seen = new Set<number>();
+  const out: EventItem[] = [];
+  for (const e of items) {
+    if (e.issuer_cik !== null) {
+      if (seen.has(e.issuer_cik)) continue;
+      seen.add(e.issuer_cik);
+    }
+    out.push(e);
+    if (out.length === n) break;
+  }
+  return out;
+}
+
+/**
+ * A mixed list: the newest few rows of every kind, newest first. Straight "newest"
+ * is nothing but planned sales, which outnumber everything else each day.
+ */
+export function mixedLatest(lists: EventItem[][], perKind: number): EventItem[] {
+  const picked = lists.map((l) => rowsOf(topItems([l], "newest", l.length)).slice(0, perKind).flatMap((r) => r.events));
+  return topItems(picked, "newest", Number.MAX_SAFE_INTEGER);
+}
+
 /** A ticker as filed, or null for placeholders such as "N/A" or "NONE". */
 export function cleanTicker(t: string | null): string | null {
   if (!t) return null;

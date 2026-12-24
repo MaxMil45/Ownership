@@ -1,6 +1,10 @@
 //! API route handlers and database worker state.
 
 use super::auth::{app_link, Config};
+use super::fundsjson::{
+    company_moves_json, compare_json, compare_query, managers_json, managers_query, moves_query,
+    position_moves_json,
+};
 use super::http::{is_date, query_params, Request, Response};
 use super::json::*;
 use super::{CACHE_FOR, LOOKUP_LIMIT, MAX_CACHE_BYTES, MAX_CACHE_ENTRIES, MAX_NAME};
@@ -8,6 +12,121 @@ use oe_alerts::render::{json_number, json_string};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+struct CompanyVotesQuery {
+    cik: i64,
+    season: Option<i32>,
+    meeting: Option<String>,
+}
+
+const COMPANY_VOTES_USAGE: &str =
+    "expected ?cik=<the company's CIK>[&season=<year>|&meeting=<YYYY-MM-DD>]";
+
+fn positive_id(v: Option<&String>) -> Option<i64> {
+    v.and_then(|c| c.trim().parse::<i64>().ok())
+        .filter(|c| *c > 0)
+}
+
+fn season_param(v: Option<&String>) -> Result<Option<i32>, ()> {
+    v.map(|s| {
+        s.trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|y| (2000..2100).contains(y))
+            .ok_or(())
+    })
+    .transpose()
+}
+
+fn company_votes_query(query: &str) -> Result<CompanyVotesQuery, &'static str> {
+    let p = query_params(query)?;
+    let known = p
+        .keys()
+        .all(|k| matches!(k.as_str(), "cik" | "season" | "meeting"));
+    let meeting = p.get("meeting").map(|d| d.trim().to_string());
+    let season = season_param(p.get("season")).map_err(|_| COMPANY_VOTES_USAGE)?;
+    let cik = positive_id(p.get("cik")).filter(|_| known);
+    let Some(cik) = cik else {
+        return Err(COMPANY_VOTES_USAGE);
+    };
+    if meeting.as_deref().is_some_and(|d| !is_date(d)) || (meeting.is_some() && season.is_some()) {
+        return Err(COMPANY_VOTES_USAGE);
+    }
+    Ok(CompanyVotesQuery {
+        cik,
+        season,
+        meeting,
+    })
+}
+
+/// The matter and whether only votes against management are wanted.
+fn matter_query(query: &str) -> Result<(i32, bool), &'static str> {
+    const USAGE: &str = "expected ?id=<matter_id>[&side=all|against_management]";
+    let p = query_params(query)?;
+    let known = p.keys().all(|k| matches!(k.as_str(), "id" | "side"));
+    let id = positive_id(p.get("id"))
+        .and_then(|i| i32::try_from(i).ok())
+        .filter(|_| known)
+        .ok_or(USAGE)?;
+    match p.get("side").map(String::as_str) {
+        None | Some("all") => Ok((id, false)),
+        Some("against_management") => Ok((id, true)),
+        Some(_) => Err(USAGE),
+    }
+}
+
+struct FundVotesQuery {
+    of: oe_store::VotesOf,
+    season: Option<i32>,
+    company: Option<i64>,
+    offset: i64,
+}
+
+fn fund_votes_query(query: &str) -> Result<FundVotesQuery, &'static str> {
+    const USAGE: &str = "expected ?series=<S000000000> or ?cik=<filer CIK>, with optional season, company and offset";
+    let p = query_params(query)?;
+    let known = p.keys().all(|k| {
+        matches!(
+            k.as_str(),
+            "series" | "cik" | "season" | "company" | "offset"
+        )
+    });
+    let series = p.get("series").map(|s| s.trim().to_string());
+    let of = match (series, p.get("cik")) {
+        (Some(s), None)
+            if s.len() == 10
+                && s.starts_with('S')
+                && s[1..].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            oe_store::VotesOf::Series(s)
+        }
+        (None, Some(c)) => oe_store::VotesOf::Filer(positive_id(Some(c)).ok_or(USAGE)?),
+        _ => return Err(USAGE),
+    };
+    let season = season_param(p.get("season")).map_err(|_| USAGE)?;
+    let company = match p.get("company") {
+        Some(c) => Some(positive_id(Some(c)).ok_or(USAGE)?),
+        None => None,
+    };
+    let offset = match p.get("offset") {
+        Some(o) => o
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|o| (0..=100_000).contains(o))
+            .ok_or(USAGE)?,
+        None => 0,
+    };
+    if !known {
+        return Err(USAGE);
+    }
+    Ok(FundVotesQuery {
+        of,
+        season,
+        company,
+        offset,
+    })
+}
+
 /// The `/v1/events` filter from the query string, checked.
 pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
     let params = query_params(query)?;
@@ -102,6 +221,113 @@ pub fn event_filter(query: &str) -> Result<oe_store::EventFilter, String> {
     Ok(f)
 }
 
+/// The `/v1/insider-trades` filter from the query string, checked. `csv`
+/// raises the row cap from 200 (a page) to 10,000 (a download).
+pub fn insider_trade_filter(
+    query: &str,
+    csv: bool,
+) -> Result<oe_store::InsiderTradeFilter, String> {
+    let params = query_params(query)?;
+    let cap = if csv {
+        oe_store::INSIDER_CSV_MAX_ROWS
+    } else {
+        oe_store::INSIDER_PAGE_MAX
+    };
+    let mut f = oe_store::InsiderTradeFilter {
+        limit: if csv { cap } else { 50 },
+        ..Default::default()
+    };
+    for (k, v) in &params {
+        let v = v.trim();
+        if v.is_empty() {
+            continue;
+        }
+        match k.as_str() {
+            "since" | "until" => {
+                if !is_date(v) {
+                    return Err(format!("{k} must be a date YYYY-MM-DD"));
+                }
+                if k == "since" {
+                    f.since = Some(v.to_string());
+                } else {
+                    f.until = Some(v.to_string());
+                }
+            }
+            "side" => {
+                f.side = oe_store::TradeSide::parse(v).ok_or("side must be buy, sell or both")?
+            }
+            "role" => {
+                let mut roles = Vec::new();
+                for word in v.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+                    let g = oe_store::RoleGroup::parse(word).ok_or(
+                        "role must be a comma-separated list of ceo, cfo, officer, director, ten_percent",
+                    )?;
+                    if !roles.contains(&g) {
+                        roles.push(g);
+                    }
+                }
+                f.roles = roles;
+            }
+            "min_value" | "max_value" => {
+                let m: f64 = v.parse().map_err(|_| format!("{k} must be a number"))?;
+                if !m.is_finite() || m < 0.0 {
+                    return Err(format!("{k} must be a number of 0 or more"));
+                }
+                if k == "min_value" {
+                    f.min_value = Some(m);
+                } else {
+                    f.max_value = Some(m);
+                }
+            }
+            "ticker" => {
+                if v.len() > 12
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                {
+                    return Err("ticker must be letters, digits, '.' or '-'".into());
+                }
+                f.ticker = Some(v.to_string());
+            }
+            "cik" => {
+                f.issuer_cik = Some(
+                    v.parse::<i64>()
+                        .ok()
+                        .filter(|c| *c > 0)
+                        .ok_or("cik must be a positive number")?,
+                )
+            }
+            "exclude_plan" => {
+                f.exclude_plan = match v {
+                    "1" | "true" => true,
+                    "0" | "false" => false,
+                    _ => return Err("exclude_plan must be 1 or 0".into()),
+                }
+            }
+            "sort" => {
+                f.sort = oe_store::TradeSort::parse(v)
+                    .ok_or("sort must be value, filed or pct_change")?
+            }
+            "limit" => {
+                f.limit = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=cap).contains(n))
+                    .ok_or_else(|| format!("limit must be 1 to {cap}"))?
+            }
+            "offset" => {
+                f.offset = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (0..=1_000_000).contains(n))
+                    .ok_or("offset must be 0 to 1000000")?
+            }
+            other => return Err(format!("unknown parameter {other:?}")),
+        }
+    }
+    Ok(f)
+}
+
 /// Every frozen `/v1` route `(method, path)` served by `oe serve`.
 /// Used for `405 Method Not Allowed` checks and verified against
 /// `docs/api-v1.md` by `api_docs_tests`.
@@ -115,9 +341,17 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/flow"),
     ("GET", "/v1/events"),
     ("GET", "/v1/events/counts"),
+    ("GET", "/v1/insider-trades"),
+    ("GET", "/v1/insider-trades.csv"),
     ("GET", "/v1/company"),
     ("GET", "/v1/company/as-of"),
+    ("GET", "/v1/company/private-raises"),
+    ("GET", "/v1/company/context"),
+    ("GET", "/v1/company/washington"),
     ("GET", "/v1/companies"),
+    ("GET", "/v1/votes/company"),
+    ("GET", "/v1/votes/matter"),
+    ("GET", "/v1/votes/fund"),
     ("GET", "/v1/filing"),
     ("GET", "/v1/trades"),
     ("GET", "/v1/history"),
@@ -131,16 +365,27 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/holdings/profile"),
     ("GET", "/v1/holdings/family"),
     ("GET", "/v1/holdings/changes"),
+    ("GET", "/v1/holdings/managers"),
+    ("GET", "/v1/holdings/compare"),
+    ("GET", "/v1/holdings/compare.csv"),
+    ("GET", "/v1/holdings/moves"),
+    ("GET", "/v1/holdings/moves/positions"),
     ("GET", "/v1/holders"),
+    ("GET", "/v1/network"),
+    ("GET", "/v1/network/interlocks"),
+    ("GET", "/v1/network/leaders"),
     ("GET", "/v1/funds/company"),
     ("GET", "/v1/funds/series"),
     ("GET", "/v1/funds/search"),
     ("GET", "/v1/investor"),
     ("GET", "/v1/investor/card"),
     ("GET", "/v1/investor/notices"),
+    ("GET", "/v1/investor/form-d"),
     ("GET", "/v1/review"),
     ("GET", "/v1/officials/trades"),
     ("GET", "/v1/officials/active"),
+    ("GET", "/v1/officials/rankings"),
+    ("GET", "/v1/officials/committees"),
     ("GET", "/v1/studies"),
     ("GET", "/v1/studies/cases"),
     ("GET", "/v1/studies/figures.csv"),
@@ -153,6 +398,41 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/lab/strategy"),
     ("GET", "/v1/lab/recommendations"),
 ];
+
+/// `owner` (self, spouse, joint, child) and `committee` (an id such as HSAG)
+/// of a query; a plain 400 when either is not valid.
+fn owner_and_committee(
+    p: &std::collections::HashMap<String, String>,
+) -> Result<(Option<String>, Option<String>), Response> {
+    let owner = match p.get("owner").map(|v| v.trim()) {
+        None | Some("") => None,
+        Some(v) if oe_store::house_rankings::owner_clause(v).is_some() => Some(v.to_string()),
+        Some(_) => {
+            return Err(Response::error(
+                400,
+                "owner must be self, spouse, joint or child",
+            ))
+        }
+    };
+    let committee = match p.get("committee").map(|v| v.trim()) {
+        None | Some("") => None,
+        Some(v) if v.len() <= 10 && v.bytes().all(|c| c.is_ascii_alphanumeric()) => {
+            Some(v.to_string())
+        }
+        Some(_) => return Err(Response::error(400, "committee must look like HSAG")),
+    };
+    Ok((owner, committee))
+}
+
+/// Today's date in New York, from the database's clock.
+fn eastern_today(client: &mut oe_store::Client) -> Result<String, oe_store::StoreError> {
+    Ok(client
+        .query_one(
+            "SELECT (now() AT TIME ZONE 'America/New_York')::date::text",
+            &[],
+        )?
+        .get(0))
+}
 
 pub(crate) struct Shared {
     pub(crate) cfg: Config,
@@ -263,9 +543,17 @@ impl Worker {
                 oe_store::flow_by_day(c).map(|(days, left)| flow_json(&days, left))
             }),
             ("GET", "/v1/events") => self.events(req),
+            ("GET", "/v1/insider-trades") => self.insider_trades(req),
+            ("GET", "/v1/insider-trades.csv") => self.insider_trades_csv(req),
             ("GET", "/v1/company") => self.company(req),
             ("GET", "/v1/company/as-of") => self.company_as_of(req),
+            ("GET", "/v1/company/private-raises") => self.company_private_raises(req),
+            ("GET", "/v1/company/context") => self.company_context(req),
+            ("GET", "/v1/company/washington") => self.company_washington(req),
             ("GET", "/v1/companies") => self.companies(req),
+            ("GET", "/v1/votes/company") => self.votes_company(req),
+            ("GET", "/v1/votes/matter") => self.votes_matter(req),
+            ("GET", "/v1/votes/fund") => self.votes_fund(req),
             ("GET", "/v1/filing") => self.filing(req),
             ("GET", "/v1/trades") => self.trades(req),
             ("GET", "/v1/history") => self.cached("history", |c| {
@@ -281,9 +569,13 @@ impl Worker {
             ("GET", "/v1/holdings/company") => self.holdings_company(req),
             ("GET", "/v1/holdings/periods") => self.holdings_periods(),
             ("GET", "/v1/holders") => self.holders(req),
+            ("GET", "/v1/network") => self.network(req),
+            ("GET", "/v1/network/interlocks") => self.network_interlocks(req),
+            ("GET", "/v1/network/leaders") => self.network_leaders(req),
             ("GET", "/v1/investor") => self.investor(req),
             ("GET", "/v1/investor/card") => self.investor_card(req),
             ("GET", "/v1/investor/notices") => self.investor_notices(req),
+            ("GET", "/v1/investor/form-d") => self.investor_form_d(req),
             ("GET", "/v1/review") => self.review(req),
             ("GET", "/v1/holdings/profile") => self.holdings_profile(req),
             ("GET", "/v1/holdings/family") => self.holdings_family(req),
@@ -291,8 +583,15 @@ impl Worker {
             ("GET", "/v1/funds/series") => self.funds_series(req),
             ("GET", "/v1/funds/search") => self.funds_search(req),
             ("GET", "/v1/holdings/changes") => self.holdings_changes(req),
+            ("GET", "/v1/holdings/managers") => self.holdings_managers(req),
+            ("GET", "/v1/holdings/compare") => self.holdings_compare(req),
+            ("GET", "/v1/holdings/compare.csv") => self.holdings_compare_csv(req),
+            ("GET", "/v1/holdings/moves") => self.holdings_moves(req),
+            ("GET", "/v1/holdings/moves/positions") => self.holdings_move_positions(req),
             ("GET", "/v1/officials/trades") => self.official_trades(req),
             ("GET", "/v1/officials/active") => self.officials_active(req),
+            ("GET", "/v1/officials/rankings") => self.officials_rankings(req),
+            ("GET", "/v1/officials/committees") => self.officials_committees(req),
             ("GET", "/v1/studies") => {
                 let client = match self.db() {
                     Ok(c) => c,
@@ -347,6 +646,42 @@ impl Worker {
         })
     }
 
+    fn insider_trades(&mut self, req: &Request) -> Response {
+        let filter = match insider_trade_filter(&req.query, false) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("insider-trades:{}", req.query);
+        self.cached(&key, |client| {
+            let page = oe_store::insider_trades(client, &filter)?;
+            Ok(insider_trades_json(&page, filter.limit, filter.offset))
+        })
+    }
+
+    fn insider_trades_csv(&mut self, req: &Request) -> Response {
+        let filter = match insider_trade_filter(&req.query, true) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::insider_trades(client, &filter) {
+            Ok(page) => Response {
+                status: 200,
+                content_type: "text/csv; charset=utf-8",
+                body: oe_store::insider_trades_csv(&page.rows).into_bytes(),
+                headers: Vec::new(),
+            }
+            .with(
+                "Content-Disposition",
+                "attachment; filename=\"insider-trades.csv\"".to_string(),
+            ),
+            Err(e) => self.store_error(e),
+        }
+    }
+
     fn company(&mut self, req: &Request) -> Response {
         let cik = match query_params(&req.query) {
             Ok(p) => p.get("cik").and_then(|c| c.trim().parse::<i64>().ok()),
@@ -364,6 +699,91 @@ impl Worker {
             Ok(None) => Response::error(404, "no Form 3/4/5 filing names this company"),
             Err(e) => self.store_error(e),
         }
+    }
+
+    fn company_context(&mut self, req: &Request) -> Response {
+        let cik = match query_params(&req.query) {
+            Ok(p) => p.get("cik").and_then(|c| c.trim().parse::<i64>().ok()),
+            Err(_) => None,
+        };
+        let Some(cik) = cik.filter(|c| *c > 0) else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_context(client, cik) {
+            Ok(c) => Response::json(200, super::contextjson::context_json(&c)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` the company: its lobbying reports and federal contracts
+    /// (ADR 0020), as separate facts.
+    fn company_washington(&mut self, req: &Request) -> Response {
+        let params = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let cik = params
+            .get("cik")
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0);
+        let Some(cik) = cik.filter(|_| params.len() == 1) else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        self.cached(&format!("washington:{cik}"), |c| {
+            oe_store::company_washington(c, cik, None)
+                .map(|w| super::washingtonjson::washington_json(&w))
+        })
+    }
+
+    /// `?cik=[&season=|&meeting=]`: how funds and managers voted at one
+    /// company's meetings (Form N-PX, ADR 0021).
+    fn votes_company(&mut self, req: &Request) -> Response {
+        let q = match company_votes_query(&req.query) {
+            Ok(q) => q,
+            Err(m) => return Response::error(400, m),
+        };
+        self.cached(&format!("votes:{}", req.query), |c| {
+            let v = oe_store::company_votes(c, q.cik, q.season, q.meeting.as_deref(), 25)?;
+            let coverage = oe_store::npx_coverage(c)?;
+            Ok(super::votesjson::company_votes_json(&v, &coverage))
+        })
+    }
+
+    /// `?id=[&side=against_management]`: who voted how on one matter.
+    fn votes_matter(&mut self, req: &Request) -> Response {
+        let (id, against) = match matter_query(&req.query) {
+            Ok(q) => q,
+            Err(m) => return Response::error(400, m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::matter_votes(client, id, against, 100) {
+            Ok(Some(m)) => Response::json(200, super::votesjson::matter_votes_json(&m)),
+            Ok(None) => Response::error(404, "no such matter"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?series=|cik=[&season=&company=&offset=]`: how one fund series or
+    /// manager voted in a season.
+    fn votes_fund(&mut self, req: &Request) -> Response {
+        let q = match fund_votes_query(&req.query) {
+            Ok(q) => q,
+            Err(m) => return Response::error(400, m),
+        };
+        self.cached(&format!("votesfund:{}", req.query), |c| {
+            let v = oe_store::filer_votes(c, &q.of, q.season, q.company, q.offset, 25)?;
+            Ok(match v {
+                Some(v) => format!("{{\"votes\":{}}}", super::votesjson::filer_votes_json(&v)),
+                None => "{\"votes\":null}".to_string(),
+            })
+        })
     }
 
     fn filing(&mut self, req: &Request) -> Response {
@@ -409,6 +829,56 @@ impl Worker {
         match oe_store::company_as_of(client, cik, &date) {
             Ok(Some(v)) => Response::json(200, as_of_json(&v)),
             Ok(None) => Response::error(400, "the date is after today (US Eastern)"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?cik=` the company (as issuer), optional `&as_of=YYYY-MM-DD`: its private
+    /// offerings from Form D filings (ADR 0019).
+    fn company_private_raises(&mut self, req: &Request) -> Response {
+        let params = query_params(&req.query).unwrap_or_default();
+        let cik = params
+            .get("cik")
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .filter(|c| *c > 0);
+        let as_of = params.get("as_of").map(|d| d.trim().to_string());
+        let (Some(cik), true) = (
+            cik,
+            as_of
+                .as_deref()
+                .is_none_or(|d| is_date(d) && d >= "2008-01-01"),
+        ) else {
+            return Response::error(
+                400,
+                "expected ?cik=<the company's CIK> and, optionally, &as_of=<YYYY-MM-DD, 2008-01-01 or later>",
+            );
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::company_private_raises(client, cik, as_of.as_deref()) {
+            Ok(p) => Response::json(200, private_raises_json(&p)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// `?id=` an investor id or an identity key: the private offerings that
+    /// name them as officer, director or promoter.
+    fn investor_form_d(&mut self, req: &Request) -> Response {
+        let id = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("id").map(|v| v.trim().to_string()))
+            .filter(|v| !v.is_empty() && v.len() <= 200);
+        let Some(id) = id else {
+            return Response::error(400, "expected ?id=<investor id or identity key>");
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::investor_form_d(client, &id) {
+            Ok(f) => Response::json(200, investor_form_d_json(&f)),
             Err(e) => self.store_error(e),
         }
     }
@@ -631,12 +1101,18 @@ impl Worker {
         if since.as_ref().is_some_and(|d| !is_date(d)) {
             return Response::error(400, "since must be a date YYYY-MM-DD");
         }
+        let (owner, committee) = match owner_and_committee(&p) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
         let f = oe_store::OfficialTradeFilter {
             bioguide,
             ticker,
             issuer_cik: p.get("cik").and_then(|v| v.parse().ok()),
             side,
             since,
+            owner,
+            committee,
             limit: p
                 .get("limit")
                 .and_then(|v| v.parse::<i64>().ok())
@@ -675,10 +1151,135 @@ impl Worker {
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(25)
             .clamp(1, 200);
-        let key = format!("active|{}|{limit}", since.as_deref().unwrap_or(""));
+        let (owner, committee) = match owner_and_committee(&p) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let key = format!(
+            "active|{}|{limit}|{}|{}",
+            since.as_deref().unwrap_or(""),
+            owner.as_deref().unwrap_or(""),
+            committee.as_deref().unwrap_or("")
+        );
         self.cached(&key, |c| {
-            oe_store::member_activity(c, since.as_deref(), limit).map(|rows| activity_json(&rows))
+            oe_store::member_activity_for(
+                c,
+                since.as_deref(),
+                owner.as_deref(),
+                committee.as_deref(),
+                limit,
+            )
+            .map(|rows| activity_json(&rows))
         })
+    }
+
+    /// `side=buy|sale` (default buy), `order=members|trades|value` (default
+    /// members), `since`, `until`, `owner`, `committee`, `sector`, `limit`.
+    fn officials_rankings(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let side = match p.get("side").map(String::as_str) {
+            None | Some("") | Some("buy") => oe_store::RankSide::Buy,
+            Some("sale") => oe_store::RankSide::Sale,
+            Some(_) => return Response::error(400, "side must be buy or sale"),
+        };
+        let order = match p.get("order").map(String::as_str) {
+            None | Some("") | Some("members") => oe_store::RankOrder::Members,
+            Some("trades") => oe_store::RankOrder::Trades,
+            Some("value") => oe_store::RankOrder::Value,
+            Some(_) => return Response::error(400, "order must be members, trades or value"),
+        };
+        let mut dates = Vec::new();
+        for k in ["since", "until"] {
+            let v = p
+                .get(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+            if v.as_ref().is_some_and(|d| !is_date(d)) {
+                return Response::error(400, &format!("{k} must be a date YYYY-MM-DD"));
+            }
+            dates.push(v);
+        }
+        let until = dates.pop().flatten();
+        let since = dates.pop().flatten();
+        if let (Some(a), Some(b)) = (&since, &until) {
+            if a > b {
+                return Response::error(400, "since must not be after until");
+            }
+        }
+        let (owner, committee) = match owner_and_committee(&p) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let sector = match p.get("sector").map(|v| v.trim()) {
+            None | Some("") => None,
+            Some(v) if v.len() == 1 && (v == "?" || matches!(v.as_bytes()[0], b'A'..=b'J')) => {
+                Some(v.to_string())
+            }
+            Some(_) => return Response::error(400, "sector must be a letter A to J or ?"),
+        };
+        let limit = match p.get("limit") {
+            None => 25,
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if (1..=oe_store::MAX_RANK_LIMIT).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 100"),
+            },
+        };
+        let f = oe_store::RankingFilter {
+            since,
+            until,
+            side,
+            order,
+            owner,
+            committee,
+            sector,
+            limit,
+        };
+        let key = format!(
+            "rankings|{}|{}|{}|{}|{}|{}|{}|{}",
+            super::rankingsjson::side_word(f.side),
+            super::rankingsjson::order_word(f.order),
+            f.since.as_deref().unwrap_or(""),
+            f.until.as_deref().unwrap_or(""),
+            f.owner.as_deref().unwrap_or(""),
+            f.committee.as_deref().unwrap_or(""),
+            f.sector.as_deref().unwrap_or(""),
+            f.limit
+        );
+        self.cached(&key, |c| {
+            oe_store::house_ranking(c, &f).map(|r| super::rankingsjson::ranking_json(&r))
+        })
+    }
+
+    /// Without `bioguide`: the House and joint committees to choose from.
+    /// With it: that member's committees at the snapshot.
+    fn officials_committees(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let bioguide = p
+            .get("bioguide")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        if bioguide
+            .as_ref()
+            .is_some_and(|b| b.len() > 10 || !b.bytes().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return Response::error(400, "bioguide must look like P000197");
+        }
+        match bioguide {
+            None => self.cached("committees|", |c| {
+                oe_store::house_committee_choices(c)
+                    .map(|x| super::rankingsjson::committee_choices_json(&x))
+            }),
+            Some(b) => self.cached(&format!("committees|{b}"), |c| {
+                oe_store::member_committees(c, &b)
+                    .map(|x| super::rankingsjson::member_committees_json(&x))
+            }),
+        }
     }
 
     fn prices(&mut self, req: &Request) -> Response {
@@ -759,6 +1360,102 @@ impl Worker {
                 Some(h) => Ok(company_holders_json(&h)),
                 None => Ok("{\"holders\":null}".into()),
             }
+        })
+    }
+
+    /// The 13F managers, largest first, or those a name search finds.
+    fn holdings_managers(&mut self, req: &Request) -> Response {
+        let f = match managers_query(&req.query) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("managers:{}", req.query);
+        self.cached(&key, |client| {
+            oe_store::manager_list(client, f.text.as_deref(), f.sort, f.limit, f.offset)
+                .map(|l| managers_json(&l))
+        })
+    }
+
+    /// One manager's two quarters side by side.
+    fn holdings_compare(&mut self, req: &Request) -> Response {
+        let f = match compare_query(&req.query, false) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("compare:{}", req.query);
+        self.cached(&key, |client| {
+            let Some(c) =
+                oe_store::manager_compare(client, f.cik, f.from.as_deref(), f.to.as_deref())?
+            else {
+                return Ok("{\"compare\":null}".into());
+            };
+            let found = oe_store::select_rows(&c.rows, &f.view);
+            let mut page: Vec<oe_store::CompareRow> = found
+                .iter()
+                .skip(f.offset)
+                .take(f.limit)
+                .map(|r| (*r).clone())
+                .collect();
+            oe_store::add_tickers(client, &mut page)?;
+            Ok(compare_json(&c, found.len(), &page))
+        })
+    }
+
+    fn holdings_compare_csv(&mut self, req: &Request) -> Response {
+        let f = match compare_query(&req.query, true) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let found = oe_store::manager_compare(client, f.cik, f.from.as_deref(), f.to.as_deref())
+            .and_then(|c| match c {
+                Some(mut c) if c.problem.is_none() => {
+                    oe_store::add_tickers(client, &mut c.rows)?;
+                    Ok(Some(c))
+                }
+                _ => Ok(None),
+            });
+        match found {
+            Ok(Some(c)) => Response {
+                status: 200,
+                content_type: "text/csv; charset=utf-8",
+                body: oe_store::compare_csv(&c, &oe_store::select_rows(&c.rows, &f.view))
+                    .into_bytes(),
+                headers: Vec::new(),
+            }
+            .with(
+                "Content-Disposition",
+                "attachment; filename=\"fund-compare.csv\"".to_string(),
+            ),
+            Ok(None) => Response::error(404, "these two quarters cannot be compared"),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// Companies by how many managers opened, added, trimmed or closed them.
+    fn holdings_moves(&mut self, req: &Request) -> Response {
+        let f = match moves_query(&req.query, false) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("moves:{}", req.query);
+        self.cached(&key, |client| {
+            oe_store::company_moves(client, &f).map(|p| company_moves_json(&p))
+        })
+    }
+
+    /// The largest single new positions and additions.
+    fn holdings_move_positions(&mut self, req: &Request) -> Response {
+        let f = match moves_query(&req.query, true) {
+            Ok(f) => f,
+            Err(m) => return Response::error(400, &m),
+        };
+        let key = format!("move-positions:{}", req.query);
+        self.cached(&key, |client| {
+            oe_store::position_moves(client, &f).map(|p| position_moves_json(&p))
         })
     }
 
@@ -1063,6 +1760,89 @@ impl Worker {
                 Some(v) => Ok(holder_view_json(&v)),
                 None => Ok("{\"holders\":null}".into()),
             }
+        })
+    }
+
+    /// `?id=` (investor id or identity key) or `?cik=` (company), `depth=1|2`
+    /// (default 1), `all_time=0|1`.
+    fn network(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let center = match (p.get("id"), p.get("cik")) {
+            (Some(id), None) => {
+                let id = id.trim().to_string();
+                if id.is_empty() || id.len() > 200 {
+                    return Response::error(400, "id must be 1 to 200 characters");
+                }
+                oe_store::Center::Investor(id)
+            }
+            (None, Some(c)) => match c.trim().parse::<i64>() {
+                Ok(c) if c > 0 => oe_store::Center::Company(c),
+                _ => return Response::error(400, "cik must be a positive integer"),
+            },
+            _ => return Response::error(400, "expected exactly one of ?id= or ?cik="),
+        };
+        let depth: u8 = match p.get("depth").map(|v| v.trim()) {
+            None | Some("1") => 1,
+            Some("2") => 2,
+            _ => return Response::error(400, "depth must be 1 or 2"),
+        };
+        let all_time = match p.get("all_time").map(|v| v.trim()) {
+            None | Some("0") => false,
+            Some("1") => true,
+            _ => return Response::error(400, "all_time must be 0 or 1"),
+        };
+        let key = match &center {
+            oe_store::Center::Investor(id) => format!("network:id:{id}:{depth}:{all_time}"),
+            oe_store::Center::Company(c) => format!("network:cik:{c}:{depth}:{all_time}"),
+        };
+        self.cached(&key, |client| {
+            let as_of = eastern_today(client)?;
+            let limits = oe_store::Limits::for_depth(depth);
+            match oe_store::neighbourhood(client, &center, depth, all_time, &as_of, &limits)? {
+                Some(n) => Ok(super::networkjson::network_json(&n)),
+                None => Ok("{\"network\":null}".into()),
+            }
+        })
+    }
+
+    /// `?cik=` (the company).
+    fn network_interlocks(&mut self, req: &Request) -> Response {
+        let Some(cik) = query_params(&req.query)
+            .ok()
+            .and_then(|p| p.get("cik").and_then(|c| c.trim().parse::<i64>().ok()))
+            .filter(|c| *c > 0)
+        else {
+            return Response::error(400, "expected ?cik=<the company's CIK>");
+        };
+        self.cached(&format!("interlocks:{cik}"), |client| {
+            let as_of = eastern_today(client)?;
+            match oe_store::board_interlocks(client, cik, &as_of)? {
+                Some(i) => Ok(super::networkjson::interlocks_json(&i)),
+                None => Ok("{\"interlocks\":null}".into()),
+            }
+        })
+    }
+
+    /// `limit=1..=100` (default 25).
+    fn network_leaders(&mut self, req: &Request) -> Response {
+        let p = match query_params(&req.query) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let limit = match p.get("limit") {
+            None => 25,
+            Some(v) => match v.trim().parse::<usize>() {
+                Ok(n) if (1..=100).contains(&n) => n,
+                _ => return Response::error(400, "limit must be 1 to 100"),
+            },
+        };
+        self.cached(&format!("leaders:{limit}"), |client| {
+            let as_of = eastern_today(client)?;
+            let l = oe_store::interlock_leaders(client, limit, &as_of)?;
+            Ok(super::networkjson::leaders_json(&l))
         })
     }
 

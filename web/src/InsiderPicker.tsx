@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Name } from "./EventList";
 import { money } from "./format";
 import type { Mark } from "./insights";
 
@@ -78,7 +79,7 @@ export function InsiderPicker({
           <li key={p.owner_cik}>
             <label>
               <input type="checkbox" checked={isOn(p.owner_cik)} onChange={() => toggle(p.owner_cik)} />
-              <span className="name">{p.name || `CIK ${p.owner_cik}`}</span>
+              <span className="name">{p.name ? <Name name={p.name} /> : `CIK ${p.owner_cik}`}</span>
               <span className="muted">
                 {p.bought > 0 && <span className="buy-text">bought {money(p.bought)}</span>}
                 {p.bought > 0 && p.sold > 0 && " · "}

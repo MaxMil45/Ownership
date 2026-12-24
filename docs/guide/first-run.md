@@ -33,9 +33,15 @@ The app opens on the home page with one search box. With one day loaded:
 - **Latest events** lists what the rules found that day: planned insider sales, new 13Ds, insiders' plan terminations, perhaps a cluster of insider buys. Each event has its filing.
 - **Search** finds any company, insider or fund that filed that day. Open a company to see its insiders, their trades on the reported price, and who holds it.
 - Click any **receipt** (a filing link) to open the filing's page: when it became public, where the stored copy came from, what amended it, and the events that cite it. The small ↗ beside it opens the SEC's copy.
-- **Data health** (top bar) says how recent each source is. With one day, most say how little is loaded; that is expected.
+- **Data health** (*More* menu) says how recent each source is. With one day, most say how little is loaded; that is expected.
 
 Some pages are empty until more is loaded: History needs a price file, Congress needs the House reports, funds need the 13F data sets.
+
+## Check a correction
+
+Open an insider filing from a receipt. **Day before** and **Public date** replay the company at the end of two New York days. These are whole days, so other filings can also affect the comparison. A single download can leave the earlier day empty.
+
+When linked rows differ, use **Compare linked rows** under **What it says**. Pick a field such as shares or price to see only the affected rows. Check the original row numbers and both filings, since reordering can look like a correction. Unapplied amendments stay separate.
 
 ## Load more
 

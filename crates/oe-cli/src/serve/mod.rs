@@ -59,16 +59,22 @@ const LOOKUP_LIMIT: usize = 10;
 #[cfg(test)]
 mod api_docs_tests;
 pub(crate) mod auth;
+pub(crate) mod contextjson;
+pub(crate) mod fundsjson;
 pub(crate) mod handlers;
 pub(crate) mod http;
 pub(crate) mod json;
 pub(crate) mod labjson;
+pub(crate) mod networkjson;
+pub(crate) mod rankingsjson;
+pub(crate) mod votesjson;
+pub(crate) mod washingtonjson;
 
 use auth::{app_response, check, load_or_make_token, new_token, Config, Decision};
 #[cfg(test)]
 use auth::{is_token, origin_allowed};
 #[cfg(test)]
-use handlers::event_filter;
+use handlers::{event_filter, insider_trade_filter};
 use handlers::{Shared, Worker};
 #[cfg(test)]
 use http::{app_file, parse_head, percent_decode, Request};
@@ -279,7 +285,7 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
         token_file.display()
     );
     println!(
-        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/company?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research, GET /v1/lab{{,/strategy,/recommendations}}"
+        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/insider-trades{{,.csv}}, GET /v1/company?cik=, GET /v1/company/context?cik=, GET /v1/company/washington?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/network{{,/interlocks,/leaders}}, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active,rankings,committees}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research, GET /v1/lab{{,/strategy,/recommendations}}"
     );
     println!("Ctrl+C stops it. Looked-up names are never logged.");
     if open && app_dir.is_some() {
@@ -384,6 +390,46 @@ mod tests {
         assert!(parse_head("GET / HTTP/2").is_err());
         assert!(parse_head("GET / HTTP/1.1\r\nno colon").is_err());
         assert!(parse_head("GET /  HTTP/1.1").is_err());
+    }
+
+    #[test]
+    fn insider_trade_filters_are_checked() {
+        use oe_store::{RoleGroup, TradeSide, TradeSort};
+        let f = insider_trade_filter(
+            "since=2026-11-01&until=2026-11-30&side=buy&role=ceo,cfo,ceo&min_value=1e5&max_value=5e6&ticker=BRK.B&cik=5&exclude_plan=1&sort=pct_change&limit=20&offset=40",
+            false,
+        )
+        .unwrap();
+        assert_eq!(f.since.as_deref(), Some("2026-11-01"));
+        assert_eq!(f.side, TradeSide::Buy);
+        assert_eq!(f.roles, vec![RoleGroup::Ceo, RoleGroup::Cfo]);
+        assert_eq!((f.min_value, f.max_value), (Some(1e5), Some(5e6)));
+        assert_eq!(f.issuer_cik, Some(5));
+        assert!(f.exclude_plan);
+        assert_eq!(f.sort, TradeSort::PctChange);
+        assert_eq!((f.limit, f.offset), (20, 40));
+        let d = insider_trade_filter("", false).unwrap();
+        assert_eq!((d.limit, d.since, d.side), (50, None, TradeSide::Both));
+        assert_eq!(insider_trade_filter("", true).unwrap().limit, 10_000);
+        assert!(insider_trade_filter("limit=201", false).is_err());
+        assert!(insider_trade_filter("limit=10000", true).is_ok());
+        assert!(insider_trade_filter("limit=10001", true).is_err());
+        for bad in [
+            "since=yesterday",
+            "side=hold",
+            "role=boss",
+            "min_value=-1",
+            "min_value=NaN",
+            "ticker=A%27B",
+            "cik=0",
+            "exclude_plan=maybe",
+            "sort=size",
+            "colour=red",
+            "limit=0",
+            "offset=-1",
+        ] {
+            assert!(insider_trade_filter(bad, false).is_err(), "{bad}");
+        }
     }
 
     #[test]

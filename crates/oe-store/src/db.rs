@@ -186,6 +186,26 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0043_price_raw_close_index",
         include_str!("../../../migrations/0043_price_raw_close_index.sql"),
     ),
+    (
+        "0044_open_market_index",
+        include_str!("../../../migrations/0044_open_market_index.sql"),
+    ),
+    (
+        "0045_form_d",
+        include_str!("../../../migrations/0045_form_d.sql"),
+    ),
+    (
+        "0046_washington",
+        include_str!("../../../migrations/0046_washington.sql"),
+    ),
+    (
+        "0047_fund_moves",
+        include_str!("../../../migrations/0047_fund_moves.sql"),
+    ),
+    (
+        "0048_npx_votes",
+        include_str!("../../../migrations/0048_npx_votes.sql"),
+    ),
 ];
 
 #[derive(Debug)]

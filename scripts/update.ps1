@@ -40,6 +40,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 $env:DATABASE_URL = "postgres://oe:oe_dev_only@127.0.0.1:55432/$Database"
 
+# Confirm-DbPort, Get-BackupNote
+. (Join-Path $PSScriptRoot "db-ready.ps1")
+
 function Say([string]$t) { Write-Host "$(Get-Date -Format T) $t" }
 
 if (-not $env:OE_USER_AGENT) {
@@ -67,7 +70,7 @@ if (Test-Path $lock) {
     if ($other -and (Get-Process -Id $other -ErrorAction SilentlyContinue)) { Say "another update is running (process $other)"; exit 1 }
 }
 $busy = Get-CimInstance Win32_Process -Filter "Name = 'oe.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '\s(follow|daily-\S+|bulk-insider|house-ptr|recent-form4)(\s|$)' }
+    Where-Object { $_.CommandLine -match '\s(follow|daily-\S+|bulk-insider|house-ptr|recent-form4|npx)(\s|$)' }
 if ($busy) { Say "a download is running (oe $($busy[0].CommandLine -replace '^.*oe.exe\"?\s*','')). Wait for it, or close it: they share the SEC's request limit."; exit 1 }
 # Any other oe from this folder (a long load such as bulk-13f) keeps Windows
 # from replacing oe.exe, so the build below would fail.
@@ -110,6 +113,11 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "could not create the database $Database" }
         }
     }
+    # Ready inside its container, then reachable from Windows.
+    $t = Get-Date
+    do { Start-Sleep 1; docker exec oe-postgres pg_isready -U oe -d ownership *> $null } while ($LASTEXITCODE -ne 0 -and ((Get-Date) - $t).TotalSeconds -lt 120)
+    if ($LASTEXITCODE -ne 0) { throw "the database did not become ready" }
+    if (-not (Confirm-DbPort)) { exit 1 }
     # Ready as soon as it answers (it was a fixed 10 s wait).
     $t = Get-Date
     do {
@@ -229,6 +237,9 @@ try {
     Say "mutual fund and ETF holdings (Form N-PORT data sets)"
     & $oe bulk-nport | Select-Object -Last 1
     Check-DbStep "bulk-nport"
+    Say "private offerings (Form D data sets)"
+    & $oe bulk-form-d | Select-Object -Last 1
+    Check-DbStep "bulk-form-d"
     Say "shares outstanding for each 13F quarter (percent of the company)"
     & $oe shares-outstanding --if-changed | Select-Object -Last 1
     Check-DbStep "shares-outstanding"
@@ -296,6 +307,24 @@ try {
     & $oe lab mark | Select-Object -Last 3
     Check-DbStep "lab mark"
 
+    # Lobbying and contracts (ADR 0020) come last: nothing else reads them, the
+    # monthly contracts run takes about an hour, and when one of these sites is
+    # down the day still counts as up to date.
+    if (-not $Quick) {
+        # Only tops up what a first sweep (run by you, see docs/how-to-run.md) read.
+        Say "lobbying reports posted since the last run (lda.gov)"
+        & $oe lda-reports --if-swept | Select-Object -Last 3
+        if ($LASTEXITCODE -ne 0) { Say "lobbying reports: not updated (see above); the next run tries again" }
+        Say "federal contracts (USAspending, at most once every 30 days; then about an hour)"
+        & $oe federal-contracts --max-age-days 30 | Select-Object -Last 3
+        if ($LASTEXITCODE -ne 0) { Say "federal contracts: not updated (see above); the next run goes on from here" }
+        # Form N-PX (ADR 0021): mostly filed in August. Only after a first run of
+        # `oe npx`, and at most 2,000 new filings a run (about ten minutes).
+        Say "proxy voting records filed since the last run (Form N-PX)"
+        & $oe npx --if-loaded --max 2000 | Select-Object -Last 6
+        if ($LASTEXITCODE -ne 0) { Say "voting records: not all updated (see above); the next run tries again" }
+    }
+
     # The rebuilds above analyze the tables they refill; this last pass also sets
     # the visibility maps after the day's loads (the first one, after db-load,
     # gives the steps in between fresh numbers).
@@ -322,6 +351,8 @@ try {
     $b = $last.ToString("yyyy-MM-dd")
     if ($last -lt $to) { Say "the SEC has not published $($last.AddDays(1).ToString('yyyy-MM-dd')) to $($to.ToString('yyyy-MM-dd')) yet: the next run starts there" }
     Set-Content $stateFile $b
+    $note = Get-BackupNote $repo
+    if ($note) { Say $note }
     Say "done: up to date through $b"
 }
 finally {

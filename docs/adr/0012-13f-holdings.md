@@ -249,3 +249,26 @@ do not give.
 In the holder view (addendum 4) a 13D/G holder without an SEC number joins a line only by its exact name key, and organisation keys keep the legal form. Large managers write their 13Gs without it: "Vanguard Capital Management" stood apart from its 13F line "VANGUARD CAPITAL MANAGEMENT LLC" on 182 of the 200 companies with the most 13F managers (2026-06-30), so the same holder appeared twice.
 
 `join_holders` now makes a second try: when the exact key finds nothing and the row's **own name has no legal form**, it joins the single line whose name, with legal forms and suffixes left out (`name_tokens`), is the same, and only when that name has at least two words and no second line shares it. "X LP" never joins "X LLC", a name two lines share joins neither, and a one-word name joins nothing. Measured on those 200 companies: 363 13D/G rows joined by name (Vanguard Capital Management 182, Vanguard Portfolio Management 21 with percentages that agree, for example 13G 5.75% vs 13F 5.36%), 21 still alone, which are other filers (Wellington Management Company vs the 13F group, National Indemnity under Berkshire, State Street's trust company).
+
+## Addendum 10: the size check on the main quarter, for gaps only (2026-12-22)
+
+The check of addendum 2 (a company is refused when the shares reported for a CUSIP issuer are more than three times its shares outstanding) added up every report quarter in a data set and compared the sum with the latest count. A data set holds late reports for dozens of older quarters, so Crocs, Brinker, CrowdStrike and others were refused (Crocs: 3.2 times over 21 quarters, 1.1 in the main one), and General Electric was refused for 2021 because its count after the 2021 reverse split is an eighth of what was held before it.
+
+The two passes are unchanged. A third pass looks only at CUSIP issuers they leave unlinked: the company of the name **most** filers wrote is accepted when the shares of the quarter with the most holdings fit its count at that quarter, or its latest count.
+
+Two wider versions were measured and rejected: letting rarer names pass on one quarter attached "Janus Detroit Street Trust" (up to $22 B) to Janus Henderson; letting the first pass use the relaxed check moved holdings from a predecessor to the successor that now has its name (Howmet's 2019 holdings to Arconic Corp, American National to American Equity) and lost five links.
+
+Measured on all 28 loaded data sets (2020q1 to 2026 Q3 filings), old rule against new with the same names and counts: 495 company pairs gained (482,770 lines), none lost, none moved; linked value up by 0 to 1 point per data set.
+
+Still open: a company whose most written name does not resolve (Ferrari and CNH, written with "N V"; "FIRST CTZNS BANCSHS"; Academy Sports) reaches its company only through a rarer name, which the third pass does not use, so it stays unlinked in data sets with many late reports (2026 Q3: of companies with 100 or more managers in Q2, 52 fall below half; some of those were really taken over). Fixing it needs a way to tell such a name from "Janus Detroit" for Janus Henderson.
+
+Not fixed: some companies have a wrong share count on file (Granite Point's cover page gives a preferred class), so they stay unlinked. N-PORT linking does not give report quarters and is unchanged.
+
+## Addendum 11: the unit repair checks its own yardstick (2026-12-23)
+
+A value 300 to 3,000 times off the median of the managers holding the same security that quarter is put right by 1,000 (`value_scaled`). Since 2026-12-16 the median is taken per share class first, so that Berkshire's class A is not judged by class B. But a class is the title a filer typed: when five or more managers write "EQUITY" for common stock and most of them filed in the wrong unit, that small group's median is wrong, and the managers who filed correctly were "put right" into values 1,000 times off (Liontrust, 2022-03-31: IQVIA at $231,210 a share, $238B). About 2,900 class-quarters, 26,000 lines in 4,400 reports.
+
+- A class median 800 to 1,250 times off the company's own median (either way) is replaced by the company's. Berkshire's class A is about 1,500 times class B and is not touched; notes, warrants and rights are left out, their price can really be a thousandth of the share's.
+- A line no median can judge (fewer than 5 holders) follows the unit of its report when more than half of the report's judged lines (at least 3) were put right the same way.
+
+Limits: a security that really costs between 800 and 1,250 times the company's other class would be judged wrongly (none known), and a company held by few managers, most of them wrong, still has a wrong median. Applies after `oe bulk-13f --offline --rebuild`.

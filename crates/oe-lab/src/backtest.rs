@@ -730,8 +730,8 @@ mod tests {
             let at = 30 + rng.below(700);
             let sig = dates[at];
             let s = inputs.prices.get_mut(&cik).unwrap();
-            for k in at + 1..dates.len() {
-                s.close[k] *= 1.0 + 0.15 * ((k - at) as f64 / 63.0).min(1.0);
+            for (offset, close) in s.close[at + 1..dates.len()].iter_mut().enumerate() {
+                *close *= 1.0 + 0.15 * ((offset + 1) as f64 / 63.0).min(1.0);
             }
             let mut row = signal(cik, &sig.to_string(), "mid");
             row.reference = format!("e{i}");

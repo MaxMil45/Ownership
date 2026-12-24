@@ -1,0 +1,1386 @@
+# Which USAspending.gov recipients are which company (ADR 0020). A name alone is not enough: many unrelated
+# contractors share a listed company's name. Only a recipient listed here with yes, for the CIK its name matches,
+# is used. Public company names, no addresses. New names are written to data/contracts/to-review.tsv.
+recipient_id	issuer_cik	link	basis	recipient_name	state
+7152eecb-4abc-9281-2554-b4c39aa76ec8-P	1770787	yes	home state agrees	10X GENOMICS, INC.	CA
+8a5f84e3-148e-82f7-8dc1-81eefbba6caa-P	910638	yes	checked by hand	3D SYSTEMS, INC.	CO
+e6ee4b1e-77ed-93f2-628e-664878734e20-P	910638	yes	home state agrees	3D SYSTEMS, INC.	SC
+29ab01ce-ef72-15ef-b2db-c229f0c84471-P	66740	yes	home state agrees	3M COMPANY	MN
+b485f032-91a7-9b0c-3b0b-5a3379411fb0-P	1023731	yes	home state agrees	8X8, INC.	CA
+c842a5fa-c7af-3c3c-544a-e09763c33ae0-P	1555279	yes	home state agrees	908 DEVICES INC	MA
+ba1df258-9453-52a1-3a70-f52fbe2e9361-P	91142	yes	home state agrees	A. O. SMITH CORPORATION	WI
+2e048521-f6c1-1212-b83e-53212e8d264e-P	1750	yes	checked by hand	AAR CORP.	
+ccd1bc70-87d2-2cea-c86b-455b70ec3444-P	1800	yes	home state agrees	ABBOTT LABORATORIES	IL
+4b893934-0e74-c4ac-f525-6a2beb1f7b32-P	1800	yes	home state agrees	ABBOTT LABORATORIES INC.	IL
+0305b7a5-0295-089a-8056-f001a109f199-P	1800	yes	checked by hand	ABBOTT LABORATORIES, SA	
+7e593e62-cca3-7464-6ddb-745e23b9f566-P	1551152	yes	home state agrees	ABBVIE INC	IL
+eaf7820d-e554-186c-c8de-f3cce5301031-P	318306	yes	checked by hand	ABEONA THERAPEUTICS INC	
+b54af87f-6104-ded5-7d9a-d3dec6f764a0-P	771497	yes	home state agrees	ABM INDUSTRIES INC	NY
+c351c338-4dd9-cde7-e404-cddd070c284b-P	727207	yes	home state agrees	ACCELERATE DIAGNOSTICS, INC	AZ
+f0dcb24d-3396-9b00-9749-e63410c41e26-P	1467373	yes	checked by hand	ACCENTURE LTD	
+94222a5e-1a48-3f29-8427-27c102b3a616-P	1467373	yes	checked by hand	ACCENTURE PLC	
+4a15bfc5-f9fa-4e85-3789-8ea2cf3e2144-P	843006	yes	home state agrees	ACCESS NEWSWIRE INC.	NC
+388e0f76-56c2-ec76-8402-65d90bf8e9c3-P	1138723	yes	home state agrees	ACCURAY INCORPORATED	WI
+a70493e4-ceea-4047-0583-d5cc30ec42bc-P	1069308	yes	home state agrees	ACER THERAPEUTICS INC.	MA
+baaf0375-35f9-4578-ed5b-aaac24572d24-P	1144215	no	another company with this name	ACUITY INC	
+2f3333d0-82c2-0699-5c6a-9ecbf64e02a2-P	1478320	yes	home state agrees	ADAPTIVE BIOTECHNOLOGIES CORPORATION	WA
+182780a9-2001-ff45-cbcb-2058c5ed1112-P	1368514	yes	home state agrees	ADMA BIOLOGICS, INC.	NJ
+c0539a21-fc5e-54ff-f392-03191db82ebe-P	796343	yes	home state agrees	ADOBE INC	CA
+e4d7f434-673b-da63-aba8-313936fbda8a-P	927003	yes	checked by hand	ADVANCED ENERGY INDUSTRIES, INC	
+a06081ce-c098-17ac-69ff-3dd5d37a0c0c-P	1158838	yes	checked by hand	ADVANTEST CORPORATION	
+8234c14a-78cb-8b12-f0e0-33cb6382be27-P	868857	yes	home state agrees	AECOM	TX
+a903ddd8-55da-87cc-7c6b-4a6a8341cc19-P	868857	yes	checked by hand	AECOM TECHNOLOGY CORP	
+56feb3e0-4e18-1c20-a18b-39b612bd98e7-P	1828805	yes	home state agrees	AELUMA, INC.	CA
+5c230f88-bf30-19f8-5853-79c1472f53a9-P	1368622	yes	checked by hand	AEROVIRONMENT, INC	CA
+e81133c0-b7fc-c8d2-33d3-c9e6288946d0-P	1368622	yes	home state agrees	AEROVIRONMENT, INC.	VA
+240b898d-240b-e380-4d36-2d5c46933a00-P	1754170	yes	home state agrees	AERSALE, INC.	FL
+4282754e-9363-758b-0191-42f886a761c1-P	1754170	yes	checked by hand	AERSALE, INC.	TN
+dab71ad4-64f5-3487-c82c-b7740b393a9b-P	874761	yes	checked by hand	AES CORPORATION	MA
+64f155d6-18bb-4bdb-8339-f8d6a9f6e4be-P	1261249	yes	home state agrees	AGILE THERAPEUTICS, INC.	NJ
+666a7862-5108-d6ef-c070-fb6e1fcc526a-P	1090872	yes	home state agrees	AGILENT TECHNOLOGIES, INC.	CA
+85af7580-8ccc-aac5-3b90-52d2946ccac4-P	1090872	yes	home state agrees	AGILENT TECHNOLOGIES, INC.	CA
+da91d892-458a-eb7d-b0be-9de0a5a5f204-P	1090872	yes	checked by hand	AGILENT TECHNOLOGIES, INC.	DE
+1d0a42b4-243e-1fcb-a176-95eba8f81b1e-P	1439222	yes	home state agrees	AGIOS PHARMACEUTICALS, INC.	MA
+41576947-e837-2254-b0c7-c955b212393b-P	1631650	yes	checked by hand	AIMMUNE THERAPEUTICS, INC.	NJ
+865589ae-8f8c-dead-6607-991220738aab-P	1009891	yes	checked by hand	AIR INDUSTRIES GROUP	
+5c560163-cea6-8604-26cb-84e63fd6cdef-P	2969	yes	home state agrees	AIR PRODUCTS AND CHEMICALS, INC	PA
+366d258b-7ed7-3ced-0f5e-07730b3c40bc-P	894081	yes	checked by hand	AIR TRANSPORT SERVICES GROUP, INC.	
+072cc1de-9dba-2aca-a1d6-3ae25ae6b86e-P	1086222	yes	home state agrees	AKAMAI TECHNOLOGIES INC	MA
+6a0fcfd1-e1e5-115a-53b0-e571e49650e3-P	1517022	yes	home state agrees	AKEBIA THERAPEUTICS, INC.	MA
+f58100d6-610b-f954-6614-a11dcde70833-P	1711933	yes	home state agrees	AKOYA BIOSCIENCES, INC	MA
+9bf3b731-4b3a-4adb-c71d-33fc0ae3cd2d-P	3124	yes	checked by hand	AKZO NOBEL N.V.	
+fb06cce5-fb60-1a14-c921-77be6338d287-P	3124	yes	checked by hand	AKZO NOBEL N.V.	
+1494a4f7-13c6-6f36-badd-554d0d435e54-P	2104204	yes	home state agrees	ALAMAR BIOSCIENCES, INC.	CA
+8fbb1d01-7010-1f73-f487-8ca3b8fe84d7-P	766421	yes	checked by hand	ALASKA AIR GROUP, INC	
+0a23a495-452d-3e2d-2f4d-44163c299b58-P	1089511	yes	checked by hand	ALASKA COMMUNICATIONS SYSTEMS GROUP, INC	
+d60311ea-6dae-e121-9133-b82d562b21ea-P	915913	yes	home state agrees	ALBEMARLE CORP	NC
+197743fd-fe6d-9c78-c312-eb13327cab26-P	1322505	yes	home state agrees	ALBIREO PHARMA, INC.	MA
+b9e947a1-e99c-edc5-b26f-37ea5d5a083a-P	3499	no	another company with this name	ALEXANDER'S INC	CA
+93bff01a-7cb8-ae1d-66f8-6387f9714c2b-P	1362468	yes	checked by hand	ALLEGIANT TRAVEL COMPANY	
+52e5e45c-3f6c-7c5d-8e1a-99d0d148d372-P	66756	yes	home state agrees	ALLETE, INC.	MN
+2ce001dc-252d-5d44-3ca1-6f2258498e81-P	46129	yes	home state agrees	ALLIENT INC.	NY
+a93bf5e5-354e-3353-ae27-e297c262c664-P	1411207	yes	checked by hand	ALLISON TRANSMISSION HOLDINGS, INC.	
+cb972a5c-8f46-7e47-13ae-68b07bcff58f-P	846377	no	another company with this name	ALLTEMP, INC	HI
+4406f29b-f404-314d-c56b-e22c227070b8-P	1178670	yes	home state agrees	ALNYLAM PHARMACEUTICALS, INC.	MA
+9938d3c7-c9dc-53dc-cf8a-ecbe8c3c55a9-P	1759824	yes	checked by hand	ALTA EQUIPMENT GROUP INC	
+7162a5e1-cc54-b662-51db-ff08ecb469e0-P	1701732	no	figures mix in another group's businesses	ALTAIR ENGINEERING INC.	
+be555dcf-9195-a54a-e0a9-3592392d69d7-P	2011286	yes	checked by hand	AMENTUM HOLDINGS INC.	
+fbda168e-96ba-5416-7e2b-81eb594789eb-P	1776048	yes	home state agrees	AMERAMEX INTERNATIONAL, INC.	CA
+4174a206-7169-fff8-8d70-f1c174437dec-P	1002910	yes	checked by hand	AMEREN CORP	
+b0d73431-8219-418f-637c-8f7ab36ccd05-P	18654	yes	home state agrees	AMEREN ILLINOIS COMPANY	IL
+0451d0a6-e23c-a300-e312-b391f833cb4e-P	1488139	yes	home state agrees	AMERESCO INC	MA
+74ab7d5b-db02-22ce-fb7b-e0e3f7fde450-P	6201	yes	home state agrees	AMERICAN AIRLINES, INC	TX
+38e2fab7-97b1-d596-47f9-872f8c2f411f-P	1336545	no	another company with this name	AMERICAN APPAREL, INC.	AL
+376c1062-25ec-f893-c792-7ac22ccc7e8e-P	4904	yes	home state agrees	AMERICAN ELECTRIC POWER COMPANY, INC.	OH
+8e45f253-a062-f5a7-9bc5-bb742a45ee04-P	1808997	yes	checked by hand	AMERICAN OUTDOOR BRANDS	
+7924ad42-fe9a-1e05-dfb0-5e291a8dd7ac-P	1590715	no	another company with this name	AMERICAN RESOURCES GROUP LTD	IL
+221d6099-21dc-48b0-cffe-61a4bf0e2b9f-P	1056903	yes	checked by hand	AMERICAN STATES WATER CO	
+7367d5a4-4bc2-3dae-a5e7-e371bfebcc3f-P	880807	yes	home state agrees	AMERICAN SUPERCONDUCTOR CORP	MA
+6a30715b-3e90-2af4-0b83-3afa0f1fe199-P	1053507	yes	home state agrees	AMERICAN TOWER CORPORATION	MA
+d3f3ff30-9314-617f-0efc-50e6ec8d1aa4-P	1410636	yes	checked by hand	AMERICAN WATER WORKS CO, INC	
+0ea3ff19-250b-0ae0-5224-e132d77e09cc-P	1393584	yes	home state agrees	AMERICAN WELL CORP	MA
+372c3a76-c04e-779b-efa3-45e38ef2b87e-P	1455863	yes	checked by hand	AMERICOLD REALTY TRUST	
+3ba3dcb4-9073-1b3f-efbd-eac929cf9c9f-P	1455863	yes	checked by hand	AMERICOLD REALTY TRUST	
+375e3661-118a-ab24-46cd-fa1dfa6f5856-P	1037868	yes	home state agrees	AMETEK INC	PA
+65bdbb90-36ff-e658-62a5-b1212205a135-P	1037868	yes	home state agrees	AMETEK, INC.	PA
+b3959487-d049-2772-bbf3-79ebe589efdc-P	1037868	yes	home state agrees	AMETEK, INC.	PA
+6a9649d2-7b47-0803-e96e-601249d8b713-P	318154	yes	home state agrees	AMGEN INC.	CA
+ce427fac-7ade-553c-b027-2c02cf921990-P	1142750	yes	checked by hand	AMN HEALTHCARE SERVICES, INC	
+95b82e2f-9cf9-28b4-6dc3-1de474dd0087-P	1297184	yes	home state agrees	AMPHASTAR PHARMACEUTICALS, INC.	CA
+af8ac173-c393-05f0-5bd5-445ff1183219-P	820313	yes	checked by hand	AMPHENOL CORP	NY
+397cc24d-cf8a-633f-2a6a-4b9aa4a4b076-P	820313	yes	home state agrees	AMPHENOL CORPORATION	CT
+4187ba09-c52f-2537-c6ae-4d516bfc1b32-P	820313	yes	home state agrees	AMPHENOL CORPORATION	CT
+08aab318-6795-f525-fdad-896106efbb31-P	1365916	yes	home state agrees	AMYRIS, INC.	CA
+bfca085b-6c6e-54a1-2460-91650ae9c946-P	1129137	yes	checked by hand	AMÉRICA MÓVIL, S.A.B. DE C.V.	
+8cf3e095-7936-499f-81c7-e0b930e21cf7-P	1880438	yes	home state agrees	AN2 THERAPEUTICS, INC	CA
+73984cb7-9e72-b2ba-ba49-6266ee6332e6-P	821026	yes	home state agrees	ANDERSONS INC	OH
+4cbd3de5-5169-391d-09e9-c6d842564884-P	1013462	yes	home state agrees	ANSYS INC	PA
+5835c90c-1fd8-d04d-a4c0-2ee70d53ae63-P	2130357	yes	home state agrees	ANTHROPIC, PBC	CA
+89e5f0ce-4b9e-728d-f026-e239e8d5d6ff-P	1796209	yes	checked by hand	API GROUP CORP	
+8544d057-4b36-cf1a-6002-733fd441349b-P	1081078	yes	checked by hand	API TECHNOLOGIES CORP	MA
+e148caf1-df7c-70d2-d78b-2f4501a197b5-P	1441683	yes	home state agrees	APPIAN CORPORATION	VA
+7f4ab343-89f8-7356-a065-90f68d1fe8f8-P	1418121	yes	checked by hand	APPLE HOSPITALITY REIT, INC	
+09c94e6e-003f-7a9a-a6a9-2305eb5b6025-P	320193	yes	home state agrees	APPLE INC	CA
+13afd5e6-586a-38d9-0b42-d1de96b81904-P	320193	yes	checked by hand	APPLE INC	
+9bb2fabf-84f7-6fef-b7b0-64ef6adabee6-P	879911	yes	home state agrees	APPLIED ENERGETICS, INC	AZ
+83e3821e-f704-68c1-c272-70f1b74d99e4-P	109563	yes	home state agrees	APPLIED INDUSTRIAL TECHNOLOGIES, INC.	OH
+9c73fcf7-5c90-cbd8-7969-c2a08c719ff8-P	896622	yes	checked by hand	APTARGROUP  INC.	
+bd350284-12bc-5087-2d64-43a3a4ad24bb-P	1398733	yes	home state agrees	AQUESTIVE THERAPEUTICS, INC.	NJ
+64b3397b-8753-9b8c-d04d-67f0e29a9f72-P	1584509	yes	checked by hand	ARAMARK HOLDINGS CORPORATION	
+01d3a4f9-6ef2-2f68-5e7f-110ed7847645-P	1305168	yes	checked by hand	ARC DOCUMENT SOLUTIONS  LLC	
+3b88b4b2-8233-3348-534f-c4e9b0beb9ba-P	1305168	yes	home state agrees	ARC DOCUMENT SOLUTIONS, LLC	CA
+0820f29e-886f-b53d-3f79-6179c36a7e04-P	894405	yes	checked by hand	ARCBEST CORP	
+1320e82d-9034-4d32-4214-a67640ea09b8-P	1824502	yes	home state agrees	ARCHER AVIATION INC.	CA
+57340ab3-23b2-bb5a-f67e-8d2fed3da578-P	7084	yes	checked by hand	ARCHER-DANIELS-MIDLAND CO	
+ef6337ce-be34-980c-d110-5c0e70f2a666-P	7084	yes	home state agrees	ARCHER-DANIELS-MIDLAND COMPANY	IL
+6ddc6d7e-38bd-ae8a-485c-3ed32eda2f5d-P	1787306	yes	home state agrees	ARCUTIS BIOTHERAPEUTICS, INC.	CA
+b4a8573f-f6fc-0029-556d-dd8f5c57c22b-P	1437402	yes	checked by hand	ARDELYX, INC.	MA
+3cd34a6c-9cc0-ad0b-f1a3-ba8ceda51821-P	1804792	yes	checked by hand	ARES STRATEGIC MINING, INC.	UT
+250e49e0-ef2f-e0ae-5116-5fe6002f04a1-P	100591	yes	checked by hand	ARGAN, INC	
+7f53dbf6-41f8-4365-aba5-78e4719f772e-P	7536	yes	home state agrees	ARROW ELECTRONICS, INC.	CO
+aed63e69-cf44-66c6-78b3-fe5a14895688-P	879407	yes	home state agrees	ARROWHEAD PHARMACEUTICALS, INC.	CA
+d90cf8e9-c8df-f1b6-5bb4-76fd05070c98-P	7623	yes	checked by hand	ART'S-WAY MANUFACTURING CO INC	
+5e0c7796-ef15-b520-1a5d-7b40393faddc-P	354190	yes	home state agrees	ARTHUR J GALLAGHER & CO	IL
+a12228d9-681d-ab80-835d-b1162e2726cf-P	354190	yes	checked by hand	ARTHUR J. GALLAGHER & CO.	
+21b5ad17-3d56-1895-9497-59bc8f8d29f0-P	784199	yes	home state agrees	ARTIVION, INC	GA
+cdf60705-9b47-e810-832d-551dbf24e318-P	1477720	yes	home state agrees	ASANA, INC.	CA
+fb2a9fac-c52d-be0e-1fab-eac81b226d04-P	1487198	no	another company with this name	ASPEN GROUP, INC., THE	MD
+e67f3bd0-6036-350c-1a69-077c71e87049-P	1808665	yes	checked by hand	ASSERTIO HOLDINGS INC	
+dd6c0bb1-29d2-0bb2-5079-4e20063c1177-P	8063	yes	home state agrees	ASTRONICS CORPORATION	NY
+60d270d6-d077-31a4-c1b5-99eafb525076-P	8146	yes	home state agrees	ASTRONOVA, INC.	RI
+6d9d2290-ed10-9294-6f52-d82bf7366bfe-P	1001907	yes	home state agrees	ASTROTECH CORPORATION	TX
+aa05e1e3-40ad-c3ce-0514-485c5a6baf77-P	732717	yes	checked by hand	AT&T CORP.	GA
+cfa69943-4319-c761-8159-2e052a8ccff3-P	732717	yes	checked by hand	AT&T CORP.	VA
+96c6970b-0b1e-8793-0890-41257b58125b-P	732717	yes	checked by hand	AT&T INC	
+53927ae0-321e-4c80-2dc9-430ca5135e33-P	732717	yes	home state agrees	AT&T INC.	TX
+efe434ff-f1fa-9a3c-6148-f8f434a1ecaf-P	1018963	yes	checked by hand	ATI INC.	PA
+d76099c0-d5de-6087-28c7-c71989f14f19-P	1018963	no	another company with this name	ATI, INC.	MD
+cf61943e-7910-4584-01b0-50a93cfdd80b-P	1135185	yes	checked by hand	ATLAS AIR WORLDWIDE HOLDINGS, INC.	
+1e2a2523-5616-b8b9-20ad-976519364d40-P	731802	yes	home state agrees	ATMOS ENERGY CORPORATION	TX
+0b35b500-06dd-5b12-ce4a-f2e1b8964340-P	1323885	yes	home state agrees	ATRICURE INC.	OH
+fee15d67-08c1-8fac-d7c7-48f56b7a5523-P	1061069	yes	checked by hand	AVALON HOLDINGS CORP	
+ba5a2b2f-4c94-d5c2-3f4a-7aa53c47a4f6-P	1722482	yes	checked by hand	AVANTOR  INC	
+5c1301ec-b7b5-2bb0-d04f-c9cdc3616c4a-P	1722482	yes	checked by hand	AVANTOR, INC.	
+f185a6d0-0f3c-0a50-7662-356fcd2e370d-P	896841	yes	checked by hand	AVID TECHNOLOGY  INC.	
+28be3d8c-fa98-0955-d0c6-caeae317bc6f-P	896841	yes	checked by hand	AVID TECHNOLOGY, INC.	DC
+89df323a-4f91-a270-e7bf-430c9c1a1844-P	1122976	yes	home state agrees	AVIENT CORP	OH
+02a31bb2-5ecc-aa76-f5f0-c8294b36beb5-P	104918	yes	home state agrees	AVISTA CORPORATION	WA
+b6aa3b8b-b922-285b-25ea-e3c09ebcddfc-P	8858	yes	home state agrees	AVNET INC	AZ
+75c8d7ee-22ca-7f4e-0350-408ce1c2cf50-P	8858	yes	checked by hand	AVNET, INC.	FL
+7f37ee69-6caf-94d5-1fb3-116c32e983b3-P	1015739	yes	home state agrees	AWARE INC	MA
+25ad37ff-89d4-1dd3-1291-f2d104af07aa-P	1069183	yes	home state agrees	AXON ENTERPRISE, INC.	AZ
+78120f74-a16f-5392-7b00-3f09fc36f414-P	1579428	yes	home state agrees	AXSOME THERAPEUTICS INC	NY
+378c7143-68aa-39f9-0bf7-29cd6693da8c-P	933974	yes	checked by hand	AZENTA, INC.	
+96945e01-d51d-21da-51aa-9dfd0aae6c9d-P	1968378	yes	checked by hand	BACHEM HOLDING AG	
+460f5643-4fc5-15cc-8db8-1b34892325c0-P	9092	yes	home state agrees	BADGER METER INC	WI
+000b3849-6e7c-5af3-8e3a-22f51f29040c-P	895564	yes	checked by hand	BAE SYSTEMS PLC	
+52cf2be8-e3c8-df10-444c-4b5064fa9e30-P	895564	yes	checked by hand	BAE SYSTEMS PLC	
+68900236-d307-686f-3e8b-81eba88d07be-P	895564	yes	checked by hand	BAE SYSTEMS PLC	
+4f88cd30-ac77-d10e-2937-f08ed3a8dea5-P	1701605	yes	checked by hand	BAKER HUGHES COMPANY	
+cd0f60ee-dbea-73b6-fb91-369921391557-P	1390777	yes	home state agrees	BANK OF NEW YORK MELLON (THE)	NY
+20335b29-a0d0-3001-082d-6b16e224c3d7-P	1390777	yes	checked by hand	BANK OF NEW YORK MELLON CORPORATION, THE	PA
+4ab4865c-4838-8f36-fafe-b76271f0ce0d-P	9984	yes	home state agrees	BARNES GROUP INC	CT
+04f233cf-ea84-8f2e-9f04-d92a1235fbf6-P	9984	yes	checked by hand	BARNES GROUP INC.	UT
+dd0f169a-d98f-5ead-1401-e424e5e08e4a-P	1860742	yes	checked by hand	BAUSCH & LOMB INCORPORATED	
+083d541d-d148-3ab9-db5a-fe3807420f24-P	718940	yes	checked by hand	BCE INC.	
+7dd2f765-7b17-0c33-a17a-472050ad4d07-P	1398805	yes	checked by hand	BEAM GLOBAL	
+7ffb5454-2878-79bf-e6ce-ed744cbd0f74-P	10795	yes	home state agrees	BECTON, DICKINSON AND CO	NJ
+619233bc-1896-d781-4932-81129acbaa60-P	10795	yes	checked by hand	BECTON, DICKINSON AND COMPANY	CA
+5c52232a-8daf-cb96-3349-696866a1fc31-P	729580	yes	checked by hand	BEL FUSE INC	
+c90f7ac4-9d69-e794-4183-a56f98af99c6-P	1772016	no	figures mix in another group's businesses	BELLRING BRANDS, LLC	
+878a7116-f857-5b0d-0896-b493430c9710-P	863436	yes	checked by hand	BENCHMARK ELECTRONICS, INC.	
+99c6bf84-c01a-6ce9-b165-a3aca78f830b-P	1031308	yes	home state agrees	BENTLEY SYSTEMS, INCORPORATED	PA
+46e3660a-8440-e814-ec44-942a16dba54f-P	1067983	yes	home state agrees	BERKSHIRE HATHAWAY INC.	NE
+814e8f5b-d1af-c0dd-19d2-c489b8b5d18e-P	1784570	yes	home state agrees	BETA TECHNOLOGIES, INC.	VT
+f548d3d0-49ed-89aa-b1fc-85508ecd99ee-P	1094831	yes	checked by hand	BGC GROUP INC	
+a81c9133-71d7-9646-43d5-eb0e55cd73cc-P	12208	yes	home state agrees	BIO-RAD LABORATORIES, INC.	CA
+67cde896-1c6a-4679-28d1-863c0dd8a361-P	842023	yes	checked by hand	BIO-TECHNE CORP	
+2d7c1462-7faa-bc3f-f59a-eb1906c0509d-P	882796	yes	home state agrees	BIOCRYST PHARMACEUTICALS INC	NC
+8eadc5bf-25e0-32da-fc50-a7f903ebb546-P	1103021	yes	home state agrees	BIODELIVERY SCIENCES INTERNATIONAL, INC	NC
+d7d73ee7-6d17-d249-4495-07f4c90b63e3-P	1439725	yes	home state agrees	BIODESIX, INC	CO
+917fefcf-e7f3-0cab-42e0-511fd66dec5e-P	1858685	yes	home state agrees	BIOFRONTERA INC	MA
+5c195225-8bbf-9df0-b7cc-d52923e616c4-P	880242	yes	home state agrees	BIOLARGO, INC.	CA
+e0f9b030-0926-745c-1e8a-e6e92697335e-P	834365	yes	home state agrees	BIOLIFE SOLUTIONS, INC.	WA
+56a14c18-f41f-8f15-fff2-19610bb57cfb-P	1048477	yes	home state agrees	BIOMARIN PHARMACEUTICAL INC.	CA
+e43b944a-0c22-930f-8b75-5571119a23a3-P	1411690	yes	home state agrees	BIONANO GENOMICS, INC	CA
+a7b49e47-172a-1049-1655-0210d4a1bc6d-P	1665988	yes	home state agrees	BIOVENTUS LLC	NC
+8640918e-2019-3c34-ab77-af5de1e3932c-P	2186	yes	home state agrees	BK TECHNOLOGIES INC	FL
+a37d7a70-8256-822e-57c6-2c4ec4f9928d-P	1130464	yes	checked by hand	BLACK HILLS CORP	
+97d39fb3-50bd-93ee-fdad-8f8a00d0561c-P	2012383	yes	checked by hand	BLACKROCK INC	
+8cca5615-4318-2102-3d5c-4616b74018f4-P	1753539	yes	checked by hand	BLACKSKY TECHNOLOGY INC	
+30c0ede8-1440-199d-9693-a9036ea20dfe-P	1429764	yes	home state agrees	BLINK CHARGING CO.	MD
+edf0934a-8fc8-2f41-ee13-d726fa4c37f7-P	1293971	yes	home state agrees	BLUEBIRD BIO, INC.	MA
+d86e6025-0c9f-1316-2487-1806d336c7b4-P	1597264	yes	checked by hand	BLUEPRINT MEDICINES CORP	
+7a95cbba-859b-5a25-5657-31ea5ea9a839-P	744452	yes	home state agrees	BNB PLUS CORP.	NY
+15d208a0-3d84-6441-3d34-01dfdcfbdcbc-P	1169988	yes	checked by hand	BOINGO WIRELESS, INC	TX
+bcc03639-9729-4229-4edf-e28f67559d8d-P	1610250	yes	home state agrees	BOOT BARN HOLDINGS, INC.	CA
+ed02855e-60d7-2540-e3d7-18fba1dd1316-P	1443646	yes	home state agrees	BOOZ ALLEN HAMILTON HOLDING CORPORATION	VA
+708321e7-6fc7-9d1d-4e92-513ce9c43d78-P	1443646	yes	checked by hand	BOOZ ALLEN HAMILTON INC.	MD
+0572af7f-c8f7-6604-db66-ea4e2f1b0464-P	885725	yes	home state agrees	BOSTON SCIENTIFIC CORP	MA
+02100a58-5f70-ff9f-fbd0-4499424f36ea-P	1073349	no	another company with this name	BOTTOM LINE TECHNOLOGIES INC	MD
+9ab779a8-b0e5-7890-408a-2a77185ccfe4-P	313807	yes	checked by hand	BP P.L.C.	
+80bc12b0-19ac-c4ee-9fe8-bb9ae16c71aa-P	746598	yes	home state agrees	BRADY CORP	WI
+0e820c6d-4ab1-148c-ffcd-1787f01a73c0-P	790816	yes	checked by hand	BRANDYWINE REALTY TRUST	
+9214bbcb-bfb2-5eff-3fc3-e81092275e58-P	1743881	yes	home state agrees	BRIDGEBIO PHARMA, INC.	CA
+b4feab61-77cb-b761-4ab3-179c2c5e6bfa-P	1941536	yes	checked by hand	BRIDGER AEROSPACE GROUP HOLDINGS, INC	
+4d2144ea-307a-95af-239f-588924ef44c0-P	1437578	yes	home state agrees	BRIGHT HORIZONS FAMILY SOLUTIONS, LLC	MA
+89268c8e-850c-7b40-28b8-6f3135c030fb-P	78890	yes	checked by hand	BRINK'S, INCORPORATED	TX
+adf9d88a-34e8-aa91-0bdd-2a5c7a3823fe-P	14272	yes	home state agrees	BRISTOL-MYERS SQUIBB COMPANY	NJ
+68d1dc5b-a501-bf35-2cdc-e5847e145ada-P	1730168	yes	checked by hand	BROADCOM INC.	
+9a3d274c-8c0f-eab5-84b1-f2597c2bad02-P	1383312	yes	home state agrees	BROADRIDGE FINANCIAL SOLUTIONS, INC.	NY
+0c5d44dd-f8b0-bb79-d536-dc33378608ad-P	1120370	yes	home state agrees	BROADWIND, INC.	IL
+0a02b420-0083-26a2-38a9-c7d8c163ea21-P	1689657	yes	home state agrees	BRUKER CELLULAR ANALYSIS, INC.	CA
+ba7f6e9e-9f35-6508-5b1b-6998a02cf3df-P	1109354	yes	home state agrees	BRUKER CORPORATION	MA
+ac2de1ea-580b-13b8-4222-5b41ea2536bd-P	14930	yes	checked by hand	BRUNSWICK CORP	WI
+bed8b6d9-3be2-efa0-2fa1-c2678095ea21-P	1486957	yes	home state agrees	BWX TECHNOLOGIES, INC.	VA
+e6f724e3-b709-30ac-714d-8e3b6dfddb61-P	1037540	yes	home state agrees	BXP, INC.	MA
+6ccf9090-a0c9-fc0f-b88f-79fffafd469a-P	9892	yes	home state agrees	C. R. BARD, INC.	NJ
+10f474eb-df96-510a-eeab-4a87059ab70f-P	1577526	yes	checked by hand	C3.AI  INC.	
+38a42b78-ac8d-9475-e72f-eccf57eebf10-P	1632127	yes	home state agrees	CABLE ONE, INC	AZ
+5eb76328-ceeb-571b-5efe-569794c9c9b8-P	16058	yes	home state agrees	CACI INTERNATIONAL INC	VA
+1775cb94-985f-f257-2b5f-0b4f6f1755dd-P	813672	yes	home state agrees	CADENCE DESIGN SYSTEMS INC	CA
+a0df0db8-4080-8f9f-bb16-dbd4ba180b60-P	1860543	yes	checked by hand	CADRE HOLDINGS, INC.	
+c4948293-8b4c-3246-6173-f6c54db766ab-P	1173382	yes	checked by hand	CAE INC	QC
+d7f93d7b-40a9-9dd8-81c6-2e856f6c6314-P	1364100	yes	checked by hand	CAL DIVE INTERNATIONAL INC	
+c32dd553-6c44-562c-de3c-483ec66abeb8-P	16160	yes	home state agrees	CAL-MAINE FOODS, INC	MS
+4e267566-05ca-70aa-113d-ecfcd8392e3f-P	1035201	yes	home state agrees	CALIFORNIA WATER SERVICE GROUP	CA
+bfa8bcba-6582-63c5-1927-eb651468fbaf-P	102198	yes	home state agrees	CALMARE THERAPEUTICS INCORPORATED	CT
+82a98950-a921-0e46-56c8-67130a7d0fc9-P	1340122	yes	checked by hand	CALUMET SPECIALTY PRODUCTS PARTNERS, L.P	
+4b9fda77-7cfc-e232-9078-ce75a711b72e-P	1738177	yes	checked by hand	CAMBIUM NETWORKS INC	IL
+bd476d95-17d9-a7ec-ea9d-e70e4014963b-P	16732	yes	home state agrees	CAMPBELL SOUP COMPANY	NJ
+2d2e3eab-20e2-9eea-3c0a-d2de53d02b42-P	16988	yes	checked by hand	CANON INC.	
+49a774ac-4ef2-5d5d-d8ce-799987dc3918-P	721371	yes	home state agrees	CARDINAL HEALTH, INC.	OH
+9ef0f53f-0e5b-4a26-6aed-27fc8e2f4788-P	1217234	yes	home state agrees	CAREDX, INC.	CA
+3d3600db-cc3d-ef7b-4e42-bf8c1372f1b2-P	17843	yes	home state agrees	CARPENTER TECHNOLOGY CORPORATION	PA
+689b5a69-8f11-176c-939a-44920245c79b-P	1016281	yes	home state agrees	CARRIAGE SERVICES INC	TX
+d2e3838c-945d-07ef-23f3-9b3e1167f266-P	1783180	yes	checked by hand	CARRIER GLOBAL CORP	
+724e4a25-5a61-8442-d63c-b5e984125e71-P	911177	yes	home state agrees	CASELLA WASTE SYSTEMS, INC	VT
+360978f5-8e28-71c5-c4dd-b66108a54c5f-P	911177	yes	checked by hand	CASELLA WASTE SYSTEMS, INC.	
+a673369b-4a17-a234-5a6e-37168c73cd48-P	708781	yes	home state agrees	CASS INFORMATION SYSTEMS INC	MO
+fa95cb6f-02da-d995-b072-752b1e488b8a-P	1447362	yes	home state agrees	CASTLE BIOSCIENCES, INC	TX
+d68c970a-ca9b-6972-0092-34c60631d517-P	1596783	yes	checked by hand	CATALENT, INC	
+5f26acc1-a4bd-5a45-af33-42aa898b9ff5-P	1369568	yes	home state agrees	CATALYST PHARMACEUTICALS, INC	FL
+d10885a3-28bf-d8ec-2bbc-acb2b82128a3-P	18230	yes	checked by hand	CATERPILLAR INC	
+7e86b7d3-1a74-95d4-dd2e-e89f86cc9d2b-P	1138118	yes	home state agrees	CBRE GROUP, INC	TX
+75d361e5-47ba-6899-c276-ad057bd8a42b-P	1138118	yes	checked by hand	CBRE INC	DC
+96e3d1ad-5861-6282-d6d6-a0bfe0449a3a-P	1138118	yes	checked by hand	CBRE INC	VA
+a98a8dfc-0f79-122c-10b6-5bfa6379501f-P	1138118	yes	checked by hand	CBRE INC	MD
+af28af37-4765-b944-0919-010c46b7a2c5-P	3197	yes	checked by hand	CECO ENVIRONMENTAL CORP	
+9d3c6aab-20f8-e91a-7498-27c93a097b78-P	1603454	yes	checked by hand	CELCUITY LLC	
+00cfbe63-839f-1f16-da1a-43ce881a174c-P	1030894	yes	checked by hand	CELESTICA LLC	NH
+537f4b0a-4460-d155-832d-0ed962595fd8-P	1435064	yes	checked by hand	CEMTREX, INC	
+eac5e093-1d6a-1506-fa0a-6f84fe8756a0-P	1140859	yes	home state agrees	CENCORA, INC.	PA
+8a50aecb-f607-f982-012b-7f867222f388-P	1071739	yes	home state agrees	CENTENE CORPORATION	MO
+de29de81-c56d-46f2-a35b-08460945f968-P	1130310	yes	home state agrees	CENTERPOINT ENERGY, INC.	TX
+a053ebb2-a740-4187-5313-81d968b6fe8e-P	2021728	yes	home state agrees	CEREBRAS SYSTEMS INC.	CA
+242ed73d-c4c9-09bf-5cdb-3c63ee13f7e6-P	1861107	yes	home state agrees	CERIBELL, INC	CA
+53ae94ef-a01e-284d-5bb2-7a3eb703d600-P	1020214	yes	home state agrees	CERUS CORPORATION	CA
+ab4186df-8221-f318-14a5-16c7f754df6c-P	1061574	yes	checked by hand	CGI GROUP INC	
+af9dc3a6-f325-7766-5388-bc6bf54f4818-P	1061574	yes	checked by hand	CGI INC	
+f3aa44b2-51db-8cb5-3223-620c4d0ec40d-P	1277250	yes	checked by hand	CHARGE ENTERPRISES, INC.	
+6ef6cea4-d4a0-f727-00e1-eecb53d636a0-P	1777393	yes	checked by hand	CHARGEPOINT HOLDINGS, INC.	
+173d7466-33ba-eafc-3d84-bdfe76d76a8d-P	1100682	yes	checked by hand	CHARLES RIVER LABORATORIES INTERNATIONAL, INC.	
+c6327f1e-f894-a047-0645-9f3437001d9b-P	316709	yes	home state agrees	CHARLES SCHWAB & CO., INC	TX
+58416b2e-8db6-3a0c-eef9-193bc2af63e1-P	892553	yes	checked by hand	CHART INDUSTRIES, INC.	
+ab297e0e-3189-678c-b03d-ff3345f3fa11-P	1091667	yes	checked by hand	CHARTER COMMUNICATIONS, INC	
+1051123b-dee4-83e0-6f46-5a0a8e98c345-P	1091667	yes	checked by hand	CHARTER COMMUNICATIONS, INC.	
+7c1b96a1-eec8-3568-58a9-00187ccbc294-P	1091667	yes	checked by hand	CHARTER COMMUNICATIONS, INC.	
+9d0a1664-f3e0-0362-47c7-f3c251cab349-P	1503154	yes	checked by hand	CHEMRING GROUP PLC	
+0541d2b2-263a-9c12-02a9-5d28eef38379-P	19745	yes	home state agrees	CHESAPEAKE UTILITIES CORPORATION	DE
+972f23b0-4fcb-7205-976c-c620eb6b652b-P	1117480	yes	home state agrees	CHIMERIX, INC.	NC
+f51e2247-e31c-b816-3208-6dac92a0e54c-P	823277	yes	home state agrees	CHS INC.	MN
+57cf06fb-a748-d9c3-351b-c44e2d9a5732-P	716133	yes	checked by hand	CINCINNATI BELL INC	
+23e9e4e5-69e4-bf74-8239-89472729f508-P	723254	yes	home state agrees	CINTAS CORPORATION	OH
+f1e4ed58-f006-1f6f-b3ba-64a95aab33ca-P	858877	yes	home state agrees	CISCO SYSTEMS INC	CA
+9b96a5e8-7aa6-15db-84f2-0c3878e4aaba-P	1472033	yes	checked by hand	CITIBANK, N.A.	SD
+8fe55a9a-eee4-c21c-087b-654c69005014-P	1590584	yes	checked by hand	CIVEO CORPORATION	
+308443a1-a718-4949-5a0d-b99e331b3594-P	1764046	no	figures mix in another group's businesses	CLARIVATE PLC	
+e81d1448-f194-b67d-db01-5eb41da6f007-P	822818	yes	home state agrees	CLEAN HARBORS, INC	MA
+d57025c8-c717-f709-5b31-ac436c34bcff-P	822818	yes	checked by hand	CLEAN HARBORS, INC.	
+409c80d6-6af3-bdfa-3982-0e02e9036e3b-P	1362516	yes	home state agrees	CLEARTRONIC, INC.	FL
+8a839083-a4e3-9773-9ca4-45cca0d56b8b-P	945983	yes	home state agrees	CLIMB GLOBAL SOLUTIONS, INC.	NJ
+7d1eac33-f87a-7f1c-3029-054d8e5684b5-P	1477333	yes	home state agrees	CLOUDFLARE, INC.	CA
+fad08e8f-6231-b3cf-c839-5056085757e3-P	1567094	yes	checked by hand	CNH INDUSTRIAL N.V.	
+263a40e7-e7f9-c651-54f2-e8022c6fa6ea-P	1684682	yes	checked by hand	CNL STRATEGIC CAPITAL, LLC	
+007337a6-364d-ea64-885e-d58827425aa9-P	317540	yes	home state agrees	COCA-COLA CONSOLIDATED, INC.	NC
+b56dae43-b757-2c77-55dd-d59815bc2808-P	1158324	yes	checked by hand	COGENT COMMUNICATIONS HOLDINGS, INC	
+33f4d648-f9e6-e819-b7f2-821eda9f0f50-P	820318	yes	checked by hand	COHERENT INC	CA
+8277b984-23cf-c1b6-4e96-2a7830d09c4e-P	1512762	yes	home state agrees	COHERUS ONCOLOGY, INC.	CA
+03ccdbc2-8213-e614-0040-d6105f62486d-P	1679788	yes	checked by hand	COINBASE GLOBAL  INC	
+a67677a9-7a42-dde4-9c1f-886922844b52-P	913353	yes	checked by hand	COLLIERS INTERNATIONAL GROUP INC	
+2f32490c-3eee-95ec-4e52-eb08bcf2f244-P	1005229	yes	checked by hand	COLUMBUS MCKINNON CORP	NY
+9b2d94a2-2afd-82df-9a05-1e601fbb6b0a-P	1166691	yes	checked by hand	COMCAST CORP	
+46c1fc86-3a43-ad0f-0548-ae0424a17b87-P	1166691	yes	checked by hand	COMCAST CORPORATION	
+4af1fad5-e01f-1d19-4d51-ba3f6fe188a1-P	1035983	yes	home state agrees	COMFORT SYSTEMS USA INC	TX
+bd0e552e-ae0d-e6c1-07cf-0b78313bc380-P	1108109	no	another company with this name	COMMUNITY HEALTH SYSTEMS INC	WV
+f4385c38-f346-66bd-02bd-d246a9cfb08d-P	1012037	yes	checked by hand	COMPAGNIE DE SAINT-GOBAIN	
+2d342728-b4e1-707c-2b8a-b9af3fbfd95d-P	1345126	yes	checked by hand	COMPASS DIVERSIFIED HOLDINGS	
+68770aba-5212-ade8-246a-04b83ec57bc6-P	1227654	yes	checked by hand	COMPASS MINERALS INTERNATIONAL, INC.	
+547b15a0-0411-34e5-86e3-56e90c8d782f-P	1563190	no	another company with this name	COMPASS, INC.	VA
+d5445401-fdbe-d9e3-f441-0cf5a6eec3c7-P	23197	yes	home state agrees	COMTECH TELECOMMUNICATIONS CORP.	AZ
+3ec35f04-27f3-9de1-0eaf-e7f3760b66a8-P	23217	yes	home state agrees	CONAGRA BRANDS, INC.	IL
+12af151a-0073-4cee-ab2d-e1b8b43296d2-P	816956	yes	home state agrees	CONMED CORP	FL
+3e5b67dd-1b68-f6e0-8f1f-bf7e38667e8e-P	1047862	yes	checked by hand	CONSOLIDATED EDISON, INC	
+f883de8e-b204-efe0-1db5-77456091bbee-P	1868275	yes	checked by hand	CONSTELLATION ENERGY CORP	
+21f97478-5afb-08e4-41cc-2e37e72fd3e7-P	1718227	yes	checked by hand	CONSTRUCTION PARTNERS, INC.	
+9c21cd70-cf38-871a-18a8-dc2166810690-P	201533	yes	home state agrees	CONSUMERS ENERGY COMPANY	MI
+b9143de7-8c2a-e7c2-e37e-e00df811c71e-P	1088856	yes	home state agrees	CORCEPT THERAPEUTICS INCORPORATED	CA
+b7ab6cd4-f511-cfe7-c92f-b20d45921e9c-P	1070985	yes	home state agrees	CORECIVIC, INC.	TN
+78f740eb-6c12-3689-da44-c0653982eb17-P	24741	yes	home state agrees	CORNING INCORPORATED	NY
+81991186-ed1a-7946-bb34-709ebdd1242a-P	1770561	yes	checked by hand	CORONADO GLOBAL RESOURCES INC.	WV
+a3d81a5d-569a-2de1-9abe-59929e6e5073-P	1175454	yes	home state agrees	CORPAY, INC	GA
+5a5d3c21-bb15-b9ac-65aa-90a9f9d95d4f-P	1579534	no	not confirmed	CORVUS TECHNOLOGIES, LLC	CO
+e76a421c-4494-7ca2-e8ea-c4960423f3c8-P	1651562	yes	home state agrees	COURSERA, INC.	CA
+e2665cf8-a533-9bad-832b-1130ed506a85-P	730464	yes	home state agrees	COVISTA INC.	IL
+323cb14f-8093-6022-f7bb-5071aa5016fc-P	889348	yes	home state agrees	CPI AEROSTRUCTURES INC	NY
+33f88110-f168-0a9c-d623-61a55bc17a6d-P	814676	yes	home state agrees	CPS TECHNOLOGIES CORP.	MA
+35479a2b-5052-8704-5f27-a8e3496e0fb5-P	1053706	yes	home state agrees	CRA INTERNATIONAL, INC.	MA
+a499afcb-501e-bf8d-ba65-fccc90571aa7-P	1944013	no	figures mix in another group's businesses	CRANE & CO.  INC.	
+ce45a559-a963-d22e-9191-9cb23bf2979d-P	1944013	yes	checked by hand	CRANE CO	
+ab829047-90be-174b-59f4-34acaf1e72d5-P	1944013	yes	checked by hand	CRANE CO.	
+cd6f6e71-fe9a-7a33-fdfe-e538953af4c6-P	1944013	yes	checked by hand	CRANE CO.	
+8c9981c6-b30a-ec2e-c2cd-71274cefa86d-P	1658247	yes	home state agrees	CRINETICS PHARMACEUTICALS, INC	CA
+c70e9459-f3df-3c04-9d3b-9ac3c629d28b-P	1141103	yes	home state agrees	CROSS COUNTRY HEALTHCARE, INC.	FL
+e8538d22-bc58-8ed8-b3fe-748721471ebc-P	1051470	yes	checked by hand	CROWN CASTLE INTERNATIONAL CORP.	
+582d8a94-59b5-061b-71fb-e9a8aaf82042-P	1274152	yes	checked by hand	CSL LIMITED	
+8201de87-af11-25c0-6cb1-ab3fa1f3eeaf-P	277948	yes	checked by hand	CSX CORP	
+180bc93d-e080-7225-ff1c-506177d2f958-P	26058	yes	home state agrees	CTS CORPORATION	IL
+f78711cd-9bb8-3462-a357-02f02d85ea85-P	1298675	yes	checked by hand	CUBESMART	
+756051e5-7105-9fef-e242-8ad60115ad53-P	1087294	yes	checked by hand	CUMBERLAND PHARMACEUTICALS INC	
+38d073a9-01fb-edba-45eb-dc548f0d3a38-P	26172	yes	checked by hand	CUMMINS INC	MA
+51bcdd60-3b39-c1e0-eb40-86dc589989c5-P	26172	yes	checked by hand	CUMMINS INC	TN
+7c28fef0-3401-2b48-10df-34933d8ff53e-P	26172	yes	checked by hand	CUMMINS INC	VA
+8540e543-0675-a7b2-d785-f3236e5bfeb8-P	26172	yes	checked by hand	CUMMINS INC	PA
+99214f14-e96f-21ff-1eca-b16dcbc0d1b5-P	26172	yes	home state agrees	CUMMINS INC	IN
+306bd50e-7786-ab8c-5304-c907a1891fc2-P	26172	yes	checked by hand	CUMMINS INC.	PA
+b7cc22d1-49c5-b874-f231-569fde73aadb-P	26172	yes	checked by hand	CUMMINS INC.	WA
+bc854869-c3b3-a916-0754-355d2b058aed-P	26172	yes	checked by hand	CUMMINS INC.	IA
+bd24e068-bcad-bd3f-24c2-233dee816bd1-P	26172	yes	home state agrees	CUMMINS INC.	IN
+df00cf41-7461-bcb8-3bca-18eba4fff18c-P	26172	yes	checked by hand	CUMMINS INC.	CO
+d3033724-495c-7430-92c8-29d126e7ffe6-P	26172	yes	checked by hand	CUMMINS, INC.	MD
+0e3f901c-7017-488f-586e-e34074e91046-P	26324	yes	checked by hand	CURTISS-WRIGHT CORPORATION	NJ
+65c3cfdc-5e86-35c3-6e09-50bd3d7bbbb4-P	1628369	yes	checked by hand	CUSHMAN & WAKEFIELD, INC.	NY
+72c13f86-7689-cf79-ab5f-4121006b7f7b-P	1162461	yes	home state agrees	CUTERA INC	CA
+07e261b2-8a38-af7c-49db-8683cabfc18f-P	766792	yes	home state agrees	CVD EQUIPMENT CORPORATION	NY
+14b2bec5-3d48-ed2b-76a7-4fbb6b2f58c9-P	64803	yes	home state agrees	CVS HEALTH CORPORATION	RI
+6bd5b519-5970-306a-fdf4-b27f4cf131ea-P	1868419	yes	checked by hand	CYCURION, INC.	MD
+7e2f38cf-545e-f476-b67f-f16120ef238e-P	1831915	yes	checked by hand	CYTEK BIOSCIENCES, INC.	
+1dde6a92-56d0-11b5-4130-9c1364992dc5-P	1061983	yes	home state agrees	CYTOKINETICS, INCORPORATED	CA
+856ce44a-50ea-bb9f-aca6-5230338d840f-P	1762831	yes	checked by hand	DAIFUKU CO., LTD.	
+b614ca08-96df-6d3e-c304-4ce17e0dde85-P	1446519	yes	checked by hand	DAIKIN INDUSTRIES, LTD.	
+903962df-5bbd-3c67-81c1-e326922f8281-P	783412	yes	home state agrees	DAILY JOURNAL CORPORATION	CA
+a3a49cd6-51ec-4a5b-4c1d-29fed6261f98-P	915779	yes	home state agrees	DAKTRONICS, INC.	SD
+6ac6196f-8ebc-2955-69c1-6332392527f6-P	313616	yes	checked by hand	DANAHER CORP	
+a84bc7e2-2cc1-dedf-9fda-65ae2a8f78c5-P	313616	yes	home state agrees	DANAHER CORPORATION	DC
+125770e1-4d9a-d0d7-7bdc-c2cb6a1c1684-P	1591956	no	another company with this name	DARK HORSE TECHNOLOGIES LLC	VA
+f7af6a27-6a75-9dc3-49ba-1aefd3470e8c-P	916540	yes	home state agrees	DARLING INGREDIENTS INC	TX
+fde4d740-1423-fe85-019c-81b3879ec27f-P	927066	yes	home state agrees	DAVITA INC.	CO
+da84de83-c6b5-b1ed-3da5-8c844309426b-P	27367	yes	home state agrees	DAXOR CORPORATION	TN
+5faec05d-e4ec-a3b4-33b4-89de276a214c-P	1613780	no	another company with this name	DBV TECHNOLOGY, LLC	RI
+2340f7a4-eec2-691b-7999-f102122bfe11-P	931336	yes	home state agrees	DEAN FOODS COMPANY	TX
+540d5e4c-4cb2-c1e3-db00-a275034034e7-P	315189	yes	home state agrees	DEERE & COMPANY	IL
+859948c9-fd8a-3f1e-e1c9-dc4f6f941622-P	1861795	yes	home state agrees	DEFINITIVE HEALTHCARE LLC	MA
+b754a3e3-f5e6-e0f4-7c51-5b700030d8b4-P	27904	yes	checked by hand	DELTA AIR LINES, INC	
+3b9c0dbd-b9c4-b7d2-3441-01e53b2136d6-P	27904	yes	home state agrees	DELTA AIR LINES, INC.	GA
+2f49502d-85d5-85b8-96ff-e1f7d97dabb7-P	277375	yes	home state agrees	DELTA NATURAL GAS CO INC	KY
+f6adc168-4e72-555d-cedc-6a1d9d12ec6a-P	1714899	yes	home state agrees	DENALI THERAPEUTICS INC.	CA
+884ed21f-bda6-0786-5db9-9dd617c23504-P	818479	yes	home state agrees	DENTSPLY SIRONA INC	NC
+516017a4-8cb5-9a8c-c242-223e91ce8709-P	1754820	yes	checked by hand	DESKTOP METAL, INC.	
+78e58b82-16d3-6f16-51be-fb14d99c28a1-P	946770	yes	checked by hand	DEUTSCHE TELEKOM AG	
+f042361f-f6b3-fb7c-15c9-5231c5004bb5-P	1093557	yes	home state agrees	DEXCOM, INC.	CA
+ac1f6627-a4df-4f64-a703-8cc97af82474-P	1320947	yes	home state agrees	DIAMOND FOODS, LLC	CA
+0a3b1150-b186-40f3-0cf2-477d1130e062-P	1544088	yes	checked by hand	DIASORIN S.P.A.	
+5992a24b-d392-477d-d286-6c5924f95ef0-P	28823	yes	home state agrees	DIEBOLD NIXDORF, INC	OH
+00f6540f-fc73-5f2e-d712-afdc461803d4-P	854775	yes	home state agrees	DIGI INTERNATIONAL INC.	MN
+86466259-0720-e391-56b4-33ada5cc2f17-P	1529906	yes	checked by hand	DIPLOMA PLC	
+4871155a-a573-5949-99b4-c145694c53a0-P	1340476	yes	checked by hand	DIRTT ENVIRONMENTAL SOLUTIONS, INC	IL
+bed9f37a-ed1c-0cfa-e691-10e6d61c2055-P	1671750	yes	checked by hand	DISCO CORPORATION	
+16d57b2c-2fb2-c9cd-fa54-72146d798569-P	1435387	no	another company with this name	DISCOVERY ENERGY, LLC	WI
+513af710-8b8b-2626-6dc7-f09990ea41d1-P	1001082	yes	checked by hand	DISH NETWORK L.L.C.	
+b7edb521-176c-a6be-dbf7-d45bd3c3789c-P	703604	yes	checked by hand	DISTRIBUTION SOLUTIONS GROUP, INC	
+76caa131-5ae7-5e58-a96f-3fe56c60fd7d-P	785557	yes	home state agrees	DLH HOLDINGS CORP	GA
+1f2346a8-17d9-5982-bc39-116827700542-P	34067	yes	home state agrees	DMC GLOBAL INC.	CO
+0671fe09-7f06-3be0-4a48-2abe2e7a3bcd-P	715957	yes	home state agrees	DOMINION ENERGY, INC.	VA
+f2b7ad88-f853-0e89-9263-2920d0352012-P	715957	yes	home state agrees	DOMINION ENERGY, INC.	VA
+1787de36-ab33-785b-c8d7-415369a48122-P	29644	yes	home state agrees	DONALDSON COMPANY, INC.	MN
+786abb76-b728-8125-b903-5ae12df1445f-P	29644	yes	checked by hand	DONALDSON COMPANY, INC.	MO
+8d1cc5d5-68ac-8460-3581-c40a7d911baf-P	1705969	yes	checked by hand	DORMAKABA HOLDING AG	
+307125ff-a12d-0d17-ace2-1045ac25e236-P	29905	yes	checked by hand	DOVER CORP	
+7947c730-01cc-670e-b24f-dc9b52fb98e5-P	1135951	yes	checked by hand	DR. REDDY'S LABORATORIES LIMITED	
+dac63499-33f7-3a4c-046f-a23de7821d33-P	1847986	yes	checked by hand	DRAGONFLY ENERGY HOLDINGS CORP	
+a3ea4052-5f14-a314-1749-4f4dcbdef518-P	1326160	yes	home state agrees	DUKE ENERGY CORPORATION	NC
+a7aa8b42-d73e-e6bd-c373-5bc9ba583d20-P	1562088	yes	home state agrees	DUOLINGO INC	PA
+f7626b41-8ddc-609e-9aa4-4c43d4f62961-P	1396536	yes	home state agrees	DUOS TECHNOLOGIES, INC.	FL
+5669dfec-e601-4a57-7685-886ecbafdc94-P	1666700	yes	home state agrees	DUPONT DE NEMOURS, INC.	DE
+3b0aea98-754d-28b7-d4e1-93e0397bc001-P	1688568	yes	checked by hand	DXC TECHNOLOGY COMPANY	
+3904b4f2-0b84-445e-6f4e-1de0c1d90a3c-P	1020710	yes	checked by hand	DXP ENTERPRISES INC	MA
+aed14a2d-44cd-2b0b-4bc5-d9369361553a-P	1020710	yes	checked by hand	DXP ENTERPRISES INC	NJ
+dcfac0b7-e4cb-77e9-2df3-f917caf7a9f9-P	1020710	yes	home state agrees	DXP ENTERPRISES, INC.	TX
+b9393441-5e11-b843-f030-98f4a77404de-P	30831	yes	checked by hand	DYNASIL CORPORATION OF AMERICA	NJ
+ff6a66cd-adc5-b173-09dd-ef070786ddbe-P	1029142	yes	home state agrees	DYNAVAX TECHNOLOGIES CORPORATION	CA
+6fe518d2-5720-46c0-9622-d7d4489ac33e-P	832428	yes	home state agrees	E.W. SCRIPPS COMPANY (THE)	OH
+437a4a4f-f31b-96d2-6e14-4f497ed3446d-P	784539	yes	home state agrees	EACO CORPORATION	CA
+75d3139c-c10a-50ca-ef5e-7857489575b2-P	827871	yes	home state agrees	EAGLE PHARMACEUTICALS, INC.	NJ
+a648d4a2-f461-af9a-6435-98515f6db66a-P	1622194	yes	checked by hand	EASTERLY GOVERNMENT PROPERTIES, INC	
+e46827f5-60ea-5f8c-23ff-c1022cdd4e79-P	31235	yes	home state agrees	EASTMAN KODAK CO	NY
+c30968f3-b097-6b5d-bc40-8b578f15d8be-P	1551182	yes	checked by hand	EATON CORP	OH
+5b143779-61e9-6605-7aa2-44117e7441b9-P	1551182	yes	checked by hand	EATON CORPORATION	CA
+7cb9fea0-94b1-02e1-f1eb-dd9ffd9637a3-P	1551182	yes	checked by hand	EATON CORPORATION	RI
+a305ab1e-692f-e7ed-9b44-79a0ea343946-P	1551182	yes	checked by hand	EATON CORPORATION	MD
+ad37d43a-4735-29f2-39e2-41c6c74062a2-P	1551182	yes	checked by hand	EATON CORPORATION	NC
+16c521d1-042c-91a5-059e-f528b27cd1b8-P	814549	yes	home state agrees	EBIX, INC.	GA
+c2562f4d-1711-e655-255f-34b61a48f2fa-P	1347123	yes	home state agrees	EBR SYSTEMS, INC	CA
+251f5dee-f78f-194d-d1ad-cce19c857b40-P	31462	yes	home state agrees	ECOLAB INC	MN
+ab6e02c9-0c51-eb4b-f66d-1341a5517fff-P	31462	yes	home state agrees	ECOLAB INC	MN
+51a028cf-d1d8-c76d-2f2f-0d50a946cf0b-P	31462	yes	checked by hand	ECOLAB INC.	PA
+8cda7d17-8d84-0e73-6a82-e4f2e7b8b990-P	809933	yes	checked by hand	ECOLOGY & ENVIRONMENT INC	VA
+bcc307cd-10d7-be5f-980e-5ae457d25ebe-P	827052	yes	checked by hand	EDISON INTERNATIONAL	
+de388c19-a8c4-1547-ce0f-e99b8ac74b44-P	1099800	yes	home state agrees	EDWARDS LIFESCIENCES LLC	CA
+de388c19-a8c4-1547-ce0f-e99b8ac74b44-R	1099800	yes	home state agrees	EDWARDS LIFESCIENCES LLC	CA
+89afa3f6-c007-4c62-d4bc-0f4022f72792-P	31978	yes	home state agrees	EL PASO ELECTRIC COMPANY	TX
+c6115f32-81fc-d3de-8ac1-482701ec2018-P	1027664	yes	checked by hand	ELBIT SYSTEMS LTD	
+710440bb-bc79-9c98-e919-106f58b24c94-P	1488917	yes	home state agrees	ELECTROMED, INC.	MN
+f4f9746e-fe7d-0a11-37d3-543f7f3d2466-P	1590714	no	not confirmed	ELEMENT SOLUTIONS LLC	DC
+ef22366e-6511-8dad-ccf0-0d4c27cb0f93-P	1156039	yes	home state agrees	ELEVANCE HEALTH, INC.	IN
+b620c99d-9b16-86c8-fa2d-2c14d6e69ce9-P	59478	yes	home state agrees	ELI LILLY AND COMPANY	IN
+95510266-4c17-a1fa-4e93-ddfa3926a9b3-P	2088805	yes	checked by hand	ELROY AIR, INC.	CA
+9e4cf21f-0317-873e-d12a-589ed7c8bdeb-P	1127248	yes	checked by hand	EMERA, INC	
+473960da-d6aa-2078-20f2-38e88eb9906b-P	1367644	yes	home state agrees	EMERGENT BIOSOLUTIONS INC	MD
+628386eb-da3b-65b0-3556-7895b03351da-P	1367644	yes	checked by hand	EMERGENT BIOSOLUTIONS INC.	
+bc0d2aa5-1041-792a-2b32-fe8d3322f429-P	32604	yes	home state agrees	EMERSON ELECTRIC CO	MO
+51a1d4a0-08da-0186-3625-c3af0591b953-P	895728	yes	checked by hand	ENBRIDGE INC	
+3d8fc09b-f6e3-5240-1da0-3e497c606e00-P	785161	yes	checked by hand	ENCOMPASS HEALTH CORPORATION	
+b63d5b06-b7f9-08c2-5e34-de0a1a8f58c7-P	1632790	yes	home state agrees	ENERGIZER HOLDINGS, INC.	MO
+27889dfa-565e-8e1f-adb4-fc7a64db63df-P	924168	yes	home state agrees	ENERGY FOCUS, INC.	OH
+1c699958-b8b1-b88d-6149-24468a69cf59-P	1357971	yes	checked by hand	ENERGY SERVICES OF AMERICA CORPORATION	
+6f2881f2-2350-b86a-09a5-3bf4e2bd15f9-P	6955	yes	home state agrees	ENERPAC TOOL GROUP CORP	WI
+54e8e004-4c15-3c77-46b4-a304f95987f5-P	1289308	yes	checked by hand	ENERSYS	
+43cc99ce-ac87-608b-032e-eb1e4a5f41c2-P	1420800	yes	checked by hand	ENOVIS CORP	
+5f758d39-b02a-dbe6-268e-21f66c7068c4-P	1164863	yes	checked by hand	ENPRO, INC.	
+ba6690e1-5686-2a83-d832-23b14b9369a8-P	1724344	yes	home state agrees	ENTASIS THERAPEUTICS, INC.	MA
+9e768dc9-47d7-abbb-a404-9c7c71b6e74f-P	65984	yes	checked by hand	ENTERGY CORP	
+cf48b835-d11c-ae20-e513-79ea639487b1-P	65984	yes	home state agrees	ENTERGY CORPORATION	LA
+465a4f7d-c66a-bea3-d29c-b44c446ce013-P	1757073	no	figures mix in another group's businesses	ENVISTA HOLDINGS CORP	
+d176b7c4-a478-b972-8f3b-4427e88b7b2e-P	33185	yes	home state agrees	EQUIFAX INC	GA
+5e733232-1845-726d-5e76-208f1637860c-P	33185	yes	checked by hand	EQUIFAX INC.	
+abd1dfd9-12c1-1137-b6fa-162d3970ba5b-P	1101239	yes	home state agrees	EQUINIX LLC	CA
+4736a780-92fc-a1f4-6c72-48916aa5567a-P	1693736	yes	home state agrees	EQUIPMENTSHARE.COM INC	MO
+5ca55f23-3c36-48fa-5ad0-b0468f07f456-P	1877322	yes	checked by hand	ESAB CORP	
+db290681-0660-bd1e-b9be-197886f8062f-P	866706	yes	home state agrees	ESCO TECHNOLOGIES INC.	MO
+c6362fc9-efa9-a25d-2df6-cec9602a8183-P	866706	yes	checked by hand	ESCO TECHNOLOGIES, INC.	PA
+1f32ed75-c048-fc34-c49e-a79317d69000-P	33533	yes	home state agrees	ESPEY MFG AND ELECTRONICS CORP	NY
+9f7b78cc-bd04-4fb5-5a9e-9cee085e9fb1-P	78128	yes	home state agrees	ESSENTIAL UTILITIES, INC.	PA
+f20bbbe5-7ab7-0963-e0bc-9a3d234e055e-P	1788451	no	not confirmed	ETHOS TECHNOLOGIES LLC	VA
+4fb1453c-7c0a-b151-470f-c20a03e0b554-P	1710340	yes	home state agrees	ETON PHARMACEUTICALS, INC.	IL
+2c7abd6a-0923-f00a-d029-b436ca463674-P	1370637	no	another company with this name	ETSY, INC	
+2c556411-0bea-a5d7-4aa2-e2724dc7662e-P	1437352	yes	checked by hand	EVERBRIDGE, INC.	VA
+fe5d9c4b-c982-6f31-7544-8f2161c87243-P	65312	yes	checked by hand	EVI INDUSTRIES, INC.	
+a058c8a8-c728-2a0b-753b-3183888e2548-P	1618835	yes	home state agrees	EVOFEM BIOSCIENCES, INC.	CA
+8ae2608c-e3d3-6559-f0d2-15c4774c3e16-P	1805385	yes	checked by hand	EVOLV TECHNOLOGIES HOLDINGS INC	
+3dfd4321-ade6-ef14-72ca-3ab25e386819-P	1604643	yes	home state agrees	EVOQUA WATER TECHNOLOGIES LLC	PA
+85d0990f-3dac-267a-5c36-fdf68208a6e1-P	1604643	yes	home state agrees	EVOQUA WATER TECHNOLOGIES, LLC	PA
+3a37fd40-04bd-f5e5-7b4f-798f713770b4-P	1124140	yes	home state agrees	EXACT SCIENCES CORPORATION	WI
+cd1a9766-e709-77ec-ec71-3f83dad9b001-P	1124140	yes	checked by hand	EXACT SCIENCES CORPORATION	
+1e9d85a2-5416-d067-725c-b5ed365138d5-P	1620179	yes	checked by hand	EXELA TECHNOLOGIES, INC.	
+1b6bd1a3-9c46-736e-dc68-d6aa0e0ef7ed-P	939767	yes	home state agrees	EXELIXIS, INC.	CA
+67309bd2-f136-3877-6d92-488060803252-P	1109357	yes	checked by hand	EXELON CORPORATION	
+a3663ccd-9c35-2960-515a-3fa86ea41f9b-P	746515	yes	home state agrees	EXPEDITORS INTERNATIONAL OF WASHINGTON, INC.	WA
+5d056e81-c0bb-42cc-aa1c-7725cca76b54-P	851520	yes	home state agrees	EXPONENT INC	CA
+a52f99ff-54ed-4ff3-0a29-a1bc76a8c991-P	2115436	yes	home state agrees	EXXON MOBIL CORP	TX
+b4b0e0b4-d952-6342-b039-d0f292c4490e-P	1960355	yes	home state agrees	EXYN TECHNOLOGIES INC	PA
+7fa3419d-995b-54ec-dfec-78f878e0b59e-P	1013237	yes	home state agrees	FACTSET RESEARCH SYSTEMS INC.	CT
+57afebdf-2652-248d-d43a-309634aa6c1e-P	814547	yes	checked by hand	FAIR ISAAC CORPORATION	
+d9309b78-63f4-418a-68a9-4a1e7865f0c7-P	814547	yes	home state agrees	FAIR ISAAC CORPORATION	MT
+3d1a37a9-81a0-701a-1032-ffdaa64665ea-P	917491	yes	home state agrees	FARO TECHNOLOGIES INC	FL
+258226b6-504d-afdd-19f9-d44ccc479d83-P	815556	yes	home state agrees	FASTENAL COMPANY	MN
+65cbcb31-988d-6a27-37d2-928563204301-P	277509	yes	home state agrees	FEDERAL SIGNAL CORP	IL
+82c72ac2-fefd-0ab9-7658-ef5de4f08f14-P	277509	yes	home state agrees	FEDERAL SIGNAL CORPORATION	IL
+7e398cce-fc7f-0e3a-bcb8-abf5c067ccdb-P	1048911	yes	home state agrees	FEDEX CORP	TN
+d9a38d19-6618-3526-874d-3567f143150b-P	2082247	yes	checked by hand	FEDEX FREIGHT HOLDING COMPANY, INC	
+66ff615d-4334-1e81-1647-c4a7bab1973e-P	1211583	yes	home state agrees	FENNEC PHARMACEUTICALS, INC.	NC
+bb5c74fc-a176-58b9-011a-209bfe962431-P	2011641	yes	home state agrees	FERGUSON ENTERPRISES LLC	VA
+e22cab71-4662-12bf-f0d8-71da6b80ec61-P	2011641	yes	home state agrees	FERGUSON ENTERPRISES, LLC	VA
+3722a694-854d-1a21-ddef-4e80e67a5e4c-P	1136893	yes	home state agrees	FIDELITY NATIONAL INFORMATION SERVICES, INC.	FL
+671ec6c7-71d8-af34-709f-009fd6d0f2f3-P	1579878	yes	home state agrees	FIGMA INC.	CA
+820a9838-2c97-d68f-3dad-6be90571de96-P	2073638	yes	checked by hand	FINNING INTERNATIONAL INC	
+260acf9e-9c14-e287-5699-fcd36eb7bca9-P	1860160	yes	home state agrees	FIREFLY AEROSPACE INC.	TX
+24e98999-f8b1-6b90-bbf1-1072ef6e40fb-P	803578	yes	checked by hand	FIREFLY NEUROSCIENCE, INC.	TX
+619958e1-f1b3-ff94-ba09-8e855008aeec-P	1031296	yes	checked by hand	FIRSTENERGY CORP	
+7f29d0ce-7a3e-daff-b9c2-e71ce5d1960c-P	1288847	no	another company with this name	FIVE 9 GROUP, INC.	VA
+12d8abaf-d9ed-48e9-6d7d-fb90678ddb5b-P	1175454	yes	checked by hand	FLEETCOR TECHNOLOGIES INC	
+9f18df4e-b342-2899-89b5-ce3895d5bea3-P	1128928	yes	home state agrees	FLOWERS FOODS INC	GA
+e98d19b4-de1b-538e-ef44-4734ec2c3dca-P	30625	yes	checked by hand	FLOWSERVE CORP	
+a3d1f6cc-ce50-9947-d49a-65919a149c8f-P	30625	yes	home state agrees	FLOWSERVE CORPORATION	TX
+63a831b8-3df9-9c1c-1724-8e026260a1de-P	1124198	yes	home state agrees	FLUOR CORPORATION	TX
+74fc9159-9ac0-f7d2-6db2-9c970128ce0d-P	1135152	yes	checked by hand	FMC TECHNOLOGIES, INC.	CA
+1aaf04d1-c14b-54ee-4f16-a62964267244-P	37996	yes	home state agrees	FORD MOTOR COMPANY	MI
+96b4da1a-4a80-533e-6494-65e2e3b99e7d-P	37996	yes	home state agrees	FORD MOTOR COMPANY	MI
+6f3912a6-154c-0b61-08cb-5af84d50a60c-P	1846702	no	another company with this name	FORGE GROUP, LLC	VA
+738fcad9-331a-2008-b275-ceaf0b9ab601-P	1039399	yes	home state agrees	FORMFACTOR, INC.	CA
+5c80c529-fa0b-71b2-fb21-96f1d044fea9-P	1023313	yes	home state agrees	FORRESTER RESEARCH, INC.	MA
+5b524586-8c60-455e-2161-1baeabdbd022-P	1666175	yes	checked by hand	FORTIS INC	
+ace30add-1f43-e198-9521-3d69c988d551-P	1659166	yes	checked by hand	FORTIVE CORP	
+1aa51dfa-e678-bf97-fabb-24073fcc9c46-P	1659166	yes	checked by hand	FORTIVE CORPORATION	
+c076c6ed-44f2-87bb-b03f-257e415aa66a-P	1659166	no	figures mix in another group's businesses	FORTIVE CORPORATION	
+5149a9db-9f0a-892e-abec-873548681327-P	1519751	yes	checked by hand	FORTUNE BRANDS INNOVATIONS GROUP  INC	
+22e7b52d-8e19-4201-50e4-037086060891-P	886206	yes	checked by hand	FRANKLIN COVEY CO	
+58e2e0a9-94fd-943d-3415-91aa80697393-P	39020	yes	home state agrees	FREQUENCY ELECTRONICS INC	NY
+e12fbe61-29a9-7b86-8758-bba4ba54f799-P	20520	yes	checked by hand	FRONTIER COMMUNICATIONS PARENT, INC	CT
+bf3b2291-5821-f28c-e73b-c9b341199856-P	1670076	no	another company with this name	FRONTIER INC	VA
+0b2305cd-f758-ca90-3f78-db0e32b4e1c2-P	887936	yes	home state agrees	FTI CONSULTING, INC.	DC
+94931e88-42b6-3e6b-b657-459e486d4110-P	1674930	yes	home state agrees	FULGENT GENETICS, INC.	CA
+533fecac-465d-1bbd-9069-ea754491b4c3-P	1600847	yes	checked by hand	GAMIDA CELL INC	FL
+b798af61-304a-05db-ad0a-c6dd9ef7d235-P	1635718	yes	checked by hand	GANNETT MEDIA CORP.	NY
+fa3cdcca-a1e4-78a2-ece5-c2d20fbd1857-P	1699150	yes	checked by hand	GARDNER DENVER, INC.	
+ebe6041c-c99b-fb52-193d-1d9ad18e645e-P	749251	yes	home state agrees	GARTNER, INC.	CT
+f0f31f0f-e6a3-32e2-beda-adef46b9ca18-P	2057463	yes	checked by hand	GCI LIBERTY INC	
+ab92ac20-d6db-2856-5a43-c42a0f6db12f-P	924383	yes	home state agrees	GENASYS INC.	CA
+f58f9621-d1de-5f11-1041-3c65987927ff-P	40533	yes	home state agrees	GENERAL DYNAMICS CORP	VA
+ff1f1b87-d0d5-c80f-de7b-c0c888f5fce0-P	40533	yes	checked by hand	GENERAL DYNAMICS CORP	
+cddf973f-504e-87d6-d9c0-ec7dbb047ec0-P	40533	yes	home state agrees	GENERAL DYNAMICS CORPORATION	VA
+09cd1174-98a3-1146-e7b5-9f6f91f9c152-P	40545	yes	checked by hand	GENERAL ELECTRIC CO	
+61dfb4da-ba2f-398f-13e9-5792607bf051-P	40545	yes	home state agrees	GENERAL ELECTRIC COMPANY	OH
+d87ca7dd-bf34-aaeb-2c63-6d33720013d8-P	40545	yes	checked by hand	GENERAL ELECTRIC COMPANY	MA
+eb12678c-91c4-865b-db6c-935c356f9dae-P	40545	yes	checked by hand	GENERAL ELECTRIC COMPANY	NY
+36a3b687-f949-d1d4-8b86-8ca39f8fe11c-P	1342287	yes	checked by hand	GENERAL FINANCE CORPORATION	
+3b609daa-0353-ef8e-43f1-877a8118c8e5-P	1467858	yes	home state agrees	GENERAL MOTORS COMPANY	MI
+38304d45-32f6-65ed-c9ce-4c29809b0a5a-P	1467858	yes	home state agrees	GENERAL MOTORS LLC	MI
+fc37e2ea-7f05-3c4f-ae2c-0fcc02a87ce2-P	1012620	yes	checked by hand	GENESEE & WYOMING INC	
+227b05d9-b14f-1180-7652-e318062e59f2-P	355811	no	another company with this name	GENTEX CORP	CA
+db61123a-ef15-7a7b-46a5-9961953b38af-P	355811	no	another company with this name	GENTEX CORPORATION	PA
+07107df4-a607-1f52-5c44-d6d097285fcc-P	40987	yes	home state agrees	GENUINE PARTS COMPANY	GA
+8053036f-6b75-48e3-dc8f-41888bf3e24d-P	41091	yes	home state agrees	GEORGIA POWER COMPANY	GA
+7326013e-955a-9292-dfaf-7886c9436a14-P	1001115	yes	home state agrees	GEOSPACE TECHNOLOGIES CORPORATION	TX
+09784b86-5d3f-bc06-6dad-36d55b9e980e-P	886744	yes	home state agrees	GERON CORP	CA
+e4db0a90-2937-c3f4-71b3-8b4f8a2737dc-P	1780232	yes	checked by hand	GFL ENVIRONMENTAL INC	
+339ccfb4-5cde-3d43-7c4d-52e0bb057249-P	882095	yes	home state agrees	GILEAD SCIENCES INC	CA
+1ffdaffe-e967-e0c4-aae7-3f94d10ac0c3-P	1830214	yes	checked by hand	GINKGO BIOWORKS HOLDINGS, INC.	
+bdea060e-2f64-5053-df32-0730cfb71fa1-P	1192448	yes	home state agrees	GLAUKOS CORPORATION	CA
+bb83e734-74ee-fa7a-651a-ef8cf5d66e3c-P	945114	yes	checked by hand	GLOBAL INDUSTRIAL CO	
+a6bbde30-1c65-6123-abdd-8e8dbba45088-P	1366868	yes	home state agrees	GLOBALSTAR, INC	LA
+48d5af48-6158-c7d7-b8bd-9d7dd65d5389-P	1938338	no	another company with this name	GLOBALTECH CORP	PR
+8e3a2ef5-3697-f6f3-5f35-a4c008071d6b-P	1237831	yes	home state agrees	GLOBUS MEDICAL, INC.	PA
+55b6d4dd-dcfe-c128-b2a1-f4deb123b86f-P	1537054	yes	checked by hand	GOGO INC	
+62ddb8e7-2caa-cf5b-f742-f6d69175cdc8-P	42582	yes	home state agrees	GOODYEAR TIRE & RUBBER COMPANY, THE	OH
+416a3ded-ad87-d9d6-e446-4024e228bb23-P	70415	yes	checked by hand	GP STRATEGIES CORPORATION	MI
+f04e608d-17cf-e544-0fe6-4ceb480ddbfe-P	42888	yes	checked by hand	GRACO INC.	
+674a28d7-d424-2be1-d700-e77000fab60d-P	861459	yes	checked by hand	GRANITE CONSTRUCTION COMPANY	
+7b041700-e79a-c598-46b5-58db640f9c9f-P	43196	yes	home state agrees	GRAY MEDIA, INC.	GA
+9f4e8a3d-2a5d-76f0-92ba-a5677346b6e1-P	205402	yes	home state agrees	GRAYBAR ELECTRIC COMPANY, INC.	MO
+22ec1cd1-2a6c-c677-ac15-0cbde7c41f95-P	1372020	yes	home state agrees	GREAT LAKES DREDGE & DOCK CORPORATION	TX
+943b98ec-624b-82ec-a67c-5b0d19637fe3-P	1795139	no	another company with this name	GREEN THUMB INDUSTRIES, INC	OR
+f0bf9a0d-c73d-eade-8cc9-31f024ad0f19-P	1438569	yes	checked by hand	GRIFOLS SA	
+74927d0f-66c9-4adc-2285-dde6d1dea15e-P	1656634	yes	home state agrees	GRITSTONE BIO, INC.	CA
+673409a3-00f0-6ceb-d8cc-dde06782ba8c-P	1435771	yes	checked by hand	GRUPO BIMBO, S.A.B. DE C.V.	
+3ebf66ba-68c4-9a31-de6a-21d1c779c1ad-P	1126741	yes	home state agrees	GSI TECHNOLOGY, INC.	CA
+8ca4809e-c13d-6c2d-412e-4a8a3d3c14f3-P	1315255	yes	checked by hand	GTT COMMUNICATIONS, INC.	
+e09e174d-6a71-dce1-5896-421398abf4dd-P	1339605	yes	home state agrees	H&E EQUIPMENT SERVICES, INC.	LA
+5e013d9b-9e75-b2bd-9e31-95befc5e4554-P	313143	yes	home state agrees	HAEMONETICS CORPORATION	MA
+2301956d-fef1-6629-86a9-c5b2292b9758-P	1815779	yes	checked by hand	HAFNIA LIMITED	
+311fe0a2-33f9-b299-3cd0-9a996f7a0129-P	1159036	yes	checked by hand	HALOZYME THERAPEUTICS, INC	
+3bd00f8e-9eb3-b6b9-56ed-d18268007097-P	851310	yes	home state agrees	HARMONIC INC	CA
+9eb2da49-b58a-8d60-9937-a6b65b143948-P	1123494	yes	home state agrees	HARVARD BIOSCIENCE INC	MA
+11a8a87d-63d8-cfaa-a9b6-ef53f7406edb-P	46207	yes	home state agrees	HAWAIIAN ELECTRIC COMPANY, INC.	HI
+0fa58b5e-965b-092c-358b-540751bfdbdc-P	1172222	yes	checked by hand	HAWAIIAN HOLDINGS INC	
+a55f13d7-c556-5491-98b1-275fe7db4f42-P	1750704	yes	home state agrees	HAWKEYE 360, INC.	VA
+c75575d7-9a9b-95cc-69ff-b45344d0a64b-P	46250	yes	home state agrees	HAWKINS, INC.	MN
+e76f7c97-7414-10f6-c08b-7d851d2ff78d-P	858655	yes	home state agrees	HAYNES INTERNATIONAL, INC.	IN
+e435237a-abbe-4460-0e3e-f86c8639059d-P	860730	yes	checked by hand	HCA HEALTHCARE, INC.	
+7743786a-287f-b18c-2bc2-3bdc23e728a4-P	1428336	yes	home state agrees	HEALTHEQUITY, INC.	UT
+7301b8c9-ddb9-af29-6928-4c4ea7bfbee4-P	1095565	yes	home state agrees	HEALTHSTREAM INC	TN
+67617e52-06db-aa45-5183-7ca9c1f4b47d-P	1307624	no	not confirmed	HEALTHTECH SOLUTIONS LLC	KY
+78d63e27-e437-0827-82df-f9da1a8c8e9c-P	46619	yes	home state agrees	HEICO CORP	FL
+205f0c0d-6fcc-374a-64a5-f126e0d3d23a-P	1066605	yes	home state agrees	HEIDRICK & STRUGGLES INTERNATIONAL INC	IL
+35fa98fd-c013-db37-80d6-fee624bcf7bc-P	1000228	yes	checked by hand	HENRY SCHEIN, INC.	
+d6926f57-d745-ef1e-765d-33b5adc31e69-P	1000228	yes	checked by hand	HENRY SCHEIN, INC.	
+32963c8c-89ee-6204-939e-dd20c492e7b5-P	1856488	yes	checked by hand	HENSOLDT AG	
+12974e16-783a-8c72-c3ed-2964e327928b-P	1364479	yes	checked by hand	HERC HOLDINGS INC.	
+57962cd2-eaa8-8b19-c093-c83d6a3a9f88-P	1403431	yes	checked by hand	HERITAGE-CRYSTAL CLEAN, INC.	
+815fb5dd-c426-dac5-b0e9-aa70b0d08649-P	818033	yes	checked by hand	HERON THERAPEUTICS, INC.	NC
+d0ca38fe-83bc-ab64-2f31-b105ee893ac3-P	47111	yes	home state agrees	HERSHEY COMPANY (THE)	PA
+c52c41dc-c528-87b8-1248-f083a4a12293-P	1657853	yes	checked by hand	HERTZ GLOBAL HOLDINGS, INC.	
+9720c6ab-3ebf-96f8-2d5b-ef39d3048442-P	1645590	yes	home state agrees	HEWLETT PACKARD ENTERPRISE CO	TX
+af8850df-7469-be9b-104e-e8e1f10514ab-P	1645590	yes	checked by hand	HEWLETT PACKARD ENTERPRISE COMPANY	VA
+665f852d-a46a-ec5b-a5b3-7ddddb2c21fa-P	717605	yes	home state agrees	HEXCEL CORP	CT
+62c413a5-ffe7-09f1-4b93-1985e698cc60-P	1287808	yes	checked by hand	HILL INTERNATIONAL	
+65ebda93-1e47-9580-c12d-15bddf2ccf5e-P	1287808	yes	home state agrees	HILL INTERNATIONAL, INC.	PA
+907a58a2-b77f-39d5-499a-3072f5a03deb-P	1417398	yes	checked by hand	HILLENBRAND, INC.	
+1e4a47b3-deb4-4c28-66c2-668e0f779135-P	1585689	yes	checked by hand	HILTON WORLDWIDE HOLDINGS INC	
+80a93efa-f935-2b5d-651f-01d2b93a8833-P	47710	yes	checked by hand	HITACHI, LTD.	
+c3d0b71f-b350-f8ba-9b60-fd4d0e18c5ec-P	47710	yes	checked by hand	HITACHI, LTD.	
+85b36bf3-c639-3aee-4c1c-a9a63bf080a2-P	48287	yes	checked by hand	HNI CORPORATION	
+f37da26c-1e32-3940-e92e-39385f85c1e9-P	48287	yes	home state agrees	HNI CORPORATION	IA
+36cf006c-466e-c71e-2563-181870702b0b-P	859737	yes	home state agrees	HOLOGIC, INC.	MA
+36ca49d2-e0cd-dac6-98c4-ad98dc30fe27-P	715153	yes	checked by hand	HONDA MOTOR CO., LTD.	
+7633e6a7-b265-9555-210b-c3443cb6d529-P	773840	yes	home state agrees	HONEYWELL INTERNATIONAL INC	NC
+ab05ceb2-d750-3470-0575-3ffe0d9cc616-P	773840	yes	checked by hand	HONEYWELL INTERNATIONAL INC	IN
+f6af6197-5083-ed76-befd-626783ccaf59-P	773840	yes	checked by hand	HONEYWELL INTERNATIONAL INC	CO
+9657d2d6-ea0a-6d43-d3d2-56f93a9384af-P	773840	yes	checked by hand	HONEYWELL INTERNATIONAL INC.	CA
+a281345d-2343-2f48-369a-746f3ec8888f-P	773840	yes	checked by hand	HONEYWELL INTERNATIONAL INC.	
+44be42b8-8f71-41a9-a514-6cc1482d10e2-P	773840	yes	checked by hand	HONEYWELL INTERNATIONAL, INC	AZ
+00d445d0-1880-1fc1-2375-ce113e17bb3a-P	2088827	yes	checked by hand	HORIBA LTD	
+04a427fb-9227-d356-1dfd-a049c90b7805-P	48465	yes	checked by hand	HORMEL FOODS CORP	
+7707f175-0c78-9a2f-340a-df97ae728329-P	1070750	yes	home state agrees	HOST HOTELS & RESORTS, INC.	MD
+4a22e8d3-6b12-a923-4c8e-61b68d68beeb-P	1070750	yes	checked by hand	HOST HOTELS & RESORTS, L.P	
+c8711f15-804c-8fef-ac25-2c97eeef160e-P	1580156	yes	checked by hand	HOUGHTON MIFFLIN HARCOURT	
+215922e7-dd50-63a9-7e78-0e0cdd90e303-P	4281	yes	checked by hand	HOWMET AEROSPACE INC	
+eb7d9ff2-10f2-8f3a-59f4-8615d21d67c0-P	1482512	yes	checked by hand	HUDSON PACIFIC PROPERTIES, INC.	
+8cf26202-2626-e93b-510c-8019d3715f89-P	925528	yes	checked by hand	HUDSON TECHNOLOGIES COMPANY	NJ
+4faceaf7-6b86-e81b-0a28-3412e49aec04-P	1501585	yes	home state agrees	HUNTINGTON INGALLS INDUSTRIES, INC	VA
+d24497fd-bacb-2f7c-552f-72fbf45524c8-P	1307954	yes	checked by hand	HUNTSMAN CORPORATION	
+07ee081b-c417-f418-c1ec-05b21448c9df-P	1468174	yes	checked by hand	HYATT HOTELS CORPORATION	
+2d289574-aa0e-6024-739c-231135227f2f-P	1759631	yes	home state agrees	HYLIION INC	TX
+0aeb1cb5-441f-dd96-14f6-285c0c2f4b47-P	1173514	yes	checked by hand	HYSTER-YALE GROUP, INC.	NC
+f7d1c57b-f5ee-be57-7bfb-6f225bbaf2b8-P	1173514	yes	checked by hand	HYSTER-YALE GROUP, INC.	IL
+c4a877a2-ad4e-9fb6-c2e8-1f119afade03-P	749660	yes	home state agrees	ICAD, INC.	NH
+79743cd6-35d6-7eea-4c3e-dd1fa00bd82a-P	1362004	yes	checked by hand	ICF INTERNATIONAL, INC.	
+2194af41-9ba6-68ec-2956-51a8275ab864-P	1060955	no	another company with this name	ICON CORP	PR
+9018ff92-6936-f7ef-610b-30f517f81163-P	883984	yes	home state agrees	ICU MEDICAL, INC.	CA
+03f443c3-f184-38e7-819d-1c6d2e883f07-P	49648	yes	home state agrees	IDAHO POWER COMPANY	ID
+a112dd3d-26ce-51dc-5cca-26e48cd7a3b2-P	832101	yes	checked by hand	IDEX CORPORATION	
+6773a0c6-c78b-58cc-4b3b-7931c89ac47f-P	874716	yes	checked by hand	IDEXX LABORATORIES	
+2e435fcf-9d6f-c9b6-8735-16962a7c0ece-P	874716	yes	home state agrees	IDEXX LABORATORIES INC	ME
+6b5c6b28-d7f7-4b37-9fc2-49dd0095ed8f-P	1005731	yes	checked by hand	IDT CORP	
+28c1cd43-21ff-9f41-c489-e4c54665ef38-P	49826	yes	checked by hand	ILLINOIS TOOL WORKS INC.	MA
+3e5c16c3-184f-b848-db19-95e7782d56ad-P	49826	yes	home state agrees	ILLINOIS TOOL WORKS INC.	IL
+87e96775-7c70-fe12-bda3-f596e574220e-P	49826	yes	home state agrees	ILLINOIS TOOL WORKS INC.	IL
+ea4a08aa-4650-95e1-400c-d6f82a5b878a-P	49826	yes	home state agrees	ILLINOIS TOOL WORKS, INC.	IL
+799ba1f2-401a-d0fd-9e19-368fd58b25df-P	1110803	yes	home state agrees	ILLUMINA, INC.	CA
+cdc27dc0-991e-5888-ba4d-2c6836c270a2-P	1068874	yes	checked by hand	IMPLANT SCIENCES CORPORATION	MA
+61b2b058-bf14-63ef-c6d8-d28479b30536-P	879169	yes	home state agrees	INCYTE CORPORATION	DE
+3ff7db43-1760-38ba-ad84-1bf2aca4bdb1-P	2035057	yes	checked by hand	INFICON HOLDING AG	
+ee3b2ed5-a46a-eaae-2b6f-92c7ddd8b888-P	1337013	yes	checked by hand	INFUSYSTEM HOLDINGS, INC	
+42db3a11-2167-23b0-f859-47a5c5fd2b30-P	903651	yes	home state agrees	INNODATA INC	NJ
+56d851ba-498e-2fcc-3468-0072f8e1918c-P	836690	yes	home state agrees	INNOVATIVE SOLUTIONS & SUPPORT INC	PA
+0294fd6c-4842-47ae-64d9-408aa35ac09e-P	720154	yes	home state agrees	INOTIV, INC	IN
+705a9499-c203-fe05-c802-0b29e3b8fb3e-P	932696	yes	checked by hand	INSIGHT ENTERPRISES INC	
+f22f5764-f9ec-381e-917c-55f7d9bbc9b4-P	1104506	yes	home state agrees	INSMED INCORPORATED	NJ
+411db8ed-4c26-ee13-ee95-b6cadcce8429-P	1433607	yes	home state agrees	INSPIREMD, INC	FL
+7c453425-7577-1811-d192-c49499c1ae27-P	1145197	yes	home state agrees	INSULET CORPORATION	MA
+c0a9e2c8-8517-0f7a-ccca-786a887e6b9c-P	1114483	yes	checked by hand	INTEGER HOLDINGS CORPORATION	
+c7d92acb-5e8f-b082-a677-a914ade01512-P	917520	yes	home state agrees	INTEGRA LIFESCIENCES CORPORATION	NJ
+930b3d7c-8d86-64b8-487e-dc70d202fe48-P	1084031	no	not confirmed	INTEGRATED ENVIRONMENTAL TECHNOLOGY, LLC	FL
+e72fa381-0f33-d939-6f32-fe088d5055ea-P	1571949	yes	checked by hand	INTERCONTINENTAL EXCHANGE, INC	
+7bf6f58a-d3c9-6790-f858-65f230b3f041-P	858446	yes	checked by hand	INTERCONTINENTAL HOTELS GROUP PLC	
+4b64b800-c76c-dac8-db75-6e17f16dc588-P	715787	no	another company with this name	INTERFACE INC.	AZ
+9e1eba3b-b81b-6cf6-807c-3218e8fa39ce-P	715787	yes	home state agrees	INTERFACE, INC.	GA
+3014bdbf-9ce9-42df-633d-9b6c95241abb-P	828146	yes	home state agrees	INTERLINK ELECTRONICS, INC	CA
+f1c1e0f9-071a-31ea-57f6-c615581c22a8-P	1285170	yes	checked by hand	INTERMAP TECHNOLOGIES CORP	
+cae13eb7-b259-520c-9ae0-a46eb3ea2acd-P	51143	yes	home state agrees	INTERNATIONAL BUSINESS MACHINES CORPORATION	NY
+438d4104-137f-e261-1d39-1e488d95f439-P	1036262	yes	checked by hand	INTEST CORPORATION	
+da4094a2-52d8-978f-dea9-611775895a79-P	1844452	yes	home state agrees	INTUITIVE MACHINES, LLC	TX
+8e28d0b8-5297-7835-1f69-8fce707daf27-P	1035267	yes	home state agrees	INTUITIVE SURGICAL INC	CA
+b79129d4-6bf3-a76c-711d-a2bce57b43e8-P	1501134	yes	home state agrees	INVITAE CORPORATION	CA
+0094a6bd-5154-1e44-7572-84e2e5b99471-P	874015	yes	home state agrees	IONIS PHARMACEUTICALS, INC.	CA
+1041cc55-fb49-d173-78bc-c85a15f042b7-P	1824920	yes	home state agrees	IONQ, INC.	MD
+bd87d38d-6fb8-01c1-772d-3c52a770a17d-P	1111928	yes	home state agrees	IPG PHOTONICS CORPORATION	MA
+abccb410-0c56-6fed-6b36-685e5e9f1378-P	1325618	yes	home state agrees	IRADIMED CORPORATION	FL
+ecdc6d11-40dd-b458-9858-1b81486318d8-P	1006045	yes	home state agrees	IRIDEX CORP	CA
+98c2459e-a9c0-55b3-a8f9-81811992b4c7-P	1418819	yes	checked by hand	IRIDIUM COMMUNICATIONS INC.	
+33753a6f-e9f0-8ad3-96af-ef941593b2fe-P	1020569	yes	home state agrees	IRON MOUNTAIN INCORPORATED	NH
+437aec07-ae12-56d6-f021-744eb2ed390a-P	1020569	yes	checked by hand	IRON MOUNTAIN INCORPORATED	
+8a07185f-e7c5-a366-2dce-05f889ab8dec-P	727634	yes	home state agrees	ISIGN SOLUTIONS INC	CA
+27f550aa-7fa4-49db-2c3a-a5e8871cca0a-P	350868	yes	checked by hand	ITERIS, INC	CA
+7c403225-ae09-6a76-5834-8a4e2377c080-P	355363	yes	checked by hand	ITOCHU CORPORATION	
+93f021de-dac1-6922-f037-012811bdaef5-P	780571	yes	home state agrees	ITRON INC	WA
+62d920f5-44c6-3d96-068f-6f4543499a89-P	216228	yes	checked by hand	ITT INC	
+23817e55-abae-78da-df20-f1ba534eff4b-P	216228	yes	checked by hand	ITT INC.	
+0757cbfc-0aec-9def-26d9-c2c2a7e50564-P	52988	yes	home state agrees	JACOBS ENGINEERING GROUP INC	TX
+112fa385-814c-dc1b-4a5c-a9c719ffd70d-P	52988	yes	checked by hand	JACOBS SOLUTIONS, INC	
+d3c82181-72b5-3bc1-e5a8-d60f5c794926-P	1665275	yes	checked by hand	JAPAN POST HOLDINGS CO.,LTD.	
+018b26a9-effe-4c6b-893b-a1ee975b3fec-P	1232524	yes	checked by hand	JAZZ PHARMACEUTICALS, INC	CA
+68f8fed4-3f50-68a5-afbe-a12ce11cda14-P	1791942	yes	checked by hand	JBS S.A.	
+511de806-d3cd-3169-8a6b-bd5c8de2aab5-P	1433660	yes	home state agrees	JBT MAREL CORPORATION	IL
+c565b982-69ab-780c-8c66-89f00fc9446d-P	1158463	yes	home state agrees	JETBLUE AIRWAYS CORPORATION	NY
+fd8de610-800d-7d91-0132-6278e1c97245-P	1433660	yes	checked by hand	JOHN BEAN TECHNOLOGIES CORP	
+c4a8f2b3-44f8-1217-9b87-865fcec6ee63-P	107140	yes	home state agrees	JOHN WILEY & SONS INC	NJ
+4e16faec-7c4c-ff71-6216-a2b44b7243ee-P	107140	yes	checked by hand	JOHN WILEY & SONS, INC.	
+6339a240-f1c0-12ba-6329-003750da50e3-P	200406	yes	checked by hand	JOHNSON & JOHNSON	
+1eb91535-296d-d898-e037-a9db227bb949-P	1037976	yes	checked by hand	JONES LANG LASALLE INCORPORATED	
+50a2dc49-0a35-f879-b6d9-1a9c4a24b397-P	19617	yes	home state agrees	JPMORGAN CHASE & CO.	NY
+f02ff822-17c1-f61d-bfe2-6d03b4d58948-P	886346	yes	home state agrees	KADANT INC	MA
+b76406de-9fa1-131d-5a7f-9883d44a80fb-P	1348911	yes	home state agrees	KALVISTA PHARMACEUTICALS, INC.	MA
+f826f7a9-fe7c-1ae0-e6de-b968fad7ef6f-P	54381	yes	home state agrees	KAMAN CORP	CT
+38f1fd75-9473-ae69-2a67-97cd32e89c67-P	1357615	yes	home state agrees	KBR, INC.	TX
+ccdd8cd6-c9fc-0674-d1da-4cb17d716bdc-P	1106215	yes	checked by hand	KDDI CORPORATION	
+0dee8e7b-2894-1b5b-9f5c-63c9bc9ffb28-P	55135	yes	checked by hand	KELLY SERVICES, INC.	
+3b892078-df85-fd93-42ad-7c86d68bc7e4-P	55135	yes	home state agrees	KELLY SERVICES, INC.	MI
+2dc7960d-44d4-abd2-2f00-56223804ce98-P	1601046	yes	home state agrees	KEYSIGHT TECHNOLOGIES, INC.	CA
+a7ad83a4-8a9e-95a2-f5ef-e21cbc0c7db0-P	55772	yes	checked by hand	KIMBALL INTERNATIONAL, INC.	
+3d818561-d08a-1778-edb1-7101d3e811aa-P	1730430	yes	checked by hand	KINIKSA PHARMACEUTICALS LTD	
+62c1e57f-9ebe-b2ad-d6ab-2c41e9ed17ce-P	56047	yes	checked by hand	KIRBY CORP	
+b984bf5f-3367-4df4-9fa6-a5f39f080c58-P	1404912	yes	checked by hand	KKR & CO INC	
+25d36d9d-38d9-3e54-2b62-2ec140c5a68d-P	1404912	yes	checked by hand	KKR & CO. INC.	
+7e1cf81c-e269-1deb-ea02-e1d7081e7113-P	1404912	yes	checked by hand	KKR & CO. INC.	
+8d274e57-00ad-3900-dac4-a3c600e6cb04-P	1404912	yes	checked by hand	KKR & CO. INC.	
+c9332296-ebc7-77ba-a48c-073954512459-P	319201	yes	home state agrees	KLA CORPORATION	CA
+79cb6591-acf4-143a-37d3-b45586e00617-P	1955520	yes	home state agrees	KNIFE RIVER CORP	ND
+edc60c40-17b2-2761-5cb0-f1ce58118d95-P	1600983	yes	home state agrees	KNIGHTSCOPE, INC.	CA
+2be36e28-c83f-87f9-f7c1-fc060eaa7c80-P	1535759	yes	checked by hand	KONGSBERG GRUPPEN ASA	
+59e22a34-704f-7ba8-4273-f2be7ec05ca0-P	313216	yes	checked by hand	KONINKLIJKE PHILIPS	
+e8e79308-d254-0eeb-4ce4-af20bd3c102e-P	313216	yes	checked by hand	KONINKLIJKE PHILIPS N.V.	
+527acfe5-17c0-92fe-c427-2c1f83c1ae9f-P	887225	yes	checked by hand	KOREA ELECTRIC POWER CORPORATION	
+05b6a258-d26b-b8b7-dee5-169b3da4ab6e-P	1069258	yes	checked by hand	KRATOS DEFENSE & SECURITY SOLUTIONS, INC.	
+6ed33a3b-1910-7875-9717-c4b6701f032b-P	1069258	yes	home state agrees	KRATOS DEFENSE & SECURITY SOLUTIONS, INC.	CA
+c4f653e2-b7e0-86f1-5d89-952bf0a650d2-P	1069258	yes	checked by hand	KRATOS DEFENSE & SECURITY SOLUTIONS, INC.	
+b4f1c883-e93c-793f-000b-a41b0015d663-P	892450	yes	checked by hand	KT CORPORATION	
+10613bf6-f21d-8f27-32c6-6cb0d251145d-P	56978	yes	checked by hand	KULICKE AND SOFFA INDUSTRIES, INC	PA
+6a25c924-2288-1dad-1db0-3fc2ef87daf2-P	1422143	yes	home state agrees	KURA ONCOLOGY, INC	CA
+524973ed-496e-c59c-7b9c-a764b54b7215-P	1007587	yes	home state agrees	KVH INDUSTRIES INC	RI
+4280d55a-a1db-3000-e6cd-64b42edc2612-P	1867072	yes	checked by hand	KYNDRYL HOLDINGS  INC	
+1e3da41e-b93d-8964-054b-14c2998a03c3-P	93676	yes	home state agrees	L.S. STARRETT COMPANY (THE)	MA
+080af528-76ff-3c59-c0c5-b4dac532b65e-P	1039101	yes	checked by hand	L3 TECHNOLOGIES, INC.	VA
+7fc7123f-10e9-c1c5-9fd0-c8e385309f6a-P	1039101	yes	checked by hand	L3 TECHNOLOGIES, INC.	AZ
+a7fcc56d-a9b9-2518-3763-f96f3085abf1-P	1039101	yes	checked by hand	L3 TECHNOLOGIES, INC.	NJ
+b09dcd04-a8c9-ee78-bf74-30e428504408-P	1039101	yes	checked by hand	L3 TECHNOLOGIES, INC.	UT
+12b896e2-1ad1-3536-da90-51b17b1b316b-P	202058	yes	home state agrees	L3HARRIS TECHNOLOGIES, INC	FL
+47fdfa4e-1d2c-ce21-54b8-922832ac22b2-P	202058	yes	checked by hand	L3HARRIS TECHNOLOGIES, INC	CA
+43e64fda-dda9-b9c9-d190-9f4a13183e8b-P	202058	yes	checked by hand	L3HARRIS TECHNOLOGIES, INC.	CO
+a27d0b46-05ef-1c8c-c7b6-5cf7a5f57e7e-P	202058	yes	checked by hand	L3HARRIS TECHNOLOGIES, INC.	CO
+b3fdaac6-a70d-abb7-f1b8-fce717f51597-P	202058	yes	checked by hand	L3HARRIS TECHNOLOGIES, INC.	VA
+c61f4fb9-20f5-73f5-f3fd-f82a39a2f478-P	202058	yes	checked by hand	L3HARRIS TECHNOLOGIES, INC.	IN
+7e42fc08-6905-3a02-b1f8-c309e727281c-P	920465	yes	home state agrees	LA JOLLA PHARMACEUTICAL COMPANY	MA
+72c092f2-e27e-2f2f-4112-335d64338d01-P	920148	yes	checked by hand	LABORATORY CORP OF AMERICA	
+3ce5fa79-54e0-3281-958c-f88f6af39ebb-P	920148	yes	checked by hand	LABORATORY CORP OF AMERICA HOLDINGS	
+7361cfdd-0c23-9ac5-2307-47a3044734e1-P	920148	yes	home state agrees	LABORATORY CORPORATION OF AMERICA HOLDINGS	NC
+09e31a05-9b62-4407-792a-4a14233038fe-P	1090425	yes	checked by hand	LAMAR ADVERTISING COMPANY	
+881e2f09-9099-c905-3862-8cdff3f3b69f-P	853816	yes	home state agrees	LANDSTAR SYSTEM, INC.	FL
+16e9a09a-b454-f692-84be-91495a342f9b-P	1521036	yes	home state agrees	LANTHEUS HOLDINGS, INC.	MA
+075d32c2-70ff-405e-3a3e-184a01e7b634-P	703604	yes	home state agrees	LAWSON PRODUCTS, INC.	TX
+b5b46efd-f25b-f706-b1b9-609691b8fb48-P	703604	yes	checked by hand	LAWSON PRODUCTS, INC.	IL
+dbda9a67-a94a-47d0-6574-9d101b67f40f-P	1472466	no	not confirmed	LEGEND POWER SYSTEMS CORP.	NY
+b14e9c35-0541-bdc9-da4f-4ff0535a852e-P	58492	yes	home state agrees	LEGGETT & PLATT, INCORPORATED	MO
+3b1c9c58-1f9e-8125-7105-02f4ff2c5b8b-P	1336920	yes	home state agrees	LEIDOS HOLDINGS, INC.	VA
+95cd926d-8737-473d-aa5d-3fd7c8e8f7c9-P	1336920	yes	home state agrees	LEIDOS INC	VA
+0bf701d6-8935-ff83-f538-61a988d9e121-P	1336920	yes	home state agrees	LEIDOS, INC.	VA
+a849a0cb-8b53-c351-ab7e-904d5abf30f2-P	1336920	yes	checked by hand	LEIDOS, INC.	WV
+b37ddcf2-0924-f6e0-0fee-c40823f5789b-P	1336920	yes	home state agrees	LEIDOS, INC.	VA
+dd8d8d62-0f35-303f-f188-faacc4087b3a-P	1336920	yes	home state agrees	LEIDOS, INC.	VA
+e77c753b-6638-3d5b-442e-c1225ca669d6-P	1336920	yes	home state agrees	LEIDOS, INC.	VA
+ecd408f1-c41f-2c93-2bdb-cd5a6fc0ffdf-P	1336920	yes	checked by hand	LEIDOS, INC.	CA
+eea9bd02-2026-1d04-465e-168819b70dd9-P	1336920	yes	checked by hand	LEIDOS, INC.	CA
+8a6ad430-9e78-6e6c-602a-aaa19be1a565-P	1158895	yes	home state agrees	LEMAITRE VASCULAR, INC.	MA
+f73d6fc6-be43-2ae0-0cfb-4586e0c5a1f8-P	1833756	yes	home state agrees	LEONARDO DRS, INC.	VA
+d9d3c41c-c16a-ecb7-ad09-7f88275f381a-P	1001288	yes	home state agrees	LEXMARK INTERNATIONAL INC	KY
+b5761441-88ba-46c0-ee91-002403efa112-P	1001288	yes	home state agrees	LEXMARK INTERNATIONAL, INC.	KY
+af5bfec6-773e-448d-e74a-8fff90bb83c1-P	1712184	yes	checked by hand	LIBERTY LATIN AMERICA LIMITED	
+500032c9-c797-d7c1-8b6d-16872babdd9a-P	889971	yes	home state agrees	LIGHTPATH TECHNOLOGIES, INC.	FL
+c2bb3ea9-8ba2-df78-53dc-cb1c4139c56f-P	59527	yes	home state agrees	LINCOLN ELECTRIC COMPANY	OH
+460f8d4f-0ca2-1337-3ab9-97d1e03387b3-P	59527	yes	home state agrees	LINCOLN ELECTRIC HOLDINGS INC	OH
+be0a48f1-0e53-58aa-6072-79a283364628-P	1707925	yes	checked by hand	LINDE INC.	CT
+cba8c927-21f1-9f1b-f143-790e853ad9df-P	1707925	yes	checked by hand	LINDE PLC	
+52cba8fa-2a7a-0eb2-53c1-94c16e3608a8-P	1023128	yes	checked by hand	LITHIA MOTORS, INC.	
+6857f501-e1a5-6f04-697b-5c2d5398407b-P	1335258	yes	home state agrees	LIVE NATION ENTERTAINMENT, INC.	CA
+ea6c7b3f-709b-ea20-1699-09634a500fab-P	1059562	yes	home state agrees	LMI AEROSPACE INC	MO
+2e7c65d5-aae1-ddb7-3053-904ad90a52fa-P	936468	yes	checked by hand	LOCKHEED MARTIN CORP	CO
+b97d19b0-833c-8d8f-3a2c-157d04ea55ef-P	936468	yes	home state agrees	LOCKHEED MARTIN CORP	MD
+ec40d701-df42-cef7-1247-f7307851485d-P	936468	yes	checked by hand	LOCKHEED MARTIN CORP	PA
+1b870f9e-28fd-fecf-a5bd-abb4bd04e550-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	CO
+49ba01f3-56b6-92fd-1814-1a521f21fe7e-P	936468	yes	home state agrees	LOCKHEED MARTIN CORPORATION	MD
+4de935fd-7eb9-654c-bd76-c9bd3a6943db-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	CA
+5ad7895c-192b-21cd-8baf-92c6dce0b593-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	NY
+622f0580-7b5e-83b3-fedc-ebc6a2dee446-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	KY
+687c4cc7-53f1-d028-875d-2fc73de19122-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	NY
+894dbedb-aca8-9b52-0a82-3b0fd8713b6d-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	AL
+8a7abf83-bb31-a229-bb3a-31eb356988eb-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	FL
+d7df489c-5a15-3e1b-e7fa-0e93eb94a166-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	NJ
+ea75ddee-2d00-ac7f-5e72-6f42d7c88c8c-P	936468	yes	checked by hand	LOCKHEED MARTIN CORPORATION	FL
+31d5f632-e474-2018-405d-c7929e8349d3-P	1842726	yes	checked by hand	LONDON STOCK EXCHANGE GROUP PLC	
+d25e1e25-75e8-68b4-800d-04ceb3a0c8b7-P	1842726	yes	checked by hand	LONDON STOCK EXCHANGE GROUP PLC	
+2af93807-1f51-c11c-880b-7f3738cb242b-P	1454147	yes	checked by hand	LOOMIS AB	
+b8953e5b-e0fb-d87e-aaa3-c2f1f38c17bd-P	18926	yes	checked by hand	LUMEN TECHNOLOGIES, INC	CO
+cf7d44ce-6f77-e518-bf55-7f29ae4cb852-P	18926	yes	checked by hand	LUMEN TECHNOLOGIES, INC.	
+4f90f691-9b1b-97cf-ab4a-11f2e9a9b366-P	1758057	yes	home state agrees	LUMINAR TECHNOLOGIES, INC	FL
+51375a69-b852-d0ae-01cd-34b79e84aa42-P	1239819	yes	home state agrees	LUNA INNOVATIONS INCORPORATED	VA
+7bc2b9ce-f723-aec2-672d-fe6b2b8a52fb-P	1096056	yes	checked by hand	LUXFER HOLDINGS PLC	
+dd740621-7bb8-7375-766e-de19ead4b3f9-P	1759509	yes	home state agrees	LYFT, INC.	CA
+35250199-64c8-5b68-793d-7e575108528b-P	1493594	yes	home state agrees	MACOM TECHNOLOGY SOLUTIONS INC.	MA
+a9be761b-7e66-aff0-180c-c82126018d49-P	1125345	yes	home state agrees	MACROGENICS, INC.	MD
+8fd6db89-d409-8b70-56a4-f026ab705a7c-P	1157601	yes	home state agrees	MADRIGAL PHARMACEUTICALS, INC	PA
+477521c0-c031-fbab-e99d-1fa4773c1c2b-P	1056696	yes	home state agrees	MANHATTAN ASSOCIATES, INC.	GA
+3eb6f8f1-6ca3-dc9b-1ec5-7aed722ab3dd-P	899460	yes	home state agrees	MANNKIND CORPORATION	CT
+6fd1c27d-da1b-42bb-0304-abf023ea2130-P	871763	yes	checked by hand	MANPOWERGROUP INC	
+19ef65cc-c370-4ad3-36d9-a45092af549e-P	1510295	yes	checked by hand	MARATHON PETROLEUM COMPANY LP	
+741be9dd-6938-5ef8-7181-2741a0d1c1e7-P	1048286	yes	checked by hand	MARRIOTT INTERNATIONAL  INC.	
+834ef702-dadb-1f4a-ec0f-5c0f61b5ef89-P	1048286	yes	home state agrees	MARRIOTT INTERNATIONAL INC	MD
+2e467c14-80f5-ee58-2bae-6bed83f03fc9-P	1048286	yes	home state agrees	MARRIOTT INTERNATIONAL, INC	MD
+a670db84-298b-7bb6-95dc-3b9f4594b04b-P	1048286	yes	checked by hand	MARRIOTT INTERNATIONAL, INC.	CA
+c87787e6-9249-4cd0-fd4e-a6d223ec879a-P	1048286	yes	checked by hand	MARRIOTT INTERNATIONAL, INC.	
+d981737e-a58a-cdd8-c395-26255cd079ca-P	1048286	yes	checked by hand	MARRIOTT INTERNATIONAL, INC.	VA
+f48d7e0b-243d-5c50-a05f-e467ce7452c8-P	1048286	yes	checked by hand	MARRIOTT INTERNATIONAL, INC.	NY
+f6ce31b9-a4d2-ac24-ef37-6faa38bdcc66-P	62709	yes	home state agrees	MARSH & MCLENNAN COMPANIES INC	NY
+5efbbba4-bcc9-5db3-97cb-1d3b14cd0964-P	801645	yes	checked by hand	MARUBENI CORPORATION	
+f5d8c0fa-fae0-7380-b4e4-6d87077b9cf7-P	937556	yes	home state agrees	MASIMO CORPORATION	CA
+1ce939da-85f2-e003-ce73-b89440d5b9e4-P	1091223	yes	checked by hand	MATERIALISE NV	
+e88a9a4a-2e93-75e1-b6de-0199c59fb65d-P	1104657	yes	home state agrees	MATERION CORPORATION	OH
+8a84eb1c-9b1a-f76f-4bad-b10135ac4f34-P	3453	no	figures mix in another group's businesses	MATSON, INC	
+af5f96f0-11a3-c868-5135-8b706b267add-P	3453	no	another company with this name	MATSON, INC.	TX
+74a9cd1e-633b-1c45-5088-cc2c0b9c6cbb-P	63296	yes	home state agrees	MATTHEWS INTERNATIONAL CORPORATION	PA
+ccc65a3d-e5fa-23ad-0c7f-81d084d15262-P	1121142	yes	checked by hand	MAXAR TECHNOLOGIES INC.	
+ee0db7a6-9e47-216c-e530-ce9acbe994fa-P	1287098	yes	home state agrees	MAXCYTE, INC.	MD
+e8fee1c2-10f7-212f-bbd1-d02457fe2e71-P	1032220	yes	home state agrees	MAXIMUS INC	VA
+9ad42e28-819b-bd68-4ef5-fee7cab7f289-P	752714	yes	home state agrees	MCGRATH RENTCORP	CA
+12742781-f07d-409b-9a61-cb580599e8c2-P	927653	yes	home state agrees	MCKESSON CORPORATION	TX
+69794f6d-5a84-7bd0-f52b-ca28280734bc-P	927653	yes	checked by hand	MCKESSON CORPORATION	TN
+b54de748-ee64-a1e6-546e-e7007b054797-P	927653	yes	home state agrees	MCKESSON CORPORATION	TX
+85d1214f-6eed-70b4-0ed3-239f41acbd7a-P	67716	yes	home state agrees	MDU RESOURCES GROUP, INC.	ND
+9054d439-6fd7-0d1c-82c4-740a4a782596-P	1872529	yes	checked by hand	MDXHEALTH S.A.	
+a5798998-9cdd-babe-86c7-39c9e74c836f-P	64463	yes	checked by hand	MECHANICAL TECHNOLOGY, INC	
+7596fd98-5ca4-f4f7-6aa4-0e4b1cc795e2-P	64463	yes	checked by hand	MECHANICAL TECHNOLOGY, INCORPORATED	
+cbc6b0d6-2713-a4aa-d26d-54a468b85c61-P	1453814	yes	home state agrees	MEDIDATA SOLUTIONS, INC.	NY
+dd83d186-ad68-d502-2dc0-4b0a99b33256-P	1593984	yes	checked by hand	MEDIWOUND LTD	
+4edd4409-62f8-2673-d28d-7175a8657f00-P	1461993	yes	home state agrees	MELINTA THERAPEUTICS, LLC	NJ
+75cc141a-0128-b51c-efb5-593ca23de924-P	1516535	yes	checked by hand	MELROSE INDUSTRIES PLC	
+974b5f2f-ae90-acce-fb49-946899f3ed4f-P	310158	yes	checked by hand	MERCK & CO., INC.	
+af09eaba-71de-97b6-660d-1adac9349c4d-P	1049521	yes	home state agrees	MERCURY SYSTEMS INC	MA
+fe852421-377f-c498-021a-e262b0595a99-P	856982	yes	home state agrees	MERIT MEDICAL SYSTEMS INC	UT
+919d8b8d-73ed-7f00-0add-1dcc88785fcc-P	724004	yes	home state agrees	MESA LABORATORIES INC	CO
+5bc0a654-22e1-3235-2148-3f70a62db40a-P	1099219	yes	home state agrees	METLIFE, INC.	NY
+c3cb4820-101a-8f6f-8ea1-fd47bc5c8f45-P	1037646	yes	home state agrees	METTLER-TOLEDO INTERNATIONAL INC.	OH
+e062f525-4fe9-1f77-2d92-a77442cd83b7-P	1037646	yes	checked by hand	METTLER-TOLEDO INTERNATIONAL INC.	
+3072f51e-2905-ceff-0624-b3ce04a217aa-P	827054	yes	home state agrees	MICROCHIP TECHNOLOGY INC	AZ
+7ad9500f-a8da-3ca4-cd7b-ff56410b4d2c-P	789019	yes	checked by hand	MICROSOFT CORP	
+dd77b7c3-663e-cb91-229f-5766a50e9b7f-P	789019	yes	home state agrees	MICROSOFT CORPORATION	WA
+ea643f79-341b-fa13-14ac-e9972faf1daa-P	789019	yes	checked by hand	MICROSOFT CORPORATION	VA
+53dded21-9e1b-cde8-c8a7-0617e8d6d1a9-P	716688	yes	home state agrees	MICROWAVE FILTER CO INC	NY
+a3f2ac2e-1fcd-c3f8-e9ed-d86e304b63e7-P	2039784	yes	checked by hand	MIDEA GROUP CO., LTD.	
+eab29943-44d3-92ea-9062-b5f2ec56560b-P	66382	yes	checked by hand	MILLERKNOLL, INC	
+abc8b95f-2131-9947-bf73-492f0852ee7b-P	1376339	yes	home state agrees	MIMEDX GROUP, INC.	GA
+9261f4ea-049c-5180-26b1-ab11e467feab-P	1034983	yes	checked by hand	MINEBEA MITSUMI INC.	
+26905edf-2fab-263c-324a-c6555f2cb37e-P	1759425	yes	home state agrees	MIRUM PHARMACEUTICALS, INC.	CA
+dcf8caa5-1511-044f-6fc1-b7c0bfb181a0-P	1436126	yes	home state agrees	MISTRAS GROUP INC	NJ
+121d2440-331c-0cf9-c36e-db0a634839ca-P	1049502	yes	home state agrees	MKS INC.	MA
+fb780fba-8103-c725-8100-9da0d9026cb1-P	1455632	yes	checked by hand	MOBICO GROUP PLC	
+a7cd64af-6966-7e75-1620-cd0b7f9327fc-P	851968	yes	checked by hand	MOHAWK INDUSTRIES, INC	
+ad4aad74-3ffb-7b07-8b3d-d25bcf1eb627-P	1872356	yes	home state agrees	MOLEKULE GROUP, INC.	FL
+21ea6c87-c8ba-9c8b-db43-a1b7fbb17c3d-P	1059556	yes	checked by hand	MOODY'S CORPORATION	
+36db985a-e3bd-2952-ff73-889e832dead3-P	67887	yes	checked by hand	MOOG INC	AZ
+ada090b1-23c9-76f8-3dfc-602a0a7e3d1c-P	67887	yes	home state agrees	MOOG INC	NY
+a454764a-d730-1425-4b6a-74b0c6c1cc76-P	67887	yes	checked by hand	MOOG INC.	OH
+d3da4c0d-3987-5348-8e2b-3fc0027be147-P	67887	yes	checked by hand	MOOG INC.	VA
+13b813d3-d3d3-04c5-47d2-c341861fe9b9-P	1289419	yes	home state agrees	MORNINGSTAR INC	IL
+68efe1cb-6ec9-06a7-cb8a-d0bf67a7b487-P	68505	yes	home state agrees	MOTOROLA SOLUTIONS, INC	IL
+0ec2982e-1af5-7c07-1267-43ca6833f333-P	68505	yes	checked by hand	MOTOROLA SOLUTIONS, INC.	MD
+b5efc906-dc09-c632-df80-da2973e64153-P	68505	yes	home state agrees	MOTOROLA SOLUTIONS, INC.	IL
+50eca8f7-303d-b9e6-4a94-82212a1666f2-P	1801368	yes	checked by hand	MP MATERIALS CORP.	
+37a8156f-dccd-2b93-13e8-419a56ca5d6b-P	1003078	yes	checked by hand	MSC INDUSTRIAL DIRECT CO., INC.	
+ec24cc1a-61d0-ed6c-935f-a30a3648d83f-P	1408198	yes	checked by hand	MSCI INC.	
+dbb11046-9621-9cb6-18aa-977cc92b6175-P	1369290	yes	checked by hand	MYOMO, INC.	
+b7e98987-f63e-0ed3-d4bc-734f1fcce678-P	700923	yes	home state agrees	MYR GROUP INC	CO
+15019488-bac1-d8c3-98bb-56128bfc69d4-P	899923	yes	checked by hand	MYRIAD GENETICS, INC.	
+9e171420-b0f4-e29f-4d5a-9013127a1405-P	1923891	yes	home state agrees	NANO NUCLEAR ENERGY INC.	NY
+e9aac26c-5a7c-3c01-5933-04985bac78a6-P	1401708	yes	home state agrees	NANOSTRING TECHNOLOGIES, INC.	WA
+a8300a6d-dd95-77a3-5571-bcf1a4bc69b1-P	1604821	yes	home state agrees	NATERA INC	TX
+1284bf92-c31f-e088-1eb7-1783abc99408-P	1377630	yes	checked by hand	NATIONAL CINEMEDIA, INC	
+f19a3789-3193-f137-f6a3-fb292fa79809-P	70145	yes	checked by hand	NATIONAL FUEL GAS COMPANY	
+0eae7c8d-f7f1-8796-724f-54f2cf511489-P	80172	yes	checked by hand	NATIONAL PRESTO INDUSTRIES, INC.	
+a739a5d7-4ca6-5647-ccd9-b64f71c77d7f-P	878526	yes	home state agrees	NATUS MEDICAL INCORPORATED	WI
+03562c68-ad75-b3eb-d71c-1bd709eee113-P	2152623	yes	checked by hand	NAVIENT CORP	
+839d09b1-04d0-77c6-d759-08985591a1b9-P	711377	yes	home state agrees	NEOGEN CORP	MI
+bb33f468-07db-e0eb-3bd5-758d04144059-P	1077183	yes	checked by hand	NEOGENOMICS, INC.	
+1f20aa2b-c8e0-e729-2e65-a4be9e71a8f1-P	1467652	yes	home state agrees	NEOS THERAPEUTICS, LP	TX
+1957c3ac-1140-a8be-21eb-b9cdfe470502-P	1933567	yes	home state agrees	NEURAXIS, INC	IN
+c27fce12-48dd-e5ae-7150-b7f570046476-P	1227636	yes	home state agrees	NEURONETICS, INC.	PA
+c76da691-5dc9-9e96-053e-4c7dd244d78f-P	1528287	yes	home state agrees	NEUROPACE INC	CA
+0f540582-5989-2c2d-4a22-3576df532f91-P	356309	yes	checked by hand	NEW JERSEY RESOURCES CORP	
+c983c0fb-f8b5-07da-3e8f-53a3bb749d5b-P	1564708	yes	home state agrees	NEWS CORPORATION	NY
+d1415766-942a-f4a5-c0d7-f9a6159f2acd-P	1564708	no	figures mix in another group's businesses	NEWS CORPORATION	
+457aaf91-fef8-5cb5-36a5-1b6bff2d5104-P	1142417	yes	home state agrees	NEXSTAR MEDIA INC.	TX
+34f66bf9-f483-089b-356c-773c4cb48ab9-P	1846069	yes	home state agrees	NEXTDOOR INC	CA
+1899d952-3308-04e8-58cc-ff5badf4cfda-P	753308	yes	checked by hand	NEXTERA ENERGY, INC	
+6edfa54b-36ee-d2b1-efcd-465bb02b4f98-P	708818	yes	checked by hand	NEXTGEN HEALTHCARE, INC.	VA
+83fac7c5-ecdf-39ca-73e7-d59bcb86d564-P	1003935	yes	checked by hand	NICE LTD	
+0af71cd2-468e-47e6-47d6-6f601f4bf6d7-P	1111711	yes	checked by hand	NISOURCE INC.	
+1a620b37-35b9-2df3-31ed-087905a3face-P	1124796	yes	home state agrees	NLIGHT INC	WA
+8691388d-c33d-dcc4-5f2c-a89d603777ba-P	72207	yes	checked by hand	NOBLE ENERGY, INC	
+5b334b18-fc00-a1d2-1f89-d9f9c9010a48-P	72331	yes	home state agrees	NORDSON CORP	OH
+365d0482-619b-3e54-e3d7-56c80f98a791-P	722313	yes	checked by hand	NORTECH SYSTEMS INCORPORATED	
+87d8580c-aa6f-c2a2-d930-a98e2f097d84-P	72741	yes	home state agrees	NORTHEAST UTILITIES	CT
+fbe19298-837a-c0c2-9e1d-ff4c0a5ad25a-P	1133421	yes	home state agrees	NORTHROP GRUMMAN CORPORATION	VA
+aef75fd0-7075-e833-c83f-6e5733601668-P	1733998	yes	checked by hand	NORTHWEST NATURAL HOLDING COMPANY	
+9f109f47-c22e-4171-e1e6-546237dae1d0-P	1993004	yes	home state agrees	NORTHWESTERN ENERGY GROUP, INC.	SD
+df2467c8-5e4b-4776-38bf-324e60aea8b3-P	1109345	no	another company with this name	NOVA CORPORATION	
+6ad19309-50a4-84ed-d92c-0b5b454efee3-P	1114448	yes	checked by hand	NOVARTIS AG	
+d6c4edfb-8204-8882-3dd9-80250825f7eb-P	1645113	yes	checked by hand	NOVOCURE INC	NH
+62b6e43a-e677-af25-475f-944c4a2bfecb-P	1013871	yes	checked by hand	NRG ENERGY, INC	NJ
+09946673-51d2-8d26-dab2-072a18999087-P	1814215	yes	home state agrees	NUBURU INC.	CO
+5270cfef-2751-699b-3350-9d19fd167df6-P	1110805	yes	checked by hand	NUSTAR ENERGY L.P.	
+e52a0b1c-19a2-b725-db83-0971feea3c57-P	1725964	yes	checked by hand	NUTRIEN LIMITED	
+41998973-e496-12f6-2958-abcc85e15956-P	1861560	yes	home state agrees	NUVALENT, INC.	MA
+470de332-c981-c634-b2ef-a9b7513ce649-P	1506492	yes	home state agrees	NUWELLIS INC	MN
+cb6022d6-aace-d0e7-d2cb-562a1baf828d-P	1532961	yes	home state agrees	NV5 GLOBAL, INC.	FL
+4f207b11-3772-658e-72d7-3e4d8a56a1ea-P	724910	yes	home state agrees	NVE CORPORATION	MN
+65782852-2b58-4a88-931b-63712bf0a1d7-P	724910	no	another company with this name	NVE LLC	UT
+ec00b186-9e04-b55f-239b-9486f7ee605c-P	724910	no	another company with this name	NVE, INC	VA
+7bdd526f-0169-51be-e9d8-c5c3c1b098f0-P	898173	yes	checked by hand	O'REILLY AUTOMOTIVE  INC.	
+99dce775-a757-0ce2-a9f8-3c3c6122dfea-P	1378140	yes	home state agrees	OCEAN POWER TECHNOLOGIES, INC.	NJ
+05d6d414-c05a-bbfd-86a1-c3b01fb6c005-P	73756	yes	checked by hand	OCEANEERING INTERNATIONAL INC	MD
+ee38c636-b95e-069e-c30c-16979d38cb11-P	73756	yes	home state agrees	OCEANEERING INTERNATIONAL INC	TX
+7d487798-90c2-5440-ff99-c8771ed290c0-P	73756	yes	checked by hand	OCEANEERING INTERNATIONAL, INC	
+b57a4e78-2da4-2421-f6ea-fefd309ad7ca-P	73756	yes	checked by hand	OCEANEERING INTERNATIONAL, INC	MD
+6f3248e9-6fda-9c68-e6c4-c736cf219c8c-P	1393434	yes	home state agrees	OCULAR THERAPEUTIX, INC	MA
+bcc85a1e-fbc2-73c7-7310-8575719ad236-P	1107280	no	another company with this name	OCULUS INC	WA
+724b5e13-9049-ce99-abc0-b53808106890-P	1107280	no	another company with this name	OCULUS INC.	MO
+6e0ac398-8de6-2201-12c5-42b42621f3ea-P	1021635	yes	home state agrees	OGE ENERGY CORP	OK
+f3ca4582-dffd-22ec-4665-1957c4f5da25-P	74303	yes	checked by hand	OLIN CORP	
+ffb6b469-ae7f-8f81-e561-b68a31e82492-P	74303	yes	home state agrees	OLIN CORPORATION	MO
+71df1462-3896-9f0f-79b4-f15e295cda09-P	899723	no	another company with this name	OM GROUP, INC	NJ
+3c084ad4-2b97-7f78-4e5d-964241184f39-P	1285819	yes	home state agrees	OMEROS CORPORATION	WA
+567c857c-8d91-d6b1-2f6d-9161d3dece3c-P	926326	yes	checked by hand	OMNICELL, INC.	PA
+567c857c-8d91-d6b1-2f6d-9161d3dece3c-R	926326	yes	checked by hand	OMNICELL, INC.	PA
+ca5c1138-3efd-5bb1-ec2b-c76aa907568b-P	29989	yes	checked by hand	OMNICOM GROUP INC.	
+d9066049-facb-afdf-cd8c-a44ddd876a82-P	29989	yes	checked by hand	OMNICOM GROUP INC.	
+f46730db-7786-70b6-2346-35e80d317aed-P	890564	yes	checked by hand	ON ASSIGNMENT, INC.	CA
+b6ccdf55-b112-40fd-c9bb-3ec060f699ac-P	1587732	yes	home state agrees	ONE GAS INC	OK
+50216666-2597-6146-bc88-f2d2109bd09d-P	1587732	yes	checked by hand	ONE GAS, INC	KS
+73850fa3-676b-df38-6688-ae2f48536a56-P	1587732	yes	home state agrees	ONE GAS, INC.	OK
+d6458276-c8f5-da5a-81fa-7c5345fff87a-P	1394056	yes	home state agrees	ONE STOP SYSTEMS, INC.	CA
+c71f904d-24cf-5f8d-db49-cd822e75e48c-P	1643615	yes	checked by hand	ONTERRIS, INC.	AR
+700631fe-f123-c961-5393-713142decbde-P	704532	yes	home state agrees	ONTO INNOVATION INC	MA
+10d3a7d8-fc1c-49b9-833f-e63e6aac970c-P	1002638	yes	checked by hand	OPEN TEXT CORPORATION	
+664110d9-3913-6aab-884b-5bab8a1c0301-P	1002638	yes	checked by hand	OPEN TEXT INC.	CA
+21b62007-fe01-831f-c838-41c84ce7c78d-P	1494650	yes	checked by hand	OPTINOSE, INC.	
+e142bb62-05b3-0e39-a957-9686c78abc6f-P	1014739	yes	home state agrees	OPTION CARE HEALTH INC	IL
+c406663e-71aa-fbe3-4678-97f901f9fee6-P	1341439	yes	checked by hand	ORACLE CORP	
+795fcbd1-4522-e06c-3006-30af0e95af84-P	1038143	yes	checked by hand	ORANGE	
+63b3aaf4-3295-8369-dfd7-2d85527940ba-P	1116463	yes	home state agrees	ORASURE TECHNOLOGIES INC	PA
+15e83db0-469a-1936-c0df-419fffa8bfad-P	74818	yes	home state agrees	ORBIT INTERNATIONAL CORP.	NY
+656890e4-7bf1-520a-b522-afa423b02fa5-P	1661181	yes	checked by hand	ORGANOGENESIS HOLDINGS INC	
+e5db3598-eded-6a45-df0b-825f3f32a442-P	775158	yes	checked by hand	OSHKOSH CORP	
+ae025c2c-31cd-1b1f-e663-7c868090f916-P	1039065	yes	home state agrees	OSI SYSTEMS INC	CA
+6b3d0ee2-aaa1-ff5d-874d-27e0d749c7df-P	1039065	yes	checked by hand	OSI SYSTEMS, INC	
+0682cd6a-ceae-5174-b116-c9f4af174900-P	1781335	yes	checked by hand	OTIS WORLDWIDE CORP	
+b463bc86-c64b-bbc7-76ec-978d7e670ced-P	1781335	yes	checked by hand	OTIS WORLDWIDE CORPORATION	
+98bc06d2-ce70-ca72-8966-47ec94786b9b-P	1466593	yes	checked by hand	OTTER TAIL CORPORATION	
+7fa2bfda-b0b9-3d5d-ef4b-68e58ec037e7-P	1816581	yes	home state agrees	OUSTER, INC.	CA
+c4bd76cd-6781-c463-5b2b-954fe9029c1f-P	1579877	yes	home state agrees	OUTFRONT MEDIA INC.	NY
+035a0ca6-e9d2-75ca-05a0-e51c7ed6273f-P	75208	yes	home state agrees	OVERSEAS SHIPHOLDING GROUP INC	FL
+da71cb18-9b12-e0cc-f5e6-71c3bf895222-P	75252	yes	checked by hand	OWENS & MINOR, INC	
+03399b6e-a90e-86bb-5a4d-fbe4d6471e84-P	1299130	yes	home state agrees	PACIFIC BIOSCIENCES OF CALIFORNIA, INC	CA
+8f1a8194-9dab-ca97-e452-6a8af4bdec67-P	75488	yes	home state agrees	PACIFIC GAS AND ELECTRIC COMPANY	CA
+3294ef2e-8399-bf22-83ed-4e6dc0cecd46-P	1396814	yes	checked by hand	PACIRA PHARMACEUTICALS, INC.	NJ
+1ea8a9a4-3726-3491-9040-66950bb67606-P	1321655	yes	home state agrees	PALANTIR TECHNOLOGIES INC.	FL
+a3e89764-76c8-eaf1-8c55-cbea7fbaecfe-P	1826681	yes	home state agrees	PALLADYNE AI CORP.	UT
+f5e8eeeb-6159-b71e-5ba0-2e457789c1a6-P	821483	yes	checked by hand	PAR PACIFIC HOLDINGS, INC.	
+9148dbfa-9f7e-4150-0dac-ea6ce0a4d5f3-P	708821	yes	checked by hand	PAR TECHNOLOGY CORPORATION	
+40b812eb-d035-4d6f-d7d6-c217531be33b-P	1178711	yes	checked by hand	PARATEK PHARMACEUTICALS, INC	PA
+1ead2379-5a40-6463-0790-b8608648cadc-P	1617406	yes	checked by hand	PARK HOTELS & RESORTS INC	
+b99176a4-0c86-d280-d2a8-943b25f2b182-P	1617406	yes	checked by hand	PARK HOTELS & RESORTS INC	TN
+fef22ee0-f216-9ec6-b9f3-f284e21157c4-P	1617406	yes	checked by hand	PARK HOTELS & RESORTS INC	HI
+8b441496-2704-8411-00ce-954738f64c25-P	76334	yes	checked by hand	PARKER HANNIFIN CORPORATION	CA
+7edae19b-5d7d-04c4-7de7-6387945e336f-P	76334	yes	checked by hand	PARKER-HANNIFIN CORP	KS
+61a6e510-34be-9882-7bad-edacd4086fb9-P	76334	yes	checked by hand	PARKER-HANNIFIN CORPORATION	
+ee25c496-46c2-214b-c391-262a4ae47c34-P	76334	yes	home state agrees	PARKER-HANNIFIN CORPORATION	OH
+ac2c100c-050a-9cb9-0e54-596894cdcf7e-P	275880	yes	home state agrees	PARSONS CORPORATION	VA
+208d4615-de36-4988-5417-77c432ee20ad-P	225628	yes	checked by hand	PASSUR AEROSPACE, INC	FL
+7c86abf5-940f-5c64-794a-cf036ddd0998-P	76605	no	not confirmed	PATRICK INDUSTRIES, INC	WA
+a9028692-8eb3-47bd-140f-a1d69e2aa5ba-P	891024	yes	home state agrees	PATTERSON COMPANIES, INC.	MN
+1cbc93ac-8964-a9d7-f4eb-51dc9257a301-P	1122020	yes	home state agrees	PCS EDVENTURES!, INC.	ID
+e61e16ad-133c-36c8-6dc2-5ae8fc2ce5bb-P	938323	yes	checked by hand	PEARSON PLC	
+80a816d8-59be-785d-2bf7-14131957c125-P	1013857	yes	home state agrees	PEGASYSTEMS INC.	MA
+a497eb80-4833-6280-4382-d3a008e25ee3-P	1639825	yes	checked by hand	PELOTON INTERACTIVE, INC.	
+94318bf5-7483-bdb6-08c4-d00525c3cac7-P	77476	yes	checked by hand	PEPSICO, INC.	
+ccc446b2-b8b1-8caf-b765-2e519873e8cf-P	77476	yes	home state agrees	PEPSICO, INC.	NY
+e8cad7f9-5a4c-7e9c-be5f-16faf291b9c9-P	1618673	yes	checked by hand	PERFORMANCE FOOD GROUP CO	
+9ba8200a-6cf4-42fa-56d6-dc4a48453dec-P	1618673	yes	checked by hand	PERFORMANCE FOOD GROUP, INC	MI
+77bcb890-93e1-7b17-84a7-eb828a78875f-P	1880319	no	another company with this name	PERIMETER	
+cc4e5ea9-ebc4-a698-ea7d-26b7d2b4fd87-P	1880319	yes	checked by hand	PERIMETER SOLUTIONS LP	WI
+d7665c4a-faef-2a5a-e1c1-ac4f097e6df0-P	1880319	yes	checked by hand	PERIMETER SOLUTIONS LP	MO
+b6af3dae-dcd7-35c6-e7c8-41128b535175-P	891532	yes	home state agrees	PERMA-FIX ENVIRONMENTAL SERVICES, INC.	GA
+dfe24f0e-47e8-4270-b9f1-d889459e24a5-P	1585364	yes	checked by hand	PERRIGO COMPANY	
+df2b215e-479e-529a-915a-65ba5038d451-P	1527753	yes	home state agrees	PERSONALIS, INC.	CA
+515252d5-06e8-c533-c04f-cbeabd17d69f-P	78003	yes	home state agrees	PFIZER INC	NY
+170e4f9c-e2e6-03bd-86a8-a426db70f0d7-P	704172	no	another company with this name	PHI GROUP LLC	AK
+650f94c9-3d2e-ce76-81ed-9267ca8739fd-P	1534701	yes	home state agrees	PHILLIPS 66 COMPANY	TX
+6f3f6b62-12c3-4b0d-25b4-11e285dd4c34-P	764622	yes	home state agrees	PINNACLE WEST CAPITAL CORPORATION	AZ
+4041c81e-a341-ce84-f3d9-f6946bd4815d-P	1230245	yes	home state agrees	PIPER SANDLER COMPANIES	MN
+df7c6a07-e6f1-95fa-8e50-3022dcd5ea6d-P	78814	yes	home state agrees	PITNEY BOWES INC.	CT
+42037c0c-42b5-167c-24c1-52d1dec7ae35-P	1836833	yes	home state agrees	PLANET LABS PBC	CA
+5d54530e-e695-a6d3-04d6-64973e00ebd7-P	78150	yes	checked by hand	PLDT INC.	
+e1da5791-138b-c921-8507-027a1b73394c-P	1093691	yes	home state agrees	PLUG POWER INC.	NY
+4a23398c-a456-27e8-9a74-7e843324e644-P	931015	yes	checked by hand	POLARIS, INC	
+b7e3f74a-6659-ad07-5dd1-52d441b00a1e-P	784977	yes	home state agrees	PORTLAND GENERAL ELECTRIC COMPANY	OR
+0dfad639-bccf-0643-5b57-567a08d50e03-P	80420	no	another company with this name	POWELL INDUSTRIES, INC.	VA
+3a7c5551-70bb-5b7b-5a9e-f78256db6fdf-P	80420	no	not confirmed	POWELL INDUSTRIES, INC.	
+ab1c54b4-0b1e-3092-0ec1-2c8d3aa2f25b-P	79879	yes	home state agrees	PPG INDUSTRIES, INC	PA
+129cabf0-931c-6bfc-6d71-f33e5fbd8568-P	922224	yes	checked by hand	PPL CORP	
+fea23e0e-e23e-b799-e650-66b3799f5727-P	867840	no	another company with this name	PRECISION OPTICS, LLC	NC
+6eb9e50f-7f84-29c9-c36b-0af774d9c61f-P	1007330	yes	home state agrees	PRGX GLOBAL, INC	GA
+e97017d8-b70d-40de-2ac8-a99c37912b0f-P	1126328	yes	home state agrees	PRINCIPAL FINANCIAL GROUP INC	IA
+213fb59b-98c5-5003-829d-0a283a640866-P	1611052	yes	home state agrees	PROCORE TECHNOLOGIES INC	CA
+5d65390d-7a2f-2960-47b6-4cb477e96567-P	1045609	yes	checked by hand	PROLOGIS, L.P.	CO
+5c4bd503-e160-f490-34a1-7c716db08f3e-P	1493130	no	not confirmed	PROSTAR HOLDINGS LLC	TX
+a1b51d2e-a28b-b753-bd26-7808cbc17d34-P	1443669	yes	home state agrees	PROTO LABS, INC.	MN
+e41977d1-3878-80f8-a72a-78ea5fcc71c7-P	1137774	yes	checked by hand	PRUDENTIAL FINANCIAL, INC	
+500c8557-66d0-ee1b-b55d-6cb7272edcc2-P	1437672	yes	checked by hand	PRYSMIAN S.P.A.	
+47fa2b8a-476c-8d9d-0b75-34f9eb7f7c69-P	857005	yes	home state agrees	PTC INC.	MA
+f92213ff-c7f3-cdfb-a288-8ec55f9445a1-P	1070081	yes	home state agrees	PTC THERAPEUTICS, INC.	NJ
+04b5abf0-407a-ef84-cad5-429aacc752dd-P	81023	yes	home state agrees	PUBLIC SERVICE COMPANY OF NEW MEXICO	NM
+b9fcfad7-4b22-d99e-190d-4be4507c6b63-P	1127537	yes	home state agrees	PULMONX CORPORATION	CA
+366290e3-d70c-d19a-5702-209bcb7cd7e1-P	1401667	yes	home state agrees	PUMA BIOTECHNOLOGY, INC.	CA
+8cdf1573-c5bd-6893-c9bf-eded561f50f1-P	1015820	yes	checked by hand	QIAGEN, LLC	MD
+5c57e09f-6c9c-5750-a9db-c8366965bb8e-P	1604778	yes	home state agrees	QORVO, INC.	NC
+1d56b67f-8029-f20d-5d86-af7ba7b1e513-P	81362	yes	checked by hand	QUAKER CHEMICAL CORPORATION	
+e604b67b-16d2-308e-dddd-354902a47830-P	804328	yes	home state agrees	QUALCOMM INCORPORATED	CA
+59be00a7-ef9d-12ea-656b-329554eaa678-P	1050915	yes	checked by hand	QUANTA SERVICES, INC.	
+c718d1e8-dfd4-f2d7-5732-bb38ff6a39ad-P	1503274	yes	home state agrees	QUANTERIX CORPORATION	MA
+4af9975f-244d-c046-f842-43e7c7368dd4-P	1816431	yes	home state agrees	QUANTUM SI INCORPORATED	CT
+88f19d7e-f160-ca12-76b8-4d552e582063-P	2145371	yes	home state agrees	QUANTUM SPACE LLC	MD
+a9415e64-b17c-f292-0379-5ac52f31d54a-P	1022079	yes	home state agrees	QUEST DIAGNOSTICS INCORPORATED	NJ
+a9fd941d-d12d-82ef-67e7-fb826f3a663f-P	1022079	yes	checked by hand	QUEST DIAGNOSTICS INCORPORATED	MD
+fcdabcec-d60e-2dbe-4707-37c038b67716-P	1478242	yes	checked by hand	QUINTILES TRANSNATIONAL HOLDINGS INC.	
+480ad5c9-eb05-448e-b930-70b5a89923a3-P	29669	yes	home state agrees	R. R. DONNELLEY & SONS COMPANY	IL
+ae0a74fa-e034-ff6a-c1b3-69dd5ebf39e1-P	1428522	yes	home state agrees	RADIUS HEALTH, INC	MA
+645abf61-aef3-b7b5-7199-321fd235044c-P	2077709	yes	home state agrees	RANK ONE COMPUTING CORPORATION	CO
+9884376e-f71a-9c9f-0057-6db7c2b668d9-P	1380106	yes	home state agrees	RAPID MICRO BIOSYSTEMS, INC.	MA
+825531bd-23d6-bf9d-ffa5-bbb00adc1bda-P	1324948	yes	checked by hand	RBC BEARINGS INCORPORATED	
+9e51ea90-7b75-0a8c-1e42-1f6128d56a3f-P	1819810	yes	home state agrees	REDWIRE CORPORATION	FL
+94be1fe1-e632-fe4d-07a4-550e20646155-P	1819810	yes	checked by hand	REDWIRE LLC	
+0a503b91-3dc7-e225-441e-a04b1b26d06a-P	1819810	yes	checked by hand	REDWIRE, LLC	
+13cd579b-463d-68dd-9d0b-1d301d85c14f-P	82811	yes	home state agrees	REGAL REXNORD CORPORATION	WI
+a93bbddb-f028-4591-f6f4-06210cfeb656-P	872589	yes	home state agrees	REGENERON PHARMACEUTICALS INC	NY
+a4230e7b-590c-7403-799f-75dc129f5e27-P	812149	no	figures mix in another group's businesses	REGIONAL BRANDS INC.	
+ecdc1c4d-584e-d918-b392-da2900e6c04f-P	1644378	yes	checked by hand	REIT MANAGEMENT & RESEARCH LLC	
+802b3e5a-d1e6-ac1c-fefd-f00756448390-P	34285	yes	checked by hand	RELIABILITY INCORPORATED	
+9bc8523f-45f1-6e7e-6657-db9f00a1454b-P	861884	no	another company with this name	RELIANCE INC	CO
+c367a654-b882-64d9-2f0f-9cf1897bea09-P	861884	yes	checked by hand	RELIANCE, INC.	
+32ddce81-1d28-db0a-9df2-8159ab4a74d0-P	929869	yes	checked by hand	RELX INC.	CT
+35c2017c-86b1-9da4-0efb-84e8cdcfe032-P	929869	yes	checked by hand	RELX PLC	
+6f553ca1-515f-8053-76db-b4353072b55a-P	930157	yes	checked by hand	RENTOKIL INITIAL PLC	
+6f1d765c-c568-a684-aa20-d996c81827b1-P	730272	yes	home state agrees	REPLIGEN CORPORATION	MA
+850a9060-3708-7c50-a359-45cc6fd832c8-P	1737953	yes	home state agrees	REPLIMUNE, INC.	MA
+71e96ef1-2fd7-5c73-ae2b-7639e4f16a02-P	1060391	yes	home state agrees	REPUBLIC SERVICES INC	AZ
+38f7c6e1-c293-47be-2b8e-538e5cb549d2-P	1740332	no	figures mix in another group's businesses	RESIDEO TECHNOLOGIES, INC.	
+386171f4-dcd5-e0ea-7798-88409fcd6841-P	946563	yes	home state agrees	RETRACTABLE TECHNOLOGIES INC	TX
+ef5a9a19-a11e-709d-1e3f-a220e32c0e6e-P	1687221	yes	checked by hand	REV GROUP INC	
+de675e62-4121-7f5c-af22-f1071de8fa80-P	1687221	no	figures mix in another group's businesses	REV GROUP, INC.	
+5464e979-da48-ddc2-49b6-6e7ff303f800-P	1479290	yes	home state agrees	REVANCE THERAPEUTICS, INC.	TN
+39368bf4-8e5b-d377-01d5-98a0ee2b1815-P	1628171	yes	home state agrees	REVOLUTION MEDICINES, INC.	CA
+969a923c-9490-6b66-69f4-2b6c222bdb18-P	31791	yes	home state agrees	REVVITY INC	MA
+d7cec9d9-a741-a05a-b2a5-63d6ac3f3b9b-P	1649904	yes	home state agrees	RHYTHM PHARMACEUTICALS, INC.	MA
+393e61ad-c5eb-5857-d36f-b15dcfa08eff-P	355948	yes	home state agrees	RICHARDSON ELECTRONICS, LTD.	IL
+6dc4922e-574b-337a-b108-aa69504fe593-P	1034842	yes	home state agrees	RIGEL PHARMACEUTICALS INC	CA
+4a9f9f84-66df-2558-adc6-6766c64d2af2-P	1635282	yes	home state agrees	RIMINI STREET, INC.	NV
+bb6cbc46-df4b-8822-3e95-c7f259fccbb3-P	1384905	yes	home state agrees	RINGCENTRAL, INC.	CA
+f8eda02c-42fa-32a8-f3ba-d6fa59af4363-P	1511337	yes	checked by hand	RLJ LODGING TRUST	
+e9bec918-2839-642f-f9e0-cf29bbe4d167-P	315213	yes	home state agrees	ROBERT HALF INC.	CA
+9669604f-4d27-3568-c3df-ff74486a93ea-P	1819994	yes	home state agrees	ROCKET LAB USA INC	CA
+2daab7a7-91da-74a6-ba82-682ef9da1fc7-P	1024478	yes	home state agrees	ROCKWELL AUTOMATION, INC.	WI
+e73c3da1-b151-b0f9-d9e8-f144e5497b0e-P	1041024	yes	home state agrees	ROCKWELL MEDICAL, INC	MI
+895422fd-9c02-aee4-7a5e-e67459e84328-P	895456	yes	home state agrees	ROCKY BRANDS, INC.	OH
+1cfd7abb-fe65-e731-e34b-57a6d1c9f7d2-P	733099	yes	checked by hand	ROGERS COMMUNICATIONS INC	ON
+b806a9d0-d504-e6ee-abfc-4e29d122f382-P	84748	yes	checked by hand	ROGERS CORPORATION	
+761822ac-b375-4efa-25c0-02ad274aacfd-P	84839	yes	checked by hand	ROLLINS, INC.	
+1c2eabdf-cafe-b7e7-8f8d-562699fe8e91-P	882835	yes	checked by hand	ROPER TECHNOLOGIES, INC	
+e06ef37c-77a3-20ce-d156-719025784e60-P	882835	yes	home state agrees	ROPER TECHNOLOGIES, INC.	FL
+f2b4c44e-342d-9e32-4f6c-6e8d360868bd-P	1351285	yes	checked by hand	ROSETTA STONE LLC	CA
+d89399d0-7b37-a01c-db81-1d39f920f4ea-P	2108671	yes	home state agrees	ROTHE DEVELOPMENT, INC	TX
+1a6cf71d-ffcb-08cb-bd59-842c18b65a4b-P	1306965	yes	checked by hand	ROYAL DUTCH SHELL PLC	
+f31fed8a-3fd9-7650-5d5c-66a0f921bd22-P	110621	yes	checked by hand	RPM INTERNATIONAL, INC	
+77a80c83-e141-7478-a480-6f311e180a6e-P	101829	yes	checked by hand	RTX CORPORATION	CT
+bb947c1e-56f7-2f71-34d9-b0240c8b117c-P	101829	yes	home state agrees	RTX CORPORATION	VA
+8ccdf960-06da-38fd-c64b-3d3faedb23ec-P	1012019	yes	home state agrees	RUSH ENTERPRISES, INC.	TX
+23bf5b1f-0080-d31c-cfef-fb64119542fb-P	1481582	yes	checked by hand	RYERSON HOLDING CORPORATION	
+42200739-df78-7734-9d49-e0f978e3aba3-P	64040	yes	home state agrees	S&P GLOBAL INC.	NY
+d740322e-a72b-3070-4a22-597b01b2f0bf-P	64040	yes	home state agrees	S&P GLOBAL INC.	NY
+59a90b6f-a5b9-2b48-a71b-dcd0d24ca62c-P	2011208	yes	home state agrees	SAFE PRO GROUP, INC.	FL
+5d9727da-7694-b040-6aec-7e36b7896e93-P	1108524	yes	home state agrees	SALESFORCE, INC	CA
+57d6d7a3-65ce-2059-da09-41232d3b6192-P	897723	yes	home state agrees	SANMINA CORPORATION	CA
+c67040de-2509-c82b-66f4-bf6ac11c2d7a-P	897723	yes	checked by hand	SANMINA-SCI, LLC	
+62061dd5-bcb4-c839-289f-f41bd908597b-P	1121404	yes	checked by hand	SANOFI-AVENTIS	
+f8a935e4-837a-d86a-d382-119db2de636a-P	1000184	yes	checked by hand	SAP SE	
+f7689d88-76da-0447-e8e7-830a5a015deb-P	2072563	yes	checked by hand	SAPUTO, INC	
+96749af5-9578-9f84-07e7-97b41b88becc-P	873303	yes	home state agrees	SAREPTA THERAPEUTICS, INC.	MA
+e25a33e5-9286-25bf-c0e9-87f56984ca96-P	1715801	yes	checked by hand	SARTORIUS AG	
+95c758fd-5526-65c2-dbce-e91b889ea5ce-P	1034054	yes	checked by hand	SBA COMMUNICATIONS CORP	
+48f2541f-4b35-0bcb-2c4c-c70e46073498-P	1655190	yes	checked by hand	SCHINDLER HOLDING AG	
+26289841-527d-4af0-2901-8755deab70e3-P	866729	yes	home state agrees	SCHOLASTIC CORPORATION	NY
+0ed0c3bf-d389-f1f7-9047-bedb22b5a2ce-P	1055454	yes	home state agrees	SCHOOL SPECIALTY, LLC	WI
+394d676e-386d-734d-de52-ee5f528abce9-P	1490978	yes	checked by hand	SCHRODINGER LLC	OR
+b7c33209-0247-4f43-d77b-a0113c11c910-P	1490978	yes	home state agrees	SCHRODINGER, INC.	NY
+20af0683-f17d-1f8f-38ee-2f11bd124559-P	1571123	yes	home state agrees	SCIENCE APPLICATIONS INTERNATIONAL CORPORATION	VA
+6d7248f9-fd1b-2fe9-b188-b5e95ce285bf-P	1571123	yes	home state agrees	SCIENCE APPLICATIONS INTERNATIONAL CORPORATION	VA
+74af3dae-6065-eb18-82de-477c4a147dd3-P	1571123	yes	checked by hand	SCIENCE APPLICATIONS INTERNATIONAL CORPORATION	FL
+c2f5f6b8-465f-7be8-2613-8ae005e2bd5e-P	1571123	yes	checked by hand	SCIENCE APPLICATIONS INTERNATIONAL CORPORATION	UT
+d1fe65fa-a952-bfe5-9281-ecf52cebd345-P	1571123	yes	checked by hand	SCIENCE APPLICATIONS INTERNATIONAL CORPORATION	IN
+dfd33a5b-c61f-b4b7-1492-b74daca9a499-P	1571123	yes	home state agrees	SCIENCE APPLICATIONS INTERNATIONAL CORPORATION	VA
+9a3ce6c1-1208-f981-723a-8ada4322454d-P	1178253	yes	home state agrees	SCYNEXIS INC	NJ
+727f62d9-494b-0ed6-7918-060bf9c326ea-P	1703399	no	another company with this name	SEA LTD	OH
+e570b4a4-b884-3e93-5927-b10ab52e369c-P	1012100	yes	checked by hand	SEALED AIR CORPORATION	
+1f84d155-1b3b-323b-1aeb-47d92dd96e12-P	1637761	yes	checked by hand	SEASPINE HOLDINGS CORPORATION	
+e966208b-5a35-a1e7-46f5-78c1c21ac07f-P	1779977	yes	home state agrees	SEEQC, INC	NY
+d6309aa7-456c-1565-814d-fe1267532486-P	1726445	yes	home state agrees	SEER, INC.	CA
+366ba038-bd76-410c-c870-5347d33f85fc-P	1320414	yes	checked by hand	SELECT MEDICAL HOLDINGS CORP	
+95a5f939-b0d3-f061-facd-dd7d129604c8-P	1693256	yes	home state agrees	SELECT WATER SOLUTIONS, INC.	TX
+9046f5f7-c702-6349-2eb2-858de1da6e5e-P	1554859	yes	checked by hand	SEMLER SCIENTIFIC, INC.	
+a1341530-f639-a822-7e47-4daf11e2187b-P	1032208	yes	checked by hand	SEMPRA ENERGY	
+5f5a78f7-611e-9e5a-def6-f26e5397c3b5-P	1477294	yes	checked by hand	SENSATA TECHNOLOGIES  INC	
+dc4eca0b-5114-7dba-4afb-42c5a66d8585-P	1993727	yes	checked by hand	SENSTAR TECHNOLOGIES LTD	
+f35c9c9a-89ed-d462-289b-743fc763f45e-P	1373715	yes	home state agrees	SERVICENOW, INC.	CA
+a323ae76-e27c-d691-68f1-ddf0b78ca196-P	1347408	yes	checked by hand	SES S.A.	
+5a7406f2-0f73-b312-fec9-b5197d5e2692-P	354963	yes	checked by hand	SHENANDOAH TELECOMMUNICATIONS CO	
+495f99b9-540a-2312-4a9f-45bf0ccae70f-P	904979	yes	home state agrees	SHILOH INDUSTRIES INC	OH
+07bf9d19-d072-4c26-ef87-04acd9478de5-P	1642545	yes	home state agrees	SHOCKWAVE MEDICAL, INC.	CA
+0893777b-8f0e-8b0f-e9b9-a4415938d00f-P	1699350	yes	home state agrees	SHOULDER INNOVATIONS, INC.	MI
+0728be34-4eb2-a607-1fde-219d07e6c28a-P	1549346	yes	home state agrees	SHUTTERSTOCK, INC.	NY
+1ca02fd1-57fe-6f67-83d2-ca7ced573002-P	1830056	yes	checked by hand	SIEMENS ENERGY INC	FL
+74d36bfb-87fc-f3bb-899c-8e142723c168-P	1738519	yes	checked by hand	SIEMENS HEALTHINEERS LTD.	
+d5490ed0-4b45-0166-5029-fbaba0fdcdb3-P	90168	yes	home state agrees	SIFCO INDUSTRIES INC	OH
+a2997755-49f8-69ea-9b02-3057fb859360-P	1010086	yes	home state agrees	SIGA TECHNOLOGIES, INC.	NY
+b99edd53-4d09-38d3-61de-4592b720a2b4-P	1023459	yes	home state agrees	SIMULATIONS PLUS INC	NC
+3f63fb8b-30e8-2263-ebae-ecc24a5a3110-P	1971213	yes	home state agrees	SINCLAIR, INC.	MD
+f367efb6-5526-aae2-a1ab-d12cfb6c93af-P	1269026	yes	home state agrees	SINTX TECHNOLOGIES, INC.	UT
+58dd25db-ab86-0e70-2787-331b319c13fc-P	908937	yes	home state agrees	SIRIUS XM RADIO LLC	NY
+15b3cf18-0e7c-b463-2c50-3f924a7c373e-P	1650729	yes	home state agrees	SITEONE LANDSCAPE SUPPLY, LLC	GA
+75fc9ce4-85a1-cadc-6320-b1f27d7798b1-P	1451809	yes	home state agrees	SITIME CORPORATION	CA
+b024a20c-480a-4216-5a10-24d4920ce253-P	1015650	yes	checked by hand	SK TELECOM CO.,LTD.	
+cfbff420-99dc-5c9c-89db-63659458caca-P	2063413	yes	checked by hand	SM PRIME HOLDINGS, INC.	
+a57e8b95-7cc0-072a-b7d7-378fc7babafd-P	1616533	yes	checked by hand	SMART GLOBAL HOLDINGS INC	
+9cc03033-40da-de2b-e9a7-3a55f414ea21-P	1366561	yes	home state agrees	SMARTSHEET INC.	WA
+2697b8f8-115d-2ae1-bded-25a933bfd6ca-P	845982	yes	checked by hand	SMITH & NEPHEW INC	TN
+26206021-3c95-80f8-8ebb-e44b98937974-P	845982	yes	checked by hand	SMITH & NEPHEW, INC.	TX
+0d87bad0-744d-064c-e353-5ade09f3bc25-P	1564408	no	another company with this name	SNAP, INC	VA
+431f0131-850d-1ccf-f0cf-09bf68540e1a-P	91440	yes	checked by hand	SNAP-ON INCORPORATED	
+80bc1a3a-dbf4-38c1-67c9-21204d717985-P	1881551	yes	home state agrees	SOLIDION TECHNOLOGY INC	TX
+625ed3ff-59f7-1599-c647-305bd0c3bc68-P	91668	yes	home state agrees	SOLITRON DEVICES, INC.	FL
+e321d9d5-0a49-e98f-3258-2e99386bc759-P	91767	yes	checked by hand	SONOCO PRODUCTS COMPANY	
+b7484c39-c854-7841-21f9-28a9e888e075-P	1840706	yes	checked by hand	SOPHIA GENETICS, INC	
+83ca0372-8f69-5dd2-62fc-3f0463dadd1b-P	850261	yes	checked by hand	SORRENTO THERAPEUTICS, INC.	
+cdbdb8ae-f9a3-7154-4a1f-c4a1c00b1ce1-P	1351636	yes	home state agrees	SOUNDTHINKING, INC.	CA
+88655511-1a6d-8466-1fcc-48114001c6fb-P	92103	yes	home state agrees	SOUTHERN CALIFORNIA EDISON COMPANY	CA
+13360204-f2e1-217a-1f4d-6b068581d243-P	92108	yes	home state agrees	SOUTHERN CALIFORNIA GAS COMPANY	CA
+5eb51db8-98aa-9ba5-d987-cca9584c0c98-P	1883814	yes	checked by hand	SOUTHLAND HOLDINGS LLC	
+a575aee6-e8cd-2bed-af19-db714bbfa1a0-P	92380	yes	home state agrees	SOUTHWEST AIRLINES CO.	TX
+769befe2-3919-53e9-5f0f-430397a863b0-P	1692115	yes	home state agrees	SOUTHWEST GAS CORPORATION	NV
+8b853d08-4e49-9976-c8c1-c6c2919da5f1-P	1059262	yes	home state agrees	SP PLUS CORPORATION	IL
+8a3a5525-3218-a488-db0e-4823241ceb90-P	1181412	yes	checked by hand	SPACE EXPLORATION TECHNOLOGIES CORP.	CA
+60a2bfb6-6215-81a3-e414-34ec06ee0d01-P	877422	yes	checked by hand	SPARTANNASH COMPANY	
+fdecdb22-22cf-c13d-4668-8a7448d5fd3f-P	831547	yes	checked by hand	SPECTRUM PHARMACEUTICALS, INC.	IL
+e4239003-7db2-0eae-0d88-41925b154478-P	1701108	yes	home state agrees	SPERO THERAPEUTICS, INC.	MA
+f125d0e9-9405-dbb8-c9f5-078c2c1bb2b8-P	1126956	no	not confirmed	SPIRE INC.	
+06469b20-dda1-b81e-a2a1-da1f3f68b2ba-P	1364885	yes	home state agrees	SPIRIT AEROSYSTEMS HOLDINGS, INC.	KS
+a7e2f247-8e76-f31f-ae00-3dfb0e472ab5-P	1289945	yes	checked by hand	SPOK HOLDINGS, INC.	
+9f284519-7568-c843-0ccf-e2159e7e1692-P	1773427	yes	home state agrees	SPRINGWORKS THERAPEUTICS, INC.	CT
+981a2dd3-6359-3a2e-0e7d-c29d98c77e85-P	1517375	yes	home state agrees	SPROUT SOCIAL, INC.	IL
+3d8163d3-c2ae-8024-e501-8ab9aaf3e724-P	88205	yes	checked by hand	SPX TECHNOLOGIES, INC	
+521401bc-615b-ba09-8c5e-3dd5b112d965-P	1402436	yes	checked by hand	SS&C TECHNOLOGIES HOLDINGS, INC	
+e4c4eba6-47a4-af9b-7013-b28b19a63161-P	718937	yes	home state agrees	STAAR SURGICAL CO	CA
+e059af74-e5f8-c9a1-5b51-48b09bad0251-P	1162194	yes	checked by hand	STANDARD BIOTOOLS INC	CA
+55104994-ec22-b1ff-9b13-cd80c711147a-P	310354	yes	checked by hand	STANDEX INTERNATIONAL CORPORATION	
+88fa1a7e-0921-67ae-0fb0-f58af6212872-P	93556	yes	home state agrees	STANLEY BLACK & DECKER, INC.	CT
+3b694718-853d-7fd5-ea00-720a6c787154-P	1031029	no	another company with this name	STAR TEK INC	NM
+a5d21da1-cef0-5b01-0fc0-005d67b05deb-P	93751	yes	home state agrees	STATE STREET CORPORATION	MA
+ac3b8ea0-154e-464b-e845-63b1ba6110e2-P	1050825	yes	home state agrees	STEELCASE INC.	MI
+5405e1f6-f33f-783b-f5ad-7f3daeea2b5d-P	1605484	yes	checked by hand	STELLANTIS N.V.	
+b2223755-8f10-b93a-1fee-6f69d2897f95-P	1605484	yes	checked by hand	STELLANTIS N.V.	
+22642717-d2a9-6d04-7c12-b5adbf2ae238-P	1264587	yes	home state agrees	STEMLINE THERAPEUTICS, INC.	NY
+ab41575b-e50c-170e-3bad-cd28d7f53948-P	861878	yes	checked by hand	STERICYCLE INC	
+ccc6bc30-76d6-8ab9-89bd-2802e47f652c-P	861878	yes	home state agrees	STERICYCLE INC	IL
+437688b7-6fc2-8c51-1405-9477da96649c-P	1757898	yes	checked by hand	STERIS CORPORATION	OH
+ac519199-ae93-3256-4a55-fc0e860b86f5-P	1051514	yes	home state agrees	STRATA SKIN SCIENCES, INC.	PA
+ab0c3d37-b0e3-ca99-2f8b-921b4cd4699e-P	1517396	yes	home state agrees	STRATASYS, INC	MN
+220add35-1e9e-2299-ec4c-7d407fdd1f29-P	310764	no	another company with this name	STRYKER AND COMPANY, INC.	CO
+9245cfab-6b96-d97d-2198-b498e94d6bcd-P	310764	yes	checked by hand	STRYKER CORP	
+26aa8e97-43ed-6854-a2a4-69cd900d6869-P	310764	yes	home state agrees	STRYKER CORPORATION	MI
+49e0dd6d-3903-1f22-009c-e32a560b8ee0-P	310764	yes	home state agrees	STRYKER CORPORATION	MI
+2630d432-da6c-4b3e-b080-ce5987212d90-P	1005210	yes	home state agrees	SUBURBAN PROPANE PARTNERS, L.P	NJ
+de9e776b-a3e2-dd73-9661-c8d6c683900e-P	2087852	yes	checked by hand	SUMITOMO BAKELITE COMPANY LIMITED	
+c2702957-bcc0-5c1a-38ab-ddc6009ba38b-P	1097362	yes	checked by hand	SUN LIFE FINANCIAL INC.	
+534cd3d2-08d4-b014-e872-f10bb98e7e13-P	2083785	yes	checked by hand	SUNBELT RENTALS INC	FL
+e41b37ed-d4ed-8f9e-5d14-bd7397e4ce3e-P	1552275	yes	home state agrees	SUNOCO, LLC	TX
+de9ab265-fdd7-f500-e4fd-432ce333e6f0-P	1356576	yes	home state agrees	SUPERNUS PHARMACEUTICALS, INC	MD
+0c06abaa-ff52-5fcf-3acd-24fa6dfda6a7-P	1395937	yes	home state agrees	SYNDAX PHARMACEUTICALS, INC	NY
+27480678-0dcd-c113-fe4d-54f31f4ee6da-P	1291361	yes	checked by hand	SYNERON MEDICAL LTD.	
+5efd1069-d7f9-0bc5-33e7-ab8fcbbe9cf9-P	883241	yes	home state agrees	SYNOPSYS, INC.	CA
+5e095ef9-a461-36e2-8a63-2c89a2f13900-P	96021	yes	home state agrees	SYSCO CORP	TX
+9ca06d06-287d-7bc5-0748-b773d09f12eb-P	1097609	yes	home state agrees	T-MOBILE USA, INC.	WA
+aeb3dd30-499a-8ae8-5c5c-9776bb22e092-P	1027838	yes	home state agrees	TACTILE SYSTEMS TECHNOLOGY, INC.	MN
+a9573e62-e3b5-b2fa-b1e9-a3901e8346bd-P	1819790	yes	home state agrees	TARSUS PHARMACEUTICALS, INC.	CA
+acb9fbc6-1ea5-2350-82d8-adb346a9a953-P	808439	yes	checked by hand	TAT TECHNOLOGIES LTD	
+7d6f4447-b2fd-b182-d188-e87af749c9e9-P	96536	yes	home state agrees	TAYLOR DEVICES INC	NY
+7c8834ca-e81c-4037-3f7c-68a6e4210b3a-P	1177394	yes	checked by hand	TD SYNNEX CORP	
+5b9bd64b-2182-852f-282a-8db8fafc475e-P	1177394	yes	checked by hand	TD SYNNEX CORPORATION	SC
+9c6b5266-1a8f-6564-6bc7-2fca5187c4f8-P	1385157	yes	checked by hand	TE CONNECTIVITY CORPORATION	PA
+e9d6860f-30dc-4d28-51a0-3b3f5e37cec7-P	1385157	yes	checked by hand	TE CONNECTIVITY CORPORATION	PA
+93f510ea-0524-14ae-aff3-b5b25af0327e-P	1385157	yes	checked by hand	TE CONNECTIVITY LTD.	
+9abdf687-e9fd-d97c-d86b-63c5c0511d39-P	1385157	yes	checked by hand	TE CONNECTIVITY LTD.	
+819a34ec-58a2-23cd-0409-da2e40c9afbd-P	318833	yes	checked by hand	TEAM, INC.	
+ea91aec1-d466-5250-2dec-62bd32f24c90-P	96885	yes	home state agrees	TEL-INSTRUMENT ELECTRONICS CORP	NJ
+d4ba642e-6c1b-5a28-a7e5-f4de090247b3-P	1094285	yes	home state agrees	TELEDYNE TECHNOLOGIES INCORPORATED	CA
+8a335f04-15c6-9ccb-8278-f7dac193e23c-P	96943	yes	checked by hand	TELEFLEX INCORPORATED	
+832b0e71-cf8f-c69c-1b98-c82f75456626-P	1051512	yes	home state agrees	TELEPHONE AND DATA SYSTEMS, INC.	IL
+4cc248e8-f64a-f442-4b15-888273e4933a-P	320121	yes	home state agrees	TELOS CORPORATION	VA
+addcb346-4d26-e757-4907-3503052aa80d-P	1206264	yes	home state agrees	TEMPUR SEALY INTERNATIONAL, INC	KY
+9591870e-25fb-08ca-a7fa-2b614e25d829-P	1717115	yes	home state agrees	TEMPUS AI, INC	IL
+ff530b5d-9667-eb0e-9999-10d3f6cf8fcb-P	70318	yes	checked by hand	TENET HEALTHCARE CORPORATION	
+4df7ac2e-f662-22e8-e503-c92403919a6f-P	97134	yes	home state agrees	TENNANT COMPANY	MN
+7f00c316-7353-d518-d46e-7d00679e41ff-P	97134	yes	checked by hand	TENNANT COMPANY	
+a63656d7-7cc5-96d8-6bda-f41e6025b3b2-P	97210	yes	home state agrees	TERADYNE INC	MA
+20f5c218-15a0-1572-b51f-b029be975f2b-P	97210	yes	checked by hand	TERADYNE, INC	OH
+907acb45-32ee-e3a5-cd19-e2cada88723b-P	97216	yes	checked by hand	TEREX CORPORATION	SD
+2e90184d-6923-ffe5-70d3-cac834146a55-P	927355	yes	home state agrees	TESSCO TECHNOLOGIES INC	MD
+73cec416-f6a6-d5c6-541d-7958059bf6b4-P	217346	yes	home state agrees	TEXTRON INC	RI
+b935a877-9173-5584-89b9-3316f54eb2c0-P	1588823	yes	checked by hand	TFI INTERNATIONAL INC	
+e50500ed-fe7e-42f7-6736-8c189a51f99e-P	1001316	yes	checked by hand	TG THERAPEUTICS INC	NC
+2c646630-6015-ad7e-c16d-a93ee0c8310e-P	874761	yes	home state agrees	THE AES CORPORATION	VA
+f7191b45-52b3-2170-fcc8-856c69241c5a-P	1505494	no	not confirmed	THE BANCORP BANK	MD
+76488bba-7496-dac0-1dbb-c8f779c31133-P	1390777	yes	home state agrees	THE BANK OF NEW YORK MELLON CORPORATION	NY
+419ccd27-d6f4-d363-aeaf-b9e2c3ae6f5d-P	12927	yes	home state agrees	THE BOEING COMPANY	VA
+b83743af-c09d-9b4f-de8a-d3561e34f67e-P	78890	yes	checked by hand	THE BRINK'S COMPANY	
+0157e609-7611-1e45-dc74-831ea01828c4-P	726854	no	another company with this name	THE CITY CO., LTD.	
+ab931fef-b521-7aec-dc06-f2da786ee1c4-P	21344	yes	home state agrees	THE COCA-COLA COMPANY	GA
+1502bcc0-aaf1-690d-8862-870a0ed0764e-P	277638	yes	home state agrees	THE DAVEY TREE EXPERT COMPANY	OH
+ef014bec-da42-cc9e-893e-c9305b9dbeb4-P	28561	yes	home state agrees	THE DEWEY ELECTRONICS CORPORATION	NJ
+47b73fc5-3381-57cd-8a9a-004439297e33-P	1125376	yes	checked by hand	THE ENSIGN GROUP INC	
+75acc20a-2aa2-ed06-8951-3f670c26219e-P	1125376	yes	checked by hand	THE ENSIGN GROUP INC	
+9b308edb-a62c-659b-704b-ef4e5cf3f795-P	923796	yes	home state agrees	THE GEO GROUP, INC.	FL
+2393b921-6609-da7c-aa3e-fb65d102bb53-P	886982	yes	checked by hand	THE GOLDMAN SACHS GROUP INC	
+0f6b43c4-502f-d722-e43f-2cda41cd392a-P	42582	yes	home state agrees	THE GOODYEAR TIRE & RUBBER COMPANY	OH
+2af04de1-e6b5-eead-e12e-574103bc454a-P	42682	yes	home state agrees	THE GORMAN-RUPP COMPANY	OH
+55581a06-e530-f06f-049d-edcf05d00164-P	1057379	yes	home state agrees	THE HACKETT GROUP, INC	FL
+a2a4078d-9373-dba2-62ac-35d1a3b8807e-P	51644	yes	checked by hand	THE INTERPUBLIC GROUP OF COMPANIES INC	
+e6329b03-daba-64c0-dd23-2c11ac2fd74c-P	59527	yes	home state agrees	THE LINCOLN ELECTRIC COMPANY	OH
+231aea33-37cb-f357-116e-f10e171def9a-P	61986	yes	checked by hand	THE MANITOWOC CO, INC	
+f05659be-52e5-38ef-4618-659c2038b7bb-P	71691	yes	home state agrees	THE NEW YORK TIMES COMPANY	NY
+3aa44996-6006-b6d9-4b5b-7e4a10ff457d-P	713676	yes	home state agrees	THE PNC FINANCIAL SERVICES GROUP, INC.	PA
+f039ca01-67ce-7a6c-3551-1b7e372907ca-P	89800	yes	home state agrees	THE SHERWIN-WILLIAMS COMPANY	OH
+7710d49e-5eee-15a4-8105-cfb2d93cf25f-P	98362	no	figures mix in another group's businesses	THE TIMKEN COMPANY	SC
+63e4245c-921a-eff3-9a8d-cf57c1b85e0e-P	947263	yes	checked by hand	THE TORONTO-DOMINION BANK	ON
+7a32e6a9-f06b-4e48-78fe-8ad04a284247-P	1745201	no	another company with this name	THE VIKING CORPORATION	
+4606789e-7787-0d67-4131-82b1e53f0c6b-P	1744489	yes	checked by hand	THE WALT DISNEY CO	
+24a10c1e-82a9-6403-2c7d-bcdac88228db-P	97745	yes	home state agrees	THERMO FISHER SCIENTIFIC INC.	MA
+90d6c2bb-15e2-44c1-8048-be8c76efff04-P	97745	yes	checked by hand	THERMO FISHER SCIENTIFIC INC.	
+8a686cd1-897d-fe8a-fe71-bbbd2f9d42c9-P	98222	no	another company with this name	TIDEWATER, INC.	MD
+9b88a5a2-7fd0-0911-f243-629ab9d32494-P	1514056	no	another company with this name	TITAN ENVIRONMENTAL SOLUTIONS, INC	CA
+91ea9ee9-28e1-8779-f305-c517f6b169a6-P	899751	no	another company with this name	TITAN INTERNATIONAL, INC.	PA
+48e74c13-442e-b796-61b4-910fceb42600-P	1409171	yes	home state agrees	TITAN MACHINERY INC.	ND
+633b615a-34b9-5d9d-2616-d74f813d18b6-P	721683	yes	checked by hand	TOTAL SYSTEM SERVICES, INC.	ID
+e569de69-f296-0dc7-c506-1fc5ac68914e-P	879764	yes	checked by hand	TOTALENERGIES SE	
+30e4cdd2-a2ad-0c4b-6510-26f9439666f8-P	1094517	yes	checked by hand	TOYOTA MOTOR CORPORATION	
+8db80521-af9c-0419-6742-5ad127d70265-P	2018139	yes	checked by hand	TOYOTA TSUSHO CORPORATION	AICHI
+77367175-9a90-f40c-e7ae-0cdd19668f56-P	1045942	yes	home state agrees	TRACK GROUP, INC.	IL
+b820f1df-46ab-9bc7-ca68-657ec320d867-P	99302	yes	home state agrees	TRANSCAT, INC.	NY
+fdb87cd7-ca80-32f0-cfb7-8742b2f0a1e2-P	1260221	yes	checked by hand	TRANSDIGM GROUP INC	
+0ccfe310-8280-4639-01dd-8ed82c0e788f-P	1260221	yes	home state agrees	TRANSDIGM GROUP INCORPORATED	OH
+54643160-3268-3715-21ff-14a8a6892c3e-P	1260221	yes	checked by hand	TRANSDIGM GROUP INCORPORATED	
+0d2968fd-1084-08f7-efc6-a372a37b8b0f-P	1260221	yes	checked by hand	TRANSDIGM INC	CA
+437cb595-0a22-6bf8-4f0e-454f2bebe910-P	1260221	yes	checked by hand	TRANSDIGM INC	CA
+728ba818-312a-053e-0e27-71ae6bebd8e5-P	1260221	yes	home state agrees	TRANSDIGM INC	OH
+766ca1a4-131e-9b57-636c-5b2cb2cb1adc-P	1756262	yes	checked by hand	TRANSMEDICS  INC	
+2b5da4f3-17d6-0a5f-2941-cf61662f0d0b-P	1319229	yes	home state agrees	TRANSMONTAIGNE PARTNERS LLC	CO
+fe7608c1-67ac-9f04-155e-a5bcad9a716d-P	1424755	no	figures mix in another group's businesses	TRAVELPORT WORLDWIDE LIMITED	
+900a6c25-32f3-a958-3947-285659fa056e-P	1438533	yes	home state agrees	TRAVERE THERAPEUTICS, INC.	CA
+db9e1b7d-f5d2-2456-b656-5d7d6c5e00f7-P	1630627	yes	home state agrees	TREACE MEDICAL CONCEPTS, INC.	FL
+427b8cae-4f72-4492-6564-7d30a1822385-P	850429	no	figures mix in another group's businesses	TREDEGAR CORP	
+67cc50d4-d8b0-7825-04ba-daeae333623d-P	1320695	yes	checked by hand	TREEHOUSE FOODS, INC.	
+7958f16a-d5aa-cada-2562-2fea09759cd0-P	842633	yes	checked by hand	TRIMAS CORPORATION	
+53a752c0-d23e-8913-201e-928647fc802f-P	864749	yes	checked by hand	TRIMBLE INC.	CA
+e328e097-3ce6-197b-2143-181a1d86963c-P	864749	yes	checked by hand	TRIMBLE INC.	
+09846333-7e54-9f62-a909-e43ed27a40c6-P	1021162	yes	home state agrees	TRIUMPH GROUP, INC.	PA
+e332dc27-2708-084e-6334-583a4b9fbe49-P	1116942	yes	home state agrees	TTM TECHNOLOGIES, INC.	CA
+fd84ea66-f9c2-b65d-cd8b-c872c8710526-P	1116942	yes	home state agrees	TTM TECHNOLOGIES, INC.	CA
+d7a7105e-4ab3-a0b8-f047-855d43c23401-P	77543	yes	checked by hand	TUTOR PERINI CORP	
+655f88c1-de1a-f9fa-0855-037592b2db30-P	77543	yes	home state agrees	TUTOR PERINI CORPORATION	CA
+053dbdd8-4559-4d19-68e0-1eeef06359eb-P	1447669	yes	home state agrees	TWILIO INC.	CA
+309167ee-292a-68ed-2aa7-9577f7f32c47-P	100378	yes	home state agrees	TWIN DISC, INCORPORATED	WI
+23a72502-9810-22af-4f82-19ec28fd1cde-P	1581280	yes	home state agrees	TWIST BIOSCIENCE CORPORATION	CA
+a5388620-bb71-a6c2-30a2-e8a265ae6464-P	860731	yes	home state agrees	TYLER TECHNOLOGIES, INC.	TX
+388ab88d-74c2-54ac-19e4-cb2df60ad520-P	100493	yes	home state agrees	TYSON FOODS INC.	AR
+56586491-f788-36fe-3456-4d1f68e0f322-P	36104	yes	home state agrees	U.S. BANCORP	MN
+3b507120-47bb-6581-7ec2-0dbbb96de860-P	1543151	yes	home state agrees	UBER TECHNOLOGIES, INC.	CA
+a0a75e26-db3b-f6f1-2cf6-7ea48650c6ca-P	1607939	yes	home state agrees	UDEMY, INC.	CA
+a7d7e119-29fe-d74c-ed96-88ece7ef0fe5-P	914156	yes	home state agrees	UFP TECHNOLOGIES INC	MA
+985c229b-d657-be10-5c65-5dbaa60e5dd6-P	884614	yes	checked by hand	UGI CORP	
+e31a8de1-e58e-be57-c780-2fafa05b5cb3-P	884614	yes	checked by hand	UGI CORPORATION	
+6d391ff2-c587-34fd-3a1d-86e307ab8231-P	1515673	yes	home state agrees	ULTRAGENYX PHARMACEUTICAL INC.	CA
+facc6e04-8f8f-c62e-cfe6-d50437413468-P	875657	yes	home state agrees	ULTRALIFE CORP.	NY
+4282e2b0-615b-6ac6-b6ad-ccdd2ff1058a-P	101382	yes	checked by hand	UMB FINANCIAL CORPORATION	
+0141acda-7ead-7c50-79d1-543d116c9d17-P	717954	yes	checked by hand	UNIFIRST CORPORATION	LA
+290cc663-7bb0-a751-ab85-e5126c8b7402-P	717954	yes	home state agrees	UNIFIRST CORPORATION	MA
+ddb3e511-50de-f945-8078-528b23c5d243-P	746838	yes	home state agrees	UNISYS CORPORATION	PA
+3c4686a6-f169-ae25-6f90-bbbe08e06e57-P	100517	yes	checked by hand	UNITED AIRLINES HOLDINGS, INC	
+b5f9db35-465e-7809-6d93-2e9f2b65a812-P	101295	yes	home state agrees	UNITED GUARDIAN INC	NY
+a8e90c7c-8175-41a5-b841-5b038f67a07d-P	1090727	yes	checked by hand	UNITED PARCEL SERVICE CO.	KY
+5e62d7b1-b71e-8283-8703-1391e3c4d6a0-P	1090727	yes	home state agrees	UNITED PARCEL SERVICE, INC.	GA
+d71e3181-5dd2-4be8-2540-38d626163a79-P	1067701	yes	home state agrees	UNITED RENTALS, INC.	CT
+a7fdb8ea-5bda-87ac-e934-a922ae129550-P	101538	yes	checked by hand	UNITED STATES ANTIMONY CORPORATION	MT
+6d61ca95-4d97-aabe-0de7-8bf75209e370-P	1082554	yes	home state agrees	UNITED THERAPEUTICS CORP	MD
+0d852f1a-d677-43b4-e0ee-411c1a5435e9-P	731766	yes	home state agrees	UNITEDHEALTH GROUP INCORPORATED	MN
+e0ae47ca-8c90-a729-d762-f0ee87375d93-P	1494319	no	figures mix in another group's businesses	UNIVAR SOLUTIONS INC.	
+073a6dd1-e128-004a-05d3-92ded2ecc0d0-P	101984	no	another company with this name	UNIVERSAL ELECTRONICS LIMITED	
+7cf453be-482d-5abe-8136-b16802c4dd78-P	931584	yes	home state agrees	UNIVERSAL STAINLESS & ALLOY PRODUCTS INC	PA
+c81485da-bc5a-9907-f9dd-a9e0f89c3f39-P	1956955	yes	home state agrees	UNUSUAL MACHINES INC	FL
+5d779176-009c-323d-b122-73e3257819a2-P	1505155	yes	home state agrees	UPLAND SOFTWARE, INC.	TX
+37b68949-5c98-728e-0ff1-59c0c6044c1e-P	1041657	yes	checked by hand	URBAN ONE, INC.	
+afb93b1a-c73d-e0ff-779a-897d740b62cc-P	1668243	yes	checked by hand	UROGEN PHARMA INC	NJ
+6e1fc6cc-3a0e-6862-0a97-da5b26945278-P	1665918	yes	checked by hand	US FOODS HOLDING CORP	
+4d042888-1fa4-a5cd-1141-268266bf11f1-P	1665918	yes	checked by hand	US FOODS, INC.	AK
+67c1673d-a37e-2db1-3f6f-74f6b233ff7c-P	1601548	yes	checked by hand	V2X, INC.	
+5f72043e-46e6-1519-5b9f-80c1a23df367-P	812011	yes	checked by hand	VAIL RESORTS, INC	
+1ad3783b-6219-ee2a-8de8-f116c8b3c799-P	1035002	yes	checked by hand	VALERO ENERGY CORPORATION	
+8399966a-4bc9-f695-aa6d-8a3a5f13f213-P	102729	yes	checked by hand	VALMONT INDUSTRIES, INC.	
+3729fa41-80bb-6e04-fe2e-c9c9301ceb51-P	1347178	yes	home state agrees	VANDA PHARMACEUTICALS INC.	DC
+e79f5d18-9f01-cc35-16b3-91bfb7bf0300-P	1253176	yes	home state agrees	VAPOTHERM, INC.	NH
+da40682f-018e-d329-6588-0546987f82c1-P	1681622	yes	checked by hand	VAREX IMAGING CORP	TX
+e7cb379f-4f8b-516c-66de-f6da38575111-P	1681622	yes	home state agrees	VAREX IMAGING CORP	UT
+cd39909f-bcdf-83fd-ac98-5cc8b2167320-P	1681622	yes	checked by hand	VAREX IMAGING CORPORATION	IL
+8bab2c25-c079-79a2-0f64-ce5a4a27015f-P	203527	yes	home state agrees	VARIAN MEDICAL SYSTEMS, INC.	CA
+79c444c4-a2a5-03f3-7faa-afb447642897-P	103145	yes	checked by hand	VEECO INSTRUMENTS INC	
+f68748fd-8903-3ad5-e651-df7808e42881-P	1825079	yes	checked by hand	VELO3D, INC	
+daa602ea-93ba-aaec-a380-db2c101e0ff7-P	1468091	yes	checked by hand	VEON LTD	
+5ed03152-0011-581a-2db9-f854c6f8e47c-P	1831828	yes	home state agrees	VERA THERAPEUTICS, INC.	CA
+afd3aa9a-cbaa-9be4-1ddb-7b2690601c48-P	1384101	yes	home state agrees	VERACYTE, INC.	CA
+210a17c8-97c8-e7b9-a0b5-e444e9b52477-P	1526119	yes	checked by hand	VERASTEM  INC.	
+e915c643-dcf6-c418-37a8-2b40f7061bd6-P	887359	yes	home state agrees	VERICEL CORPORATION	MA
+d2a5ae86-8168-2fb7-1e27-3a3aec189e28-P	1312073	yes	checked by hand	VERIFONE SYSTEMS, INC.	NY
+31fda760-1f77-1d7d-94f5-fac9997d187a-P	1442145	yes	home state agrees	VERISK ANALYTICS, INC.	NJ
+7a514383-c5f7-2d48-6697-2a5a0809d055-P	1615165	yes	home state agrees	VERITONE, INC.	CA
+5a801659-0616-a8eb-d920-afbe916c9049-P	732712	yes	home state agrees	VERIZON COMMUNICATIONS INC	NY
+4ad06b03-ff2a-4337-e862-249f5f6843f6-P	1657312	yes	checked by hand	VERONA PHARMA, INC.	NC
+9adaa82d-3486-560d-7aab-510653b8ca00-P	1660334	yes	home state agrees	VERRICA PHARMACEUTICALS INC.	PA
+405a4c04-ae8e-16f2-9aa9-48a1581dfa59-P	1806837	no	another company with this name	VERTEX LLC	GA
+5e55e56b-333d-4ff1-3f58-32a57f48cee1-P	875320	yes	home state agrees	VERTEX PHARMACEUTICALS INCORPORATED	MA
+3e01e0d6-80fd-1df8-fd7c-08efc2828a82-P	797721	yes	home state agrees	VIASAT INC	CA
+8f05e976-c49d-4f99-45cd-ff8ff2210882-P	1792044	yes	checked by hand	VIATRIS INC.	
+14d0a4ad-fc9c-2765-3da4-38c03b67e853-P	912093	no	figures mix in another group's businesses	VIAVI SOLUTIONS INC	
+532cd287-0fc3-cb35-4445-ede54acb8ce8-P	310056	yes	home state agrees	VICON INDUSTRIES, INC	NY
+6d959a08-3655-0427-702a-628bb0b1d78b-P	758743	yes	checked by hand	VIDEO DISPLAY CORPORATION	
+6be72cbe-0517-d7f9-c641-e45db215a663-P	1745201	no	another company with this name	VIKING INCORPORATED	LA
+31e93ff3-4786-5fb7-0f39-993c31fd1815-P	1590750	yes	home state agrees	VIRIDIAN THERAPEUTICS, INC.	MA
+9b883996-142b-198e-dc64-28bbfe5677a4-P	1082324	yes	home state agrees	VIRNETX HOLDING CORPORATION	NV
+b8ac563b-3780-82dd-a514-1a215ca8881e-P	1085243	yes	home state agrees	VIRTRA, INC.	AZ
+f963cb08-f1db-4ffa-ced4-f72dbc7620a6-P	1487952	yes	home state agrees	VISHAY PRECISION GROUP, INC.	PA
+bddeb066-eebe-7327-46ba-9851c15d0a4f-P	1616318	yes	home state agrees	VISTA OUTDOOR INC.	MN
+51f6623f-9418-ced6-9c9a-acaff8cebaf1-P	1692819	yes	checked by hand	VISTRA ENERGY	
+51d39d4f-8c42-9ca2-057f-ce836d28ac13-P	839923	yes	checked by hand	VODAFONE GROUP PUBLIC LIMITED COMPANY	
+f1112aa8-fe41-a16e-2aa7-99db160511ef-P	839923	yes	checked by hand	VODAFONE GROUP PUBLIC LIMITED COMPANY	
+e0c8fa31-2027-7a7d-bd63-b510c6360ab6-P	1786842	no	figures mix in another group's businesses	VONTIER CORPORATION	
+d72dd77c-3256-b596-907a-06ce910060d3-P	102752	yes	home state agrees	VSE CORPORATION	FL
+493d9b03-9b98-6b3d-4cca-234e71bcce2e-P	11544	yes	home state agrees	W. R. BERKLEY CORPORATION	CT
+02d96557-827b-7983-b39e-007f84487932-P	277135	yes	home state agrees	W.W. GRAINGER, INC.	IL
+6bd0528a-3524-93e2-6e52-10d7e0a36305-P	1618921	yes	checked by hand	WALGREENS BOOTS ALLIANCE, INC.	
+86947eb4-10d8-30bd-f5dc-214367907e9d-P	823768	yes	home state agrees	WASTE MANAGEMENT, INC.	TX
+3abecd95-1132-6e75-46a2-649fea296e93-P	1000697	yes	home state agrees	WATERS CORPORATION	MA
+8fbc55b9-b8c6-4af9-b1cb-68809dab42c8-P	105016	yes	checked by hand	WATSCO, INC.	
+1599eade-4896-c51c-92d0-019158218be0-P	1326583	yes	checked by hand	WEBMD HEALTH CORP.	NJ
+22c7a59e-d55a-0759-8728-5201ea873116-P	783325	yes	checked by hand	WEC ENERGY GROUP, INC	
+3af25bfc-7aa2-a1f0-9773-0a4a4988d701-P	72971	yes	checked by hand	WELLS FARGO & COMPANY	
+7f0e7a5a-e988-6881-8765-ffe7f7d80db8-P	929008	yes	home state agrees	WESCO INTERNATIONAL, INC	PA
+0b15311b-9b72-15ad-143d-376e7a6d02af-P	106040	yes	checked by hand	WESTERN DIGITAL CORP	
+3422720b-27c3-ff33-b755-1774aa3976dd-P	943452	yes	home state agrees	WESTINGHOUSE AIR BRAKE TECHNOLOGIES CORP	PA
+f0873e05-7141-6964-f566-0675200bc5f7-P	1309108	yes	home state agrees	WEX INC.	ME
+5abd1aba-a805-ecb2-9d48-f0a2786f8805-P	1701051	yes	checked by hand	WIDEOPENWEST, INC.	
+f648bdb8-4646-60ac-1777-53b15cd35798-P	1034760	yes	checked by hand	WIDEPOINT CORP	
+12cb65e6-09dd-5f70-4cdc-3375f2195742-P	1034760	yes	home state agrees	WIDEPOINT CORPORATION	VA
+ab329cf3-242c-ac7f-d136-50f2be33870e-P	1140536	yes	checked by hand	WILLIS TOWERS WATSON	
+b89044fd-135b-f854-d1a4-60264c3880c4-P	1123799	yes	checked by hand	WIPRO LIMITED	
+0995299c-6b8c-14f2-de6d-b42058343785-P	878828	yes	home state agrees	WIRELESS TELECOM GROUP, INC.	NJ
+ba670a4b-6201-240e-90ef-cf31566f0770-P	895419	yes	home state agrees	WOLFSPEED INC	NC
+3c70206b-a370-563e-5c34-14712e589353-P	108312	yes	checked by hand	WOODWARD, INC.	IL
+4ba7f8d8-7df4-bf44-84b1-cda456b1edfa-P	108312	yes	home state agrees	WOODWARD, INC.	CO
+ea8ba852-fed0-904a-fc9c-66dcc7ed67f9-P	108312	yes	home state agrees	WOODWARD, INC.	CO
+5901dd2f-04d2-4652-6606-0c2c606e7c50-P	789460	yes	checked by hand	WORLD FUEL SERVICES CORP	
+8c63a7b2-045a-a3ed-8751-cab1158918ed-P	789460	yes	checked by hand	WORLD FUEL SERVICES CORP	
+4cac5b08-c1a2-a3e6-82d0-72ec5d604a1f-P	789460	yes	home state agrees	WORLD KINECT CORPORATION	FL
+d1388f6e-dbb9-8dd5-0473-3cfea1151d6a-P	806968	yes	checked by hand	WPP PLC	
+7d430ea8-d612-d6ec-dd21-279bb6565daa-P	1702924	yes	checked by hand	WRAP TECHNOLOGIES, INC	VA
+084d4309-900c-9a83-7a89-169351673f52-P	1346302	yes	home state agrees	XERIS PHARMACEUTICALS, INC.	IL
+3d09e600-11c7-9ced-b3c3-314acdd68139-P	1770450	yes	checked by hand	XEROX CORP	TX
+08e988e9-8273-0e51-1766-8b60ceda616e-P	1770450	yes	checked by hand	XEROX CORPORATION	DC
+2380a5be-69cb-c0f1-adb5-ed82bb4bcc6c-P	1770450	yes	checked by hand	XEROX CORPORATION	NC
+708ce37e-d1c0-633f-943a-a3698f9f8e89-P	1770450	yes	checked by hand	XEROX CORPORATION	NY
+8b9a90a2-6138-6ec7-df5a-7d45df70ad85-P	1770450	yes	checked by hand	XEROX CORPORATION	SC
+bb86c390-97a5-1be9-4fe2-3421458806f0-P	1770450	yes	home state agrees	XEROX CORPORATION	CT
+f1691c82-9175-15d6-caec-e106aef1a5af-P	1770450	yes	checked by hand	XEROX CORPORATION	CA
+a882b313-0a40-474e-584c-367442a37939-P	1770450	yes	home state agrees	XEROX HOLDINGS CORP	CT
+a058b18b-e172-6b5d-6d0c-eb97caf242bb-P	1657573	yes	home state agrees	XOMETRY, INC	MD
+3e5aea1c-333d-c0d9-40bd-295e78d315b4-P	1410428	yes	checked by hand	XWELL  INC.	
+1ef24b1c-fad3-1ad7-4775-b74714961459-P	1524472	yes	checked by hand	XYLEM INC	NC
+b12dabd5-b26f-0a03-2126-0162a979d024-P	1524472	yes	checked by hand	XYLEM INC	
+b5819d21-0f22-0d1d-ad95-e60da6a45202-P	1524472	yes	checked by hand	XYLEM INC	
+269beb88-ed09-2f6f-5da7-2edd34b85304-P	2086587	yes	home state agrees	YORK SPACE SYSTEMS LLC	CO
+a2548d9d-09b2-2c42-0681-461a4345c806-P	1084048	yes	checked by hand	ZIFF DAVIS INC	
+d48b80ef-239f-38c3-4410-ec27ad039b78-P	1136869	yes	checked by hand	ZIMMER BIOMET	
+f9330f47-29ee-eb84-5094-39e6d647bf85-P	1136869	yes	checked by hand	ZIMMER BIOMET HOLDINGS, INC.	
+5d7520b3-0b43-e40f-ba8a-af7494566800-P	1555280	yes	home state agrees	ZOETIS INC.	NJ
+9609a60b-02ef-7ac8-d93a-02a0cd651bca-P	1585521	yes	home state agrees	ZOOM COMMUNICATIONS, INC.	CA
