@@ -37,23 +37,7 @@ import { WatchButton } from "../WatchButton";
 import { WashingtonCard } from "../WashingtonCard";
 import { CompanyVotesCard } from "../NpxVotes";
 import { useWatchlist } from "../watchlist";
-
-type CompanyTab = "overview" | "insiders" | "holders" | "events" | "all";
-const COMPANY_TABS: { id: CompanyTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "insiders", label: "Insiders & Replay" },
-  { id: "holders", label: "Holders & Funds" },
-  { id: "events", label: "Events & Congress" },
-  { id: "all", label: "All sections" },
-];
-
-function parseTab(raw: string | undefined, hasAsOf: boolean, hasFilings: boolean): CompanyTab {
-  if (raw === "overview" || raw === "insiders" || raw === "holders" || raw === "events" || raw === "all") {
-    return raw;
-  }
-  if (hasAsOf) return "insiders";
-  return hasFilings ? "overview" : "holders";
-}
+import { COMPANY_TABS, companyTab, replayDate, sectionParams, type CompanyTab } from "../companyTabs";
 
 function roles(i: CompanyResponse["insiders"][number]): string {
   const r: string[] = [];
@@ -261,10 +245,10 @@ export function Company({ route }: { route: Route }) {
     <Loaded state={company}>
       {(c) => {
         if (!c) return null;
-        const hasAsOf = Boolean(route.params.as_of && /^\d{4}-\d{2}-\d{2}$/.test(route.params.as_of));
-        const tab = parseTab(route.params.tab, hasAsOf, c.filings > 0);
+        const tab = companyTab(route.params, c.filings > 0);
+        const replay = tab === "replay";
         const setTab = (next: CompanyTab) =>
-          navigate("/company", { ...route.params, tab: next === "overview" ? undefined : next });
+          navigate("/company", sectionParams(route.params, next, replay ? route.params.as_of : undefined));
 
         const showOverview = tab === "overview" || tab === "all";
         const showInsiders = tab === "insiders" || tab === "all";
@@ -290,7 +274,7 @@ export function Company({ route }: { route: Route }) {
                   </h1>
                   <WatchButton item={{ kind: "company", cik: c.cik, name: c.name, ticker: c.ticker }} />
                 </div>
-                {context.data && (context.data.industry || context.data.badge) && (
+                {!replay && context.data && (context.data.industry || context.data.badge) && (
                   <div className="company-tags">
                     <IndustryChip
                       ctx={context.data}
@@ -302,7 +286,7 @@ export function Company({ route }: { route: Route }) {
                     <StatusBadgeView ctx={context.data} />
                   </div>
                 )}
-                {c.former_names && c.former_names.length > 0 && (
+                {!replay && c.former_names && c.former_names.length > 0 && (
                   <div className="sub">
                     Formerly{" "}
                     {c.former_names
@@ -326,7 +310,7 @@ export function Company({ route }: { route: Route }) {
               </div>
             </header>
 
-            <section className="kpi-strip" aria-label="Company summary: each opens its section">
+            {!replay && <section className="kpi-strip" aria-label="Company summary: each opens its section">
               <button type="button" className="kpi" onClick={() => setTab("insiders")}>
                 <span className="kpi-label">Insider buys, 12 months</span>
                 <span className="kpi-val buy-text">
@@ -363,11 +347,11 @@ export function Company({ route }: { route: Route }) {
                 <span className="kpi-val">{members.data ? count(members.data.total) : "…"}</span>
                 <span className="kpi-note">by House members</span>
               </button>
-            </section>
+            </section>}
 
             <div className="sticky-tabs">
             <nav className="tabs section-tabs" aria-label="Company sections">
-              {COMPANY_TABS.map((t) => (
+              {COMPANY_TABS.filter((t) => t.id !== "replay" || c.filings > 0).map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -391,6 +375,16 @@ export function Company({ route }: { route: Route }) {
               </div>
             )}
 
+            {(replay || tab === "all") && c.filings > 0 && (
+              <AsOfPanel
+                key={c.cik}
+                cik={c.cik}
+                lastOn={c.last_on}
+                date={replay ? replayDate(route.params.as_of) : null}
+                onDate={(d) => navigate("/company", sectionParams(route.params, d ? "replay" : "overview", d ?? undefined))}
+              />
+            )}
+
             {showOverview && (
               <div className="grid2">
                 {c.filings > 0 && (
@@ -400,6 +394,11 @@ export function Company({ route }: { route: Route }) {
                     {(t) => t && <InsightList lines={summarizeCompany(t.marks, today())} />}
                   </Loaded>
                   <div className="muted">Facts from insiders' own filings: what they bought and sold, not why.</div>
+                  {tab === "overview" && (
+                    <a href={hashFor("/company", sectionParams(route.params, "replay"))}>
+                      What was public on a past date? Compare later amendments →
+                    </a>
+                  )}
                   {modelScores.data && modelScores.data.scores.length > 0 && (() => {
                     const s = modelScores.data.scores[0]!;
                     return (
@@ -529,12 +528,6 @@ export function Company({ route }: { route: Route }) {
                     <TradesTable trades={c.trades} />
                   </div>
                 </div>
-
-                <AsOfPanel
-                  cik={c.cik}
-                  date={hasAsOf ? route.params.as_of! : null}
-                  onDate={(d) => navigate("/company", { ...route.params, tab: "insiders", as_of: d ?? undefined })}
-                />
               </>
             )}
 

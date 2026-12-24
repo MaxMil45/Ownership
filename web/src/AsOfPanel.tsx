@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCompanyAsOf, type AsOfResponse, type AsOfRow, type Receipt } from "./api";
 import { changeLines, codeLabel, lateText, ownerText, summary } from "./asOfText";
-import { count, todayEastern } from "./format";
+import { count, daysBefore, todayEastern } from "./format";
 import { Loaded, ReceiptLink, Term } from "./ui";
 import { useAsync } from "./useAsync";
 
@@ -30,12 +30,12 @@ function More({ shown, total, what }: { shown: number; total: number; what: stri
   if (total <= shown) return null;
   return (
     <p className="muted small">
-      Showing {count(shown)} of {count(total)} {what}; <code>oe as-of</code> in a terminal lists the same.
+      Showing {count(shown)} of {count(total)} {what}. The terminal command <code>oe as-of</code> has the same limit.
     </p>
   );
 }
 
-function View({ v }: { v: AsOfResponse }) {
+export function ReplayResults({ v }: { v: AsOfResponse }) {
   const c = v;
   return (
     <>
@@ -43,46 +43,44 @@ function View({ v }: { v: AsOfResponse }) {
       <p className="muted small">
         "Public then" means accepted by the SEC before {v.cutoff.replace("T", " ").replace("Z", " UTC")}, the end of{" "}
         {v.as_of} in New York, and not yet replaced by an amendment accepted before that moment. Trades dated{" "}
-        {v.window_from} to {v.as_of}. Only insiders' Forms 3, 4 and 5 are replayed here: events, 13F and 13D/G
-        holdings elsewhere on this page show what is known today.
+        {v.window_from} to {v.as_of}. A linked amendment pairs rows by position, so reordered rows can look like
+        corrections. Open both filings to check.
       </p>
 
-      <h3>Filed after that day ({count(c.late_total)})</h3>
-      {c.late.length === 0 ? (
-        <p className="muted">None: every trade dated on or before that day was already public.</p>
-      ) : (
-        <>
-          <table>
-            <caption className="sr-only">Trades dated on or before the day that became public after it</caption>
-            <thead>
-              <tr>
-                <th scope="col">Insider</th>
-                <th scope="col">Trade</th>
-                <th scope="col">Trade date</th>
-                <th scope="col">When it became public</th>
-                <th scope="col">Filing</th>
+      <details>
+        <summary>Rows public by {v.as_of} ({count(c.then_total)})</summary>
+        <table>
+          <caption className="sr-only">Insider rows public at the end of the day</caption>
+          <thead>
+            <tr>
+              <th scope="col">Insider</th>
+              <th scope="col">Trade</th>
+              <th scope="col">Trade date</th>
+              <th scope="col" className="num">
+                Holding after
+              </th>
+              <th scope="col">Filing</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.then.map((r) => (
+              <tr key={r.id}>
+                <th scope="row">{ownerText(r.owner_name, r.owner_cik)}</th>
+                <td>
+                  {codeLabel(r.code)}
+                  <div className="muted small">{amount(r)}</div>
+                </td>
+                <td>{r.transaction_date}</td>
+                <td className="num">{r.shares_after === null ? "–" : count(Math.round(r.shares_after))}</td>
+                <td>
+                  <Filing r={r.receipt} />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {c.late.map((r) => (
-                <tr key={r.id}>
-                  <th scope="row">{ownerText(r.owner_name, r.owner_cik)}</th>
-                  <td>
-                    {codeLabel(r.code)}
-                    <div className="muted small">{amount(r)}</div>
-                  </td>
-                  <td>{r.transaction_date}</td>
-                  <td>{lateText(r, v.as_of)}</td>
-                  <td>
-                    <Filing r={r.receipt} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <More shown={c.late.length} total={c.late_total} what="late rows" />
-        </>
-      )}
+            ))}
+          </tbody>
+        </table>
+        <More shown={c.then.length} total={c.then_total} what="rows" />
+      </details>
 
       <h3>Corrected later ({count(c.corrections_total)})</h3>
       {c.corrections.length === 0 ? (
@@ -135,6 +133,43 @@ function View({ v }: { v: AsOfResponse }) {
             </tbody>
           </table>
           <More shown={c.corrections.length} total={c.corrections_total} what="corrections" />
+        </>
+      )}
+
+      <h3>Filed after that day ({count(c.late_total)})</h3>
+      {c.late.length === 0 ? (
+        <p className="muted">No later filings added rows in this window in the loaded data.</p>
+      ) : (
+        <>
+          <table>
+            <caption className="sr-only">Trades dated on or before the day that became public after it</caption>
+            <thead>
+              <tr>
+                <th scope="col">Insider</th>
+                <th scope="col">Trade</th>
+                <th scope="col">Trade date</th>
+                <th scope="col">When it became public</th>
+                <th scope="col">Filing</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.late.map((r) => (
+                <tr key={r.id}>
+                  <th scope="row">{ownerText(r.owner_name, r.owner_cik)}</th>
+                  <td>
+                    {codeLabel(r.code)}
+                    <div className="muted small">{amount(r)}</div>
+                  </td>
+                  <td>{r.transaction_date}</td>
+                  <td>{lateText(r, v.as_of)}</td>
+                  <td>
+                    <Filing r={r.receipt} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <More shown={c.late.length} total={c.late_total} what="late rows" />
         </>
       )}
 
@@ -196,8 +231,8 @@ function View({ v }: { v: AsOfResponse }) {
         <>
           <h3>Amendments filed later but not applied ({count(c.held_back_total)})</h3>
           <p className="muted small">
-            The ledger replaces a report's rows only when an amendment restates them. These amendments did not, so the
-            rows above still read as first filed; each says why.
+            The ledger applies only linked restatements. These amendments were held back or had more than one
+            possible match. Each entry gives the reason.
           </p>
           <ul className="plain">
             {c.held_back.map((b) => (
@@ -210,43 +245,9 @@ function View({ v }: { v: AsOfResponse }) {
               </li>
             ))}
           </ul>
+          <More shown={c.held_back.length} total={c.held_back_total} what="unapplied amendments" />
         </>
       )}
-
-      <details>
-        <summary>Everything public on {v.as_of} ({count(c.then_total)} rows)</summary>
-        <table>
-          <caption className="sr-only">Every row public at the end of the day</caption>
-          <thead>
-            <tr>
-              <th scope="col">Insider</th>
-              <th scope="col">Trade</th>
-              <th scope="col">Trade date</th>
-              <th scope="col" className="num">
-                Holding after
-              </th>
-              <th scope="col">Filing</th>
-            </tr>
-          </thead>
-          <tbody>
-            {c.then.map((r) => (
-              <tr key={r.id}>
-                <th scope="row">{ownerText(r.owner_name, r.owner_cik)}</th>
-                <td>
-                  {codeLabel(r.code)}
-                  <div className="muted small">{amount(r)}</div>
-                </td>
-                <td>{r.transaction_date}</td>
-                <td className="num">{r.shares_after === null ? "–" : count(Math.round(r.shares_after))}</td>
-                <td>
-                  <Filing r={r.receipt} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <More shown={c.then.length} total={c.then_total} what="rows" />
-      </details>
     </>
   );
 }
@@ -254,10 +255,12 @@ function View({ v }: { v: AsOfResponse }) {
 /** Then vs. now: the company's insider filings as the public saw them on one day. */
 export function AsOfPanel({
   cik,
+  lastOn,
   date,
   onDate,
 }: {
   cik: number;
+  lastOn: string | null;
   date: string | null;
   onDate: (d: string | null) => void;
 }) {
@@ -265,15 +268,16 @@ export function AsOfPanel({
   useEffect(() => setDraft(date ?? ""), [date]);
   const state = useAsync((s) => (date ? getCompanyAsOf(cik, date, s) : Promise.resolve(null)), [cik, date]);
   const max = todayEastern();
+  const example = lastOn && lastOn > "2001-01-01" && lastOn <= max ? daysBefore(lastOn, 1) : null;
   return (
     <div className="card" id="then-vs-now">
       <h2>
         <Term id="then_now">Then vs. now</Term>
       </h2>
       <p className="sub">
-        Pick a past day to see this company's insider filings exactly as the public could see them at the end of it,
-        and what has been filed or corrected since. Most sources show today's corrected history as if it had been
-        known all along. See <Term id="known_on" />.
+        What was public by the end of a day in New York? Compare a year of insider trades with later filings and
+        amendments. Only Forms 3, 4 and 5 loaded on this computer count. Gaps can hide trades or corrections.
+        Events, 13F and 13D/G are outside this replay. See <Term id="known_on" />.
       </p>
       <form
         className="filters"
@@ -293,14 +297,23 @@ export function AsOfPanel({
             required
           />
         </label>
-        <button type="submit">Show</button>
+        <button type="submit">Compare filings</button>
+        {!date && example && (
+          <button type="button" onClick={() => onDate(example)}>
+            Try {example} · day before the latest loaded filing
+          </button>
+        )}
         {date && (
           <button type="button" onClick={() => onDate(null)}>
-            Back to today
+            Back to overview
           </button>
         )}
       </form>
-      {date && <Loaded state={state}>{(v) => v && <View v={v} />}</Loaded>}
+      {date && (
+        <Loaded state={state}>
+          {(v) => v && v.as_of === date && v.cik === cik && <ReplayResults key={v.as_of} v={v} />}
+        </Loaded>
+      )}
     </div>
   );
 }

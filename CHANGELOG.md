@@ -11,7 +11,7 @@ What it does, in short:
 - **Keeps** them in a point-in-time PostgreSQL ledger: when each fact was true and when the public could know it; amendments supersede, never overwrite.
 - **Detects events** with versioned rules (specs in `events/specs/`) and **alerts** to Discord, a JSON webhook or email, each alert with its receipts.
 - **Resolves investors** across forms into one registry with evidence for every link and a review queue for the doubtful ones.
-- **Shows it** in a local web app and browser extension over `oe serve` (`/v1` API, frozen): search, company and investor pages, holders, trades, Congress, history, studies, data health, Then vs. now, and a page for every filing.
+- **Shows it** in a local web app and browser extension over `oe serve` (`/v1` API, frozen): search, company and investor pages, holders, trades, Congress, history, studies, data health, a Then vs. now company tab with dated bookmarks and a one-click example, and a page for every filing.
 - **Tests claims** with pre-registered evidence studies and research models; none is advice, and none has shown a finding that survives its own checks yet.
 
 
