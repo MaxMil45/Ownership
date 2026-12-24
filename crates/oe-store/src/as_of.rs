@@ -466,6 +466,33 @@ fn stake_name_key(name: &str) -> String {
     t.join(" ")
 }
 
+/// The share class named in a filer's free-text class title: `class a`,
+/// `series b`, `preferred`, or empty for plain common stock. One holder can
+/// report two classes of one company, and those are two stakes; wording such
+/// as par value must not split one stake in two.
+fn stake_class_key(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut key: Vec<&str> = Vec::new();
+    for pair in words.windows(2) {
+        let label = pair[1].len() == 1 || pair[1].chars().all(|c| c.is_ascii_digit());
+        if matches!(pair[0], "class" | "series") && label {
+            key.extend(pair);
+            break;
+        }
+    }
+    if words
+        .iter()
+        .any(|w| matches!(*w, "preferred" | "preference"))
+    {
+        key.push("preferred");
+    }
+    key.join(" ")
+}
+
 fn is_stake_public_then(f: &StakeFiling, as_of: &str, cutoff: &str) -> bool {
     if f.receipt.filing_date_only {
         f.receipt.known_on.as_str() <= as_of
@@ -606,6 +633,7 @@ impl UnionFind {
 /// * Filings of the same holder/group are linked by `previous_accession`,
 ///   non-issuer submitting `filer_cik`, shared non-individual reporting-person
 ///   CIK, or (when a filing carries no non-issuer CIK) unique normalized name.
+///   Apart from `previous_accession`, a link needs the same share class.
 /// * Filings accepted before the US Eastern end of `as_of` (or with
 ///   `known_on <= as_of` when `filing_date_only`) are public then.
 /// * Filings accepted after `as_of` enter the "now" picture only when their
@@ -621,10 +649,10 @@ pub fn compare_stakes(filings: &[StakeFiling], issuer_cik: i64, as_of: &str) -> 
 
     let mut uf = UnionFind::new(filings.len());
     let mut by_acc: HashMap<&str, usize> = HashMap::new();
-    let mut by_cik: HashMap<i64, usize> = HashMap::new();
-    let mut name_ciks: HashMap<String, Option<i64>> = HashMap::new();
-    let mut by_name_cik: HashMap<String, usize> = HashMap::new();
-    let mut by_name_nocik: HashMap<String, usize> = HashMap::new();
+    let mut by_cik: HashMap<(i64, String), usize> = HashMap::new();
+    let mut name_ciks: HashMap<(String, String), Option<i64>> = HashMap::new();
+    let mut by_name_cik: HashMap<(String, String), usize> = HashMap::new();
+    let mut by_name_nocik: HashMap<(String, String), usize> = HashMap::new();
 
     for (i, f) in filings.iter().enumerate() {
         by_acc.insert(f.accession.as_str(), i);
@@ -635,6 +663,7 @@ pub fn compare_stakes(filings: &[StakeFiling], issuer_cik: i64, as_of: &str) -> 
                 uf.union(i, j);
             }
         }
+        let class = stake_class_key(&f.class_title);
         let mut ciks: Vec<i64> = Vec::new();
         if f.filer_cik > 0 && f.filer_cik != issuer_cik {
             ciks.push(f.filer_cik);
@@ -650,15 +679,15 @@ pub fn compare_stakes(filings: &[StakeFiling], issuer_cik: i64, as_of: &str) -> 
             }
         }
         for c in &ciks {
-            if let Some(&j) = by_cik.get(c) {
+            if let Some(&j) = by_cik.get(&(*c, class.clone())) {
                 uf.union(i, j);
             } else {
-                by_cik.insert(*c, i);
+                by_cik.insert((*c, class.clone()), i);
             }
         }
         if let Some(rep) = primary_person(&f.persons) {
-            let key = stake_name_key(&rep.name);
-            if !key.is_empty() && !ciks.is_empty() {
+            let key = (stake_name_key(&rep.name), class);
+            if !key.0.is_empty() && !ciks.is_empty() {
                 let first_cik = ciks[0];
                 name_ciks
                     .entry(key.clone())
@@ -685,8 +714,8 @@ pub fn compare_stakes(filings: &[StakeFiling], issuer_cik: i64, as_of: &str) -> 
         let Some(rep) = primary_person(&f.persons) else {
             continue;
         };
-        let key = stake_name_key(&rep.name);
-        if key.is_empty() {
+        let key = (stake_name_key(&rep.name), stake_class_key(&f.class_title));
+        if key.0.is_empty() {
             continue;
         }
         if name_ciks.get(&key).copied().flatten().is_some() {
@@ -710,11 +739,11 @@ pub fn compare_stakes(filings: &[StakeFiling], issuer_cik: i64, as_of: &str) -> 
     }
 
     let filing_order = |f: &StakeFiling| -> (String, String, i32, String) {
-        let eff_date = f
-            .event_date
-            .as_deref()
-            .unwrap_or(f.receipt.known_on.as_str())
-            .to_string();
+        // An event dated after its own filing is a typing slip; it must not
+        // outrank every later amendment.
+        let known_on = f.receipt.known_on.as_str();
+        let eff_date = f.event_date.as_deref().unwrap_or(known_on);
+        let eff_date = eff_date.min(known_on).to_string();
         let known_key: Cow<'_, str> = if f.receipt.filing_date_only || f.known_at.is_none() {
             eastern_day_end_inclusive_utc(&f.receipt.known_on)
                 .map(Cow::Owned)
@@ -1481,6 +1510,55 @@ mod tests {
         assert_eq!(c.changes[0].kind, "changed");
         assert_eq!(c.changes[0].then.as_ref().unwrap().percent, Some(7.0));
         assert_eq!(c.changes[0].now.percent, Some(8.4));
+    }
+
+    #[test]
+    fn two_share_classes_of_one_holder_stay_two_stakes() {
+        let filing = |acc: &str, class: &str, day: &str, pct: f64| {
+            let mut f = stake_filing(
+                acc,
+                "SCHEDULE 13G",
+                Some(day),
+                10,
+                None,
+                day,
+                vec![person("Alpha Fund LP", None, None, Some(pct))],
+            );
+            f.class_title = class.into();
+            f
+        };
+        let all = [
+            filing(
+                "1",
+                "Class A Common Stock, $0.01 par value",
+                "2026-01-05",
+                6.0,
+            ),
+            filing("2", "CLASS B COMMON STOCK", "2026-01-06", 8.0),
+            filing("3", "Class A common shares", "2026-01-20", 7.0),
+        ];
+        let c = compare_stakes(&all, 99, "2026-02-10");
+        let pcts: Vec<_> = c.then.iter().map(|p| p.percent).collect();
+        assert_eq!(pcts, [Some(8.0), Some(7.0)]);
+        assert_eq!(stake_class_key("Common Stock, par value $0.01"), "");
+        assert_eq!(
+            stake_class_key("Series 1 Preferred Stock"),
+            "series 1 preferred"
+        );
+    }
+
+    #[test]
+    fn an_event_dated_after_its_filing_does_not_outrank_a_later_amendment() {
+        let filing = |acc: &str, event: &str, known: &str, pct: f64| {
+            let who = vec![person("Alpha Fund LP", None, None, Some(pct))];
+            stake_filing(acc, "SCHEDULE 13G", Some(event), 10, None, known, who)
+        };
+        let all = [
+            filing("1", "2062-01-05", "2026-01-07", 6.0),
+            filing("2", "2026-01-20", "2026-01-22", 7.0),
+        ];
+        let c = compare_stakes(&all, 99, "2026-02-10");
+        assert_eq!(c.then[0].percent, Some(7.0));
     }
 
     #[test]
