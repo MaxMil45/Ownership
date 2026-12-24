@@ -84,7 +84,7 @@ jobs:
           mv officials-house.tgz.enc upload/
           cp out/summary.txt upload/
           ls -la upload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: officials-house-encrypted
           path: upload/
