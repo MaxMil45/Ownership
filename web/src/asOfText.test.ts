@@ -1,3 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ReplayResults, AsOfPanel } from "./AsOfPanel";
+import { companyTab, sectionParams } from "./companyTabs";
+import { hashFor, parseHash } from "./router";
 import { describe, expect, it } from "vitest";
 import type { AsOfResponse, AsOfRow } from "./api";
 import { changeLines, codeLabel, daysBetween, lateText, ownerText, summary } from "./asOfText";
@@ -77,11 +82,51 @@ describe("then vs. now words", () => {
   });
 
   it("sums up, quiet when nothing changed", () => {
-    expect(summary(view({}))).toContain("Nothing filed since changes that picture.");
+    expect(summary(view({}))).toContain("No later changes found in the loaded filings.");
+    expect(summary(view({ then_total: 0 }))).toContain("Check the dates covered");
     const s = summary(view({ late_total: 1, corrections_total: 65, holdings_total: 6 }));
     expect(s).toContain("272 insider filing rows");
     expect(s).toContain("1 row dated on or before that day was filed after it");
     expect(s).toContain("65 rows public then were changed by a later amendment");
     expect(s).toContain("6 insider holdings on that day read differently today");
+  });
+});
+
+describe("company replay", () => {
+  it("opens dated receipts and old bookmarks, then clears the date when leaving", () => {
+    const dated = { cik: "42", owner: "9", as_of: "2023-02-10" };
+    expect(companyTab(dated, true)).toBe("replay");
+    expect(companyTab({ ...dated, tab: "insiders" }, true)).toBe("replay");
+    expect(companyTab(dated, false)).toBe("holders");
+    const route = parseHash(hashFor("/company", sectionParams(dated, "replay", dated.as_of)));
+    expect(companyTab(route.params, true)).toBe("replay");
+    const back = parseHash(hashFor("/company", sectionParams(route.params, "overview")));
+    expect(back.params).toEqual({ cik: "42", owner: "9" });
+    expect(companyTab(back.params, true)).toBe("overview");
+  });
+
+  it("offers a calendar day before the most recent filing", () => {
+    const html = renderToStaticMarkup(createElement(AsOfPanel, {
+      cik: 42, date: null, lastOn: "2024-03-01", onDate: () => {},
+    }));
+    expect(html).toContain("Try 2024-02-29");
+  });
+
+  it("puts the past and both correction receipts ahead of late trades, with totals even when capped", () => {
+    const before = row({});
+    const after = row({ shares: 4815, receipt: { ...before.receipt, accession: "0000000010-26-000002", known_on: "2023-02-11" } });
+    const v = view({
+      then: [before], corrections_total: 1, corrections: [{ before, after, changed: ["shares"] }],
+      held_back_total: 2, held_back: [{ amendment: { ...after.receipt, accession: "0000000010-26-000003" },
+        original_accession: null, outcome: "ambiguous", reason: "Two candidates" }],
+    });
+    const html = renderToStaticMarkup(createElement(ReplayResults, { v }));
+    expect(html).toContain("Rows public by 2023-02-10 (272)");
+    expect(html).toContain("Showing 1 of 272 rows");
+    const correction = html.slice(html.indexOf("Corrected later"), html.indexOf("Filed after that day"));
+    expect(correction).toContain("shares: 5,503 → 4,815");
+    for (const r of [before, after]) expect(correction).toContain("#/filing?accession=" + r.receipt.accession);
+    expect(html).toContain("Two candidates");
+    expect(html).toContain("Showing 1 of 2 unapplied amendments");
   });
 });

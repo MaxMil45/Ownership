@@ -8,7 +8,11 @@ mod args;
 mod bulk13f;
 mod bulkcmd;
 #[cfg(feature = "db")]
+mod bulkformd;
+#[cfg(feature = "db")]
 mod bulknport;
+#[cfg(feature = "db")]
+mod contractscmd;
 mod dashboard;
 #[cfg(feature = "db")]
 mod dbcmd;
@@ -29,6 +33,8 @@ mod history_db;
 mod labbook;
 #[cfg(feature = "db")]
 mod labcmd;
+#[cfg(feature = "db")]
+mod ldacmd;
 #[cfg_attr(not(feature = "net"), allow(dead_code, unused_imports))]
 mod leadershipcmd;
 #[cfg(feature = "net")]
@@ -38,6 +44,8 @@ mod load;
 mod modelcmd;
 #[cfg(feature = "db")]
 mod modelexport;
+#[cfg(feature = "db")]
+mod npxcmd;
 #[cfg(feature = "net")]
 mod officials;
 #[cfg(feature = "db")]
@@ -164,6 +172,17 @@ USAGE:
         preferred, in shares), linked to companies like 13F holdings; the newest 8 quarters by
         default. --relink loads data sets already loaded again from the kept zips.
 
+    oe npx [--since 2024q3] [--max N] [--dir data/npx] [--offline] [--no-load] [--relink]
+        How funds and 13F managers voted: the SEC's Form N-PX filings (ADR 0021). Downloads each
+        filing once (about 20 GB read a season, kept reduced in data/npx/), loads the votes on
+        companies it can link. --max stops after N filings (a random part). --relink loads every
+        kept filing again with new links. --if-loaded does nothing before a first load.
+
+    oe f13-moves
+        Compare every complete 13F quarter with the one before, from the positions already loaded:
+        what managers opened, added to, trimmed and closed (the Funds pages). `oe bulk-13f` does
+        this itself; run it once after upgrading. About 16 minutes for 2019 to 2026.
+
     oe f13-members [--dir data/13f] [--since YEAR] [--redo]
         Whose accounts each line of a combination report is for (BlackRock's report names its
         included managers and says which one each line belongs to), from the kept 13F zips, so
@@ -223,7 +242,7 @@ USAGE:
 
     oe fund-events [--period YYYY-MM-DD] [--investor <id> | --cik <n>]
                    [--min-value <dollars>] [--min-weight <pct>] [--limit <n>]
-        List Form 13F fund-position events (fund.new_position@1, fund.exit@1, fund.big_change@1)
+        List Form 13F fund-position events (fund.new_position@2, fund.exit@2, fund.big_change@2)
         from PostgreSQL (default: latest complete quarter, up to 50 events). Needs DATABASE_URL.
 
     oe prices-import <file.zip | folder>
@@ -368,6 +387,25 @@ USAGE:
         (two requests per quarter; cover-page count first, balance-sheet count second; an
         annual filer's latest count from up to 15 months before). Holdings then show as a
         percent of the company. Run after `oe bulk-13f`.
+
+    oe bulk-form-d [--last 4 | --all] [--dir data/form_d] [--no-load] [--dry-run] [--offline]
+        Private offerings: every Form D and Form D/A from the SEC's quarterly Form D Data Sets
+        (2008 onwards, 3-4 MB a zip) into data/form_d/ and PostgreSQL: issuer, amounts offered and
+        sold, investors, exemptions, and the related persons (officers, directors, promoters).
+        No street address or phone number is read. Default: the newest 4 data sets. Run
+        `oe registry-build` afterwards to link related persons. Needs OE_USER_AGENT unless
+        --offline. See ADR 0019.
+
+    oe lda-reports [--year 2026 [--period third_quarter] | --since 2026-10-01] [--offline] [--no-load]
+                   [--refresh] [--dir data/lda]
+        Lobbying reports (Lobbying Disclosure Act) from lda.gov into data/lda/ and PostgreSQL, matched
+        to companies by exact name. Without --year or --since: the reports posted since the last run
+        (needs a first --year run). Without a key 15 requests a minute, about 75 minutes a quarter;
+        with OE_LDA_API_KEY 120. See ADR 0020.
+
+    oe federal-contracts [--limit N] [--offline] [--refresh] [--max-age-days 30] [--dir data/contracts]
+        Federal contract obligations (USAspending.gov) per matched company, by fiscal year and agency.
+        At most 2 requests a second; saved figures are reused for 30 days. See ADR 0020.
 
     oe sec-companies [--offline] [--file data/sec/company_tickers.json]
         The SEC's list of companies with a ticker (one request): names companies that file no
@@ -581,7 +619,15 @@ fn run(args: &[String]) -> Result<(), String> {
         #[cfg(feature = "db")]
         Some("bulk-13f") => bulk13f::bulk_13f(&args[1..]),
         #[cfg(feature = "db")]
+        Some("bulk-form-d") => bulkformd::bulk_form_d(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("lda-reports") => ldacmd::lda_reports(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("federal-contracts") => contractscmd::federal_contracts(&args[1..]),
+        #[cfg(feature = "db")]
         Some("bulk-nport") => bulknport::bulk_nport(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("npx") => npxcmd::npx_cmd(&args[1..]),
         #[cfg(feature = "db")]
         Some("sec-companies") => seccompanies::sec_companies(&args[1..]),
         #[cfg(feature = "db")]
@@ -605,6 +651,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("f13-families") => bulk13f::f13_families(&args[1..]),
         #[cfg(feature = "db")]
         Some("f13-members") => bulk13f::f13_members(&args[1..]),
+        #[cfg(feature = "db")]
+        Some("f13-moves") => bulk13f::f13_moves(&args[1..]),
         #[cfg(feature = "db")]
         Some("registry-build") => registrycmd::registry_build(&args[1..]),
         #[cfg(feature = "db")]
@@ -653,7 +701,11 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("model-export")
         | Some("model-scorecard")
         | Some("bulk-13f")
+        | Some("bulk-form-d")
+        | Some("lda-reports")
+        | Some("federal-contracts")
         | Some("bulk-nport")
+        | Some("npx")
         | Some("sec-companies")
         | Some("shares-outstanding")
         | Some("companyfacts")
@@ -664,6 +716,7 @@ fn run(args: &[String]) -> Result<(), String> {
         | Some("company-directory")
         | Some("f13-families")
         | Some("f13-members")
+        | Some("f13-moves")
         | Some("registry-build")
         | Some("gate3-check")
         | Some("registry-sample")

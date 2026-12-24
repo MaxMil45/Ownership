@@ -94,6 +94,98 @@ impl EdgarClient {
         }
     }
 
+    /// Like [`EdgarClient::other_site`] for a service limited per minute.
+    pub fn other_site_per_minute(requests_per_minute: u32) -> Self {
+        let mut c = Self::other_site(1);
+        c.limiter = RateLimiter::per_minute(requests_per_minute);
+        c
+    }
+
+    /// `GET` from a JSON API, optionally with `Authorization: Token <key>`
+    /// (the key is never part of a URL or an error). A 429 waits for
+    /// `Retry-After`; server errors and dropped connections are tried again.
+    #[allow(clippy::result_large_err)] // ureq's own error type
+    pub fn api_get(&self, url: &str, token: Option<&str>) -> Result<Vec<u8>, EdgarError> {
+        self.api_call(url, || {
+            let r = self.agent.get(url).set("Accept", "application/json");
+            match token {
+                Some(t) => r.set("Authorization", &format!("Token {t}")).call(),
+                None => r.call(),
+            }
+        })
+    }
+
+    /// `POST` a JSON body to a JSON API, with the same patience as
+    /// [`EdgarClient::api_get`].
+    #[allow(clippy::result_large_err)]
+    pub fn api_post_json(&self, url: &str, body: &str) -> Result<Vec<u8>, EdgarError> {
+        self.api_call(url, || {
+            self.agent
+                .post(url)
+                .set("Accept", "application/json")
+                .set("Content-Type", "application/json")
+                .send_string(body)
+        })
+    }
+
+    #[allow(clippy::result_large_err)] // ureq's own error type
+    fn api_call(
+        &self,
+        url: &str,
+        send: impl Fn() -> Result<ureq::Response, ureq::Error>,
+    ) -> Result<Vec<u8>, EdgarError> {
+        const SERVER_WAITS: [u64; 3] = [5, 30, 120];
+        let (mut throttled, mut failures) = (0u32, 0usize);
+        loop {
+            self.limiter.acquire();
+            let error = match send() {
+                Ok(response) => {
+                    let mut bytes = Vec::new();
+                    match response.into_reader().read_to_end(&mut bytes) {
+                        Ok(_) => return Ok(bytes),
+                        Err(e) => EdgarError::Body {
+                            url: url.to_string(),
+                            message: e.to_string(),
+                        },
+                    }
+                }
+                Err(ureq::Error::Status(429, response)) => {
+                    throttled += 1;
+                    if throttled > 10 {
+                        return Err(EdgarError::Status {
+                            url: url.to_string(),
+                            code: 429,
+                        });
+                    }
+                    let secs = retry_after_seconds(response.header("Retry-After"));
+                    eprintln!("the service asked to slow down: waiting {secs} s");
+                    std::thread::sleep(Duration::from_secs(secs));
+                    continue;
+                }
+                Err(ureq::Error::Status(code, _)) => {
+                    let e = EdgarError::Status {
+                        url: url.to_string(),
+                        code,
+                    };
+                    if code < 500 {
+                        return Err(e);
+                    }
+                    e
+                }
+                Err(other) => EdgarError::Transport {
+                    url: url.to_string(),
+                    message: other.to_string(),
+                },
+            };
+            let Some(wait) = SERVER_WAITS.get(failures) else {
+                return Err(error);
+            };
+            failures += 1;
+            eprintln!("{error}; trying again in {wait} s");
+            std::thread::sleep(Duration::from_secs(*wait));
+        }
+    }
+
     pub fn from_env() -> Result<Self, EdgarError> {
         let ua = crate::user_agent_from_env().map_err(EdgarError::UserAgent)?;
         Self::new(&ua)
@@ -160,5 +252,30 @@ impl EdgarClient {
             },
         })?;
         Ok(response.into_reader())
+    }
+}
+
+/// `Retry-After` in seconds; a minute when absent or unreadable, never more
+/// than a quarter of an hour.
+fn retry_after_seconds(header: Option<&str>) -> u64 {
+    header
+        .and_then(|h| h.trim().parse::<u64>().ok())
+        .unwrap_or(60)
+        .clamp(1, 900)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_is_read_and_bounded() {
+        assert_eq!(retry_after_seconds(Some("7")), 7);
+        assert_eq!(
+            retry_after_seconds(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            60
+        );
+        assert_eq!(retry_after_seconds(None), 60);
+        assert_eq!(retry_after_seconds(Some("999999")), 900);
     }
 }

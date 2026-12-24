@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { displayName } from "./names";
 import { hashFor } from "./router";
 import { count, money, safeUrl } from "./format";
 import { monthName, type Mark } from "./insights";
@@ -43,7 +44,7 @@ export function lastYears<T extends { day: string }>(rows: T[], years: number | 
   return rows.filter((r) => r.day > from);
 }
 
-const surname = (name: string) => name.split(/[\s,]+/)[0] ?? name;
+const surname = (name: string) => displayName(name).split(/[\s,]+/)[0] ?? name;
 
 interface Tip {
   m: Mark;
@@ -304,7 +305,7 @@ export function TradeChart({
       )}
       {tip && (
         <div className="tip" style={{ left: tip.x, top: tip.y }} aria-hidden="true">
-          <strong>{tip.m.owner_name}</strong>
+          <strong>{displayName(tip.m.owner_name)}</strong>
           <div>
             {tip.m.code === "P" ? "Bought" : "Sold"} {count(Math.round(tip.m.shares))} shares of{" "}
             {tip.m.ticker ?? tip.m.issuer_name}
@@ -369,7 +370,7 @@ export function TradeChart({
               .map((m) => (
                 <tr key={`row-${m.day}-${m.owner_cik}-${m.code}`}>
                   <td>{m.day}</td>
-                  <td>{m.owner_name}</td>
+                  <td>{displayName(m.owner_name)}</td>
                   <td>{m.code === "P" ? "buy" : "sale"}</td>
                   <td className="num">{money(m.value)}</td>
                   <td className="num">${(m.value / m.priced_shares).toFixed(2)}</td>

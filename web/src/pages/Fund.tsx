@@ -1,6 +1,8 @@
 import { getFundSeries } from "../api";
+import { Name } from "../EventList";
 import { compact, count, money } from "../format";
 import { pct } from "../holdingsText";
+import { FilerVotesCard } from "../NpxVotes";
 import { hashFor, type Route } from "../router";
 import { ExternalLink } from "../ui";
 import { useAsync } from "../useAsync";
@@ -17,40 +19,45 @@ export function Fund({ route }: { route: Route }) {
   const held = d.rows.filter((r) => !r.short);
   const short = d.rows.filter((r) => r.short);
   return (
-    <div className="card">
-      <h2>{d.name}</h2>
-      <div className="sub">
-        {d.registrant}
-        {d.series_id ? ` · series ${d.series_id}` : ""} · report as of {d.report_date}, filed {d.filed_on} ·{" "}
-        <ExternalLink url={d.receipt}>SEC filing</ExternalLink>
-      </div>
-      <p className="lead">
-        {d.net_assets !== null && (
+    <>
+      <div className="card">
+        <h1 className="card-title">
+          <Name name={d.name} />
+        </h1>
+        <div className="sub">
+          {d.registrant}
+          {d.series_id ? ` · series ${d.series_id}` : ""} · report as of {d.report_date}, filed {d.filed_on} ·{" "}
+          <ExternalLink url={d.receipt}>SEC filing</ExternalLink>
+        </div>
+        <p className="lead">
+          {d.net_assets !== null && (
+            <>
+              Net assets <strong>{money(d.net_assets)}</strong>;{" "}
+            </>
+          )}
+          <strong>{count(d.holdings)}</strong> stock holdings worth <strong>{money(d.stock_value_usd)}</strong>
+          {d.net_assets ? <> ({pct((d.stock_value_usd / d.net_assets) * 100)} of the fund)</> : null}.
+        </p>
+        {d.reports.length > 1 && (
+          <div className="muted">
+            Reports loaded: {d.reports.map((r) => `${r.report_date} (${r.net_assets !== null ? money(r.net_assets) : "?"})`).join(", ")}.
+          </div>
+        )}
+        <h3>Largest stock holdings</h3>
+        <HoldingTable rows={held} />
+        {short.length > 0 && (
           <>
-            Net assets <strong>{money(d.net_assets)}</strong>;{" "}
+            <h3>Short positions</h3>
+            <HoldingTable rows={short} />
           </>
         )}
-        <strong>{count(d.holdings)}</strong> stock holdings worth <strong>{money(d.stock_value_usd)}</strong>
-        {d.net_assets ? <> ({pct((d.stock_value_usd / d.net_assets) * 100)} of the fund)</> : null}.
-      </p>
-      {d.reports.length > 1 && (
         <div className="muted">
-          Reports loaded: {d.reports.map((r) => `${r.report_date} (${r.net_assets !== null ? money(r.net_assets) : "?"})`).join(", ")}.
+          Stock only (common and preferred, in shares); bonds, cash and derivatives are left out, so the stock value can
+          be well under the fund's net assets. Values in US dollars as the fund reported them.
         </div>
-      )}
-      <h3>Largest stock holdings</h3>
-      <HoldingTable rows={held} />
-      {short.length > 0 && (
-        <>
-          <h3>Short positions</h3>
-          <HoldingTable rows={short} />
-        </>
-      )}
-      <div className="muted">
-        Stock only (common and preferred, in shares); bonds, cash and derivatives are left out, so the stock value can
-        be well under the fund's net assets. Values in US dollars as the fund reported them.
       </div>
-    </div>
+      {d.series_id && <FilerVotesCard of={{ series: d.series_id }} />}
+    </>
   );
 }
 

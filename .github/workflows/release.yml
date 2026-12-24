@@ -162,7 +162,7 @@ jobs:
           Copy-Item LICENSE, NOTICE, README.md "$stage/"
           Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -Force
           Remove-Item -Recurse -Force $stage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: oe-${{ matrix.target }}
           path: dist/oe-*
@@ -175,7 +175,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -185,7 +185,7 @@ jobs:
           cd dist
           sha256sum oe-* | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-checksums
           path: dist/SHA256SUMS.txt

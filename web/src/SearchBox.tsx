@@ -191,7 +191,7 @@ export function SearchBox({ initial = "", big = false }: { initial?: string; big
           placeholder={
             big
               ? "Jump to any ticker, company, insider, fund, or member of Congress… ( / )"
-              : "Search ticker, company, person… ( / )"
+              : "Search company, ticker, person… ( / )"
           }
           aria-label="Search people, funds, companies and tickers"
           aria-autocomplete="list"
@@ -200,9 +200,11 @@ export function SearchBox({ initial = "", big = false }: { initial?: string; big
           autoFocus={big}
           maxLength={200}
         />
-        <button className="primary" type="submit">
-          Search
-        </button>
+        {big && (
+          <button className="primary" type="submit">
+            Search
+          </button>
+        )}
       </form>
       {showMenu && (
         <div id={listId} role="listbox" className="search-menu">

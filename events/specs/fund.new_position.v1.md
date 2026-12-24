@@ -1,6 +1,6 @@
 # `fund.new_position@1`
 
-**Status:** active · **Code:** `crates/oe-events/src/fund_position.rs` · **Store:** `crates/oe-store/src/f13_events.rs` · **Alerts:** `crates/oe-alerts/src/convert.rs`
+**Status:** replaced by [`fund.new_position@2`](fund.new_position.v2.md) (2026-12-23) · **Code:** `crates/oe-events/src/fund_position.rs` · **Store:** `crates/oe-store/src/f13_events.rs` · **Alerts:** `crates/oe-alerts/src/convert.rs`
 
 ## Question it answers
 

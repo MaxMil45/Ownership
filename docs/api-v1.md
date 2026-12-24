@@ -118,7 +118,7 @@ Fields:
 - **Auth:** Required. **Cached:** 10 minutes (warmed at startup). Added 2026-12-11 (additive).
 - **Purpose:** Data health: how recent each source is and whether each derived view was built after its newest input. The same figures as `oe data-health`.
 - **Response (`200`):** `{today, checked_at, sources: SourceHealth[], builds: BuildHealth[]}`. `today` is the US Eastern date; `checked_at` is UTC `YYYY-MM-DDTHH:MM:SSZ`.
-  - `SourceHealth`: `{key, label, rows, earliest, latest, loaded_at, expect_days, state, days_behind, detail, lag, coverage}`. `key` is one of `form345`, `form144`, `schedule13`, `proxy`, `item408`, `form13f`, `nport`, `house`, `prices`. `earliest`/`latest` are the US Eastern dates the oldest and newest item became public (nullable); `loaded_at` is when the newest item was loaded (UTC, nullable). `state` is `current` (newest item at most `expect_days` old), `behind`, or `empty`; `days_behind` is a nullable integer. `detail` is a nullable string (for example the latest 13F quarter); `lag` and `coverage` describe the source in words.
+  - `SourceHealth`: `{key, label, rows, earliest, latest, loaded_at, expect_days, state, days_behind, detail, lag, coverage}`. `key` is one of `form345`, `form144`, `schedule13`, `proxy`, `item408`, `form13f`, `nport`, `house`, `lobbying`, `contracts` (added 2026-12-21), `prices`. `earliest`/`latest` are the US Eastern dates the oldest and newest item became public (nullable); `loaded_at` is when the newest item was loaded (UTC, nullable). `state` is `current` (newest item at most `expect_days` old), `behind`, or `empty`; `days_behind` is a nullable integer. `detail` is a nullable string (for example the latest 13F quarter); `lag` and `coverage` describe the source in words.
   - `BuildHealth`: `{key, label, built_at, newest_input, outdated, command}`. `key` is `events`, `registry` or `outcomes`; `built_at` and `newest_input` are nullable UTC texts; `outdated` is `true` when the view was built before its newest input was loaded (or never built while there is input); `command` rebuilds it.
 
 ### `GET /v1/flow`
@@ -165,6 +165,32 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Auth:** Required. **Cached:** 10 minutes.
 - **Response (`200`):** `{"counts": {day, rule_id, events}[]}`.
 
+### `GET /v1/insider-trades`
+
+- **Auth:** Required. **Cached:** 10 minutes. Added 2026-12-20 (additive).
+- **Purpose:** The market-wide list of open-market insider trades: Form 3/4/5 non-derivative purchases (code `P`, not disposed) and sales (code `S`, not acquired) as the ledger holds them now (an amended row once), one row per filing, reporting owner and code, with shares summed and the value-weighted average price. Trades dated after their filing or more than a year before it are left out; amounts that cannot be real (see `oe_core::plausible_amounts`) are not added to `value`. It lists what was filed; it is not a recommendation.
+- **Query parameters (all optional):**
+  - `since`, `until`: filing date (US Eastern), `YYYY-MM-DD`; `since` defaults to 30 days ago; `400` for a bad date.
+  - `side`: `buy`, `sell` or `both` (default).
+  - `role`: comma-separated list of `ceo`, `cfo`, `officer`, `director`, `ten_percent`; a row matches when any owner of the filing is in any of them. `ceo` and `cfo` come from the words of the officer title (`CEO`, `chief executive`, `principal executive`; `CFO`, `chief financial`, `principal financial`).
+  - `min_value`, `max_value`: dollars, 0 or more. Rows without a plausible value, and suspect rows, never pass a value filter.
+  - `ticker` (as filed), `cik` (company CIK).
+  - `exclude_plan`: `1` leaves out rows the filing marks as a Rule 10b5-1 plan trade.
+  - `sort`: `value` (default, largest first, rows without a value and suspect rows last), `filed` (newest first) or `pct_change` (largest change of the holding first).
+  - `limit` (1 to 200, default 50), `offset` (0 to 1,000,000). Unknown parameters give `400`.
+- **Response (`200`):** `{total, limit, offset, since, trades: {accession, filed, first_trade, last_trade, issuer_cik, issuer_name, ticker, owner_cik, owner_name, investor_id, director, officer, ten_percent_owner, other, title, roles, code, shares, avg_price, value, shares_after, pct_change, plan, amended, suspect, suspect_reason, owners: {cik, name, investor_id, director, officer, ten_percent_owner, other, title, roles}[], receipt}[]}`.
+  - `filed` is the US Eastern date the SEC accepted the filing. `code` is `P` or `S`. `roles` lists the groups above the insider belongs to. `avg_price` and `value` are null when no row of the group has a plausible amount.
+  - `pct_change`: percent of the holding before the trade (buy: shares / (after - shares); sale: shares / (after + shares)); null for a first purchase, a missing figure, or a filing that mixes direct and indirect holdings.
+  - `suspect`: true when the filing's figures are probably a typo; `suspect_reason` says why (null otherwise), checked in this order: `shares_over_outstanding` (the shares traded exceed the company's latest known shares-outstanding count, `issuer_shares`, newest quarter on or before the filing date, or the shares owned after exceed 1.5 times it); `implausible_rows` (value of $10 million or more while some of the filing's rows were left out of the value as impossible amounts); `price_far_from_company` (value of $10 million or more and, with at least 3 other priced open-market buy or sale rows of the same company from other filings accepted in the 365 days before, the average price is over 5 times or under 0.2 times their median); `price_far_from_market` (value of $10 million or more, the company has a price series in the local price file (`oe prices-import`) that passed its own check (for rows of $100 million or more also one marked `mismatch`, where the company's filed prices disagree with the market), and the close on or up to 7 calendar days before the last trade day is over 3 times above or below the average price; the file's adjusted close is used, so a stock split inside the year can raise a false mark; never applies when no price file is loaded); `unverifiable_size` (value over $1 billion and none of the checks had anything to compare with: no share count, fewer than 3 comparison prices, no market close). A suspect row is still listed with its `value`, but that value is left out of `sort=value`, `min_value` and `max_value` (it sorts as having no value).
+  - `plan`: `true` when a row ticks the Rule 10b5-1 box, `false` when the filing has the box and it is not ticked, null when the filing does not say (the box exists from April 2023). `amended` is true when a row replaced an earlier filing's row. `owners` lists every reporting owner of the filing, the headline owner (the top-level `owner_cik`, `owner_name`, ...) first. The CSV joins their names with `; ` in `insider` and counts them in `reporting_owners`. `investor_id` is the registry id of the owner's CIK, or null.
+
+### `GET /v1/insider-trades.csv`
+
+- **Auth:** Required. Not cached. Added 2026-12-20 (additive).
+- **Query parameters:** as `GET /v1/insider-trades`, except `limit` is 1 to 10,000 (default 10,000).
+- **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="insider-trades.csv"`. Cells that start with `=`, `+`, `-` or `@` get a `'` in front so a spreadsheet does not run them as formulas; cells with a comma, quote or line break are quoted.
+  - Columns: `filed,first_trade,last_trade,ticker,company,issuer_cik,insider,owner_cik,roles,title,side,shares,avg_price,value_usd,shares_after,pct_of_holding,plan_10b5_1,amended,suspect,suspect_reason,reporting_owners,accession`.
+
 ### `GET /v1/company`
 
 - **Auth:** Required.
@@ -185,6 +211,52 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `held_back`: amendments accepted after the day that the ledger did not apply (`outcome` `held_back` or `ambiguous`) with the linker's `reason`.
   - Each list holds at most `list_cap` (200) entries; the `*_total` fields count all.
 
+### `GET /v1/company/private-raises`
+
+- **Auth:** Required. Not cached. Added 2026-12-20 (additive).
+- **Purpose:** The private offerings a company (as issuer) filed a Form D or Form D/A for (ADR 0019), each as last stated: all statements of one offering share the SEC file number, and the latest one filed on or before `as_of` is shown. Facts as filed (the SEC data set is "as filed" and not guaranteed accurate); the receipt opens the filing.
+- **Query parameters:** `cik` (required, positive integer), `as_of` (optional `YYYY-MM-DD`, 2008-01-01 or later: what was known on that day; `400` otherwise).
+- **Response (`200`):** `{cik, offerings_total, offerings: PrivateOffering[], years: {year, offerings, amount_sold, amount_offered}[]}`. `offerings` is newest first by the offering's first Form D, at most 50; `years` covers every offering, bucketed by the year of its first Form D (`amount_sold` and `amount_offered` are sums of the latest statements; an indefinite offering counts nothing toward `amount_offered`).
+  - `PrivateOffering`: `{accession, url, file_number, filed_on, first_filed_on, statements, submission_type, issuer_name, entity_type, industry_group, fund_type, exemptions, first_sale_on, total_offering, total_offering_indefinite, amount_sold, remaining, remaining_indefinite, investors, minimum_investment, related}`. `filed_on` is the latest statement's filing date (`known_on`), `statements` counts the Form D and its amendments. `exemptions` are as filed (`06b` = Rule 506(b), `06c` = Rule 506(c), `04` = Rule 504, `3C` and `3C.7` = Investment Company Act exclusions). Amounts are dollars, `null` when not filed. `related`: `{name, relationships, clarification, investor_id}[]`, the related persons of that statement (executive officers, directors, promoters); `investor_id` is set when the registry tied the name to an investor (rule `registry.form_d_related@1`), else `null`. No address or phone number is stored.
+
+### `GET /v1/company/washington`
+
+- **Auth:** Required. Cached 10 minutes. Added 2026-12-21 (additive).
+- **Purpose:** A company's lobbying reports (Lobbying Disclosure Act, from LDA.gov) and federal contract obligations (from USAspending.gov), as separate facts (ADR 0020). Nothing here ties a trade to a contract or a report; no score and no ranking. An unknown or unmatched company gives status `not_loaded` or `none_found`, not an error. A name is matched exactly, so a company lobbying or contracting under another name is missed: say "none found under this name", never "none".
+- **Query parameters:** `cik` (required, positive integer; no other parameter; `400` otherwise).
+- **Response (`200`):** `{cik, note, lobbying, contracts}`. `note` says the records are separate.
+  - `lobbying`: `{status, periods, accessed_on, quarters, issues, firms, latest, client_names, reports_total, notice}`. `status` is `not_loaded` (no period read in full), `none_found` or `found`. `periods`: `{year, quarter, read_on}[]`, the periods read in full after their reports were due (the 20th of the month after the quarter); figures use only those. `accessed_on` is the latest day reports were read. `quarters`: one per loaded period, oldest first, `{year, quarter, own, firms, total, basis, own_reports, firm_reports, reports_without_amount}`. `own` is what the company itself spent (`expenses`, which already includes what it pays outside firms) and `firms` the outside firms' `income`; `total` is `own` when there is one, else `firms`, and `basis` (`own`, `firms` or `none`) says which; the two are never added. A missing amount (`null`) means under $5,000 or none reported, not zero. Each figure uses the latest report posted for the same registrant, client, year and period; registrations are not reports. `issues`: the most reported issue areas `{code, name, reports}` (at most 8). `firms`: outside firms `{name, reports, income}` (at most 10). `latest`: the newest posted current reports (at most 15) `{uuid, url, filing_type, year, quarter, posted_on, registrant, client, own, amount, lobbyists, covered_positions, issues}`; `posted_on` is `known_on`, `covered_positions` how many named lobbyists state a former government position. `client_names` are the names the company was found under. `reports_total` counts current reports in loaded periods. `notice` is the statement LDA.gov's terms require.
+  - `contracts`: `{status, fetched_on, years, agencies, recipients, notice}`. `status` is `not_loaded` (no full run yet), `none_found` or `found`. `fetched_on` is the oldest day the shown figures were fetched: they are today's totals on that day and revised by the source. `years`: `{fiscal_year, amount, unfinished}[]` (the US fiscal year starts on 1 October; `unfinished` marks the year that was not over when fetched), contract awards only (no grants, loans or umbrella vehicles), from FY2008. `agencies`: `{name, amount}[]` over all years, the largest of each matched recipient's top ten. `recipients`: `{name, uei, level, url}[]` matched under this name and confirmed on the reviewed list `registry/contract-recipients.tsv` (`P` a parent with its subsidiaries, `R` neither).
+- **Errors:** `400` for a bad or extra parameter.
+
+### `GET /v1/votes/company`
+
+- **Auth:** Required. Cached 10 minutes. Added 2026-12-22 (additive).
+- **Purpose:** How funds and institutional managers voted at one company's shareholder meetings, from Form N-PX (ADR 0021). Facts as filed; no grade and no judgement of a vote.
+- **Query parameters:** `cik` (required, positive integer); at most one of `season` (the year of the 30 June that ends it, `2000`-`2099`) or `meeting` (`YYYY-MM-DD`, one meeting with all its matters). Without either, the latest season that has at least a tenth as many reports as the fullest one. `400` otherwise.
+- **Response (`200`):** `{cik, name, note, coverage, seasons, season, meetings}`. `note` says what the figures are. `coverage`: `{season, fund_reports, manager_reports, last_filed}[]`, what is loaded in all, per season. `seasons` are those with votes for this company; `season` is the one shown (`null` when none). `meetings`, newest first: `{date, fund_reports, manager_reports, groups, matters, matters_total}`. `fund_reports` counts fund series reports and `manager_reports` manager reports.
+  - `groups`: `{group, matters, funds, managers}[]`, `group` being `say_on_pay`, `directors`, `shareholder` (proposed by a shareholder, whatever its category) or `other`.
+  - `matters`: at most 25 (all with `meeting`), most reported first: `{matter_id, wording, categories, by_holder, group, funds, managers}`. `wording` is one filer's text; two wordings of one proposal stay two matters. `categories` are the form's own.
+  - `funds` and `managers` are never added. Each is `{reports, reports_against, reports_against_mgmt, for, against, abstain, withhold, other, with_mgmt, against_mgmt}` (`null` for a matter that kind did not vote; the three report counts are `null` in `groups`). Figures are shares; `with_mgmt` and `against_mgmt` count only filings whose recommendation column is usable. `reports_against_mgmt` counts the reports with more shares against management than with it. `other` covers choices like "1 YEAR" on a say-on-pay frequency.
+- An unknown company gives no meetings, not an error. Only companies matched to the SEC's list are found, so a company filers name another way is missed.
+- **Errors:** `400` for a bad or extra parameter.
+
+### `GET /v1/votes/matter`
+
+- **Auth:** Required. Not cached. Added 2026-12-22 (additive).
+- **Purpose:** Who voted how on one matter.
+- **Query parameters:** `id` (required, a `matter_id`); `side` (`all`, default, or `against_management`).
+- **Response (`200`):** `{matter_id, cik, name, meeting_date, wording, note, voters_total, voters}`. `voters`: at most 100, the most shares first: `{filer_cik, filer_name, kind, series_id, series_name, for, against, abstain, withhold, other, against_mgmt, with_mgmt, mgmt_unknown, known_on, url}`. `kind` is `fund` or `manager`; `series_id` and `series_name` are null for a manager. `mgmt_unknown` says the filing's recommendation column is not usable. `known_on` is the US Eastern date the filing became public and `url` its index on sec.gov.
+- **Errors:** `400` for a bad parameter; `404` for an unknown matter.
+
+### `GET /v1/votes/fund`
+
+- **Auth:** Required. Cached 10 minutes. Added 2026-12-22 (additive).
+- **Purpose:** How one fund series or one manager voted in a season.
+- **Query parameters:** exactly one of `series` (an N-PORT series id, `S` and nine digits) or `cik` (the filer, as a 13F manager's CIK); `season` (the year of the report period, default the latest loaded), `company` (a company CIK: every matter there), `offset` (meetings to skip, `0`-`100000`).
+- **Response (`200`):** `{votes}`, `null` when nothing is loaded for this filer. Otherwise `{filer_cik, filer_name, kind, series_id, series_name, note, seasons, season, meetings_total, matters_total, against_mgmt_total, meetings, against_mgmt, company, filings}`. The totals count meetings and matters of matched companies; `against_mgmt_total` counts matters where most of the shares in at least one report (a fund's, or the manager's) went against management; some funds split their votes, so a smaller part against does not count. `meetings`: 25 from `offset`, newest first: `{cik, name, ticker, date, matters, against_mgmt_matters}`. `against_mgmt`: at most 100 of those matters, newest meeting first; `company`: every matter at `company` (at most 500). Both hold `{matter_id, cik, name, date, wording, for, against, abstain, withhold, other, against_mgmt, with_mgmt}`. `filings`: the reports counted `{url, filed_on, amendment, mgmt_unknown}`; a report a later restatement replaced is not listed.
+- **Errors:** `400` for a bad or extra parameter.
+
 ### `GET /v1/filing`
 
 - **Auth:** Required. Not cached. Added 2026-12-11 (additive).
@@ -197,6 +269,23 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `rows` are the ledger rows (`AsOfRow`, as in `GET /v1/company/as-of`: `{id, accession, row, owner_cik, owner_name, derivative, transaction_date, code, shares, price, acquired_disposed, shares_after, direct_indirect, form_type, known_at, receipt}`); `LinkedRow` is `{row: AsOfRow, changed: string[]}`: the row this one supersedes, or the row that supersedes it, with the fields that differ. `held_rows` are an amendment's rows as filed when the ledger did not apply it. `AmendmentRef`: `{amendment: Receipt, form_type, original_accession, replaces_accession, outcome, reason}` with `outcome` `loaded`, `held_back` or `ambiguous`.
   - `events`: up to 50 events whose receipts cite this filing, newest first.
 - **Errors:** `404` when the filing is in neither the ledger nor the 13F tables.
+
+### `GET /v1/company/context`
+
+- **Auth:** Required. Not cached. Added 2026-12-20 (additive).
+- **Purpose:** What surrounds a company, from data already in the database: its industry and peers, the size of its balance sheet and income as filed, delisting or bankruptcy filings, its 8-K items of the last three years, and company-level lists of proxy fights, Form 144 notices and Rule 10b5-1 plans. Facts as filed, each with a receipt; never why. An unknown company gives empty lists, not an error.
+- **Query parameters:** `cik` (required, positive integer; `400` otherwise).
+- **Response (`200`):** `{cik, industry, peers, former_names, financials, status, badge, eight_k, contests, form144, plans}`.
+  - `industry`: `{sic, description, division, division_name}` or null. `sic` is the SEC's four-digit industry code, `description` its title, `division` the letter of the SIC division (`A` to `J`) and `division_name` its name. Null when the SEC lists no code.
+  - `peers`: `{basis, period, total, items: {cik, name, ticker, managers, shares}[]}`. `items` are up to 12 other companies with the same SIC code. `basis` is `managers` (ranked by how many 13F managers hold them as shares, no options, in the latest complete 13F quarter `period`), `shares` (ranked by the latest share count on file) or `none`. `managers` is null for a peer no manager is known to hold. `total` counts all companies with the code. Same code is a rough match, not a judgement of what competes.
+  - `former_names`: `{name, from, to}[]`, as in `GET /v1/company`.
+  - `financials`: `{metrics, annual, shares_outstanding}`. `metrics` has one entry per key (`revenue`, `net_income`, `total_assets`, `total_liabilities`, `cash`, `equity`) with `label`, `latest` and `annual`, each null or `{concept, kind, period_start, period_end, filed, value, receipt}`. Values are US dollars as first filed (companyfacts, earliest `filed` per period; a later restatement is not used). `kind` is `year` (a full fiscal year), `quarter` (about three months) or `balance` (a balance-sheet date). `latest` is the most recent period; `annual` the latest full fiscal year (income) or fiscal-year-end balance. `concept` is the us-gaap tag used. For one period the first tag in this order that the company filed is used: revenue `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `RevenueFromContractWithCustomerIncludingAssessedTax`, `SalesRevenueNet`, `SalesRevenueGoodsNet`; net income `NetIncomeLoss`, `ProfitLoss`; cash `CashAndCashEquivalentsAtCarryingValue`, then the line with restricted cash; equity `StockholdersEquity`, then the line with noncontrolling interest. Only US-dollar facts are loaded. A figure the company did not file under these tags is null, never estimated or derived (revenue stays null for a company until `oe companyfacts-financials` has been run again, because the revenue tags were added to the loader on 2026-12-20). `annual` is up to five fiscal years, oldest first: `{period_end, revenue, revenue_concept, net_income, net_income_concept}`. `shares_outstanding` is the newest count in `issuer_shares`: `{shares, period, as_of, concept, receipt}`. The receipt of a financial figure names the filing by its accession number; the filing's form (10-K or 10-Q) is not stored.
+  - `status`: up to 30 rows, newest first, `{kind, label, known_on, form, item, receipt}`. `kind` is `bankruptcy` (8-K Item 1.03), `listing_notice` (8-K Item 3.01), `delisting` (Form 25 or 25-NSE) or `deregistration` (Form 15). A Form 25 or Item 3.01 can concern one class of securities (a warrant, a note), not the common stock; `label` says what was filed.
+  - `badge`: null, or `{kind, label, known_on, receipt}` for the one status worth a badge in the page header: the newest bankruptcy report (Item 1.03), else the newest Form 25 or Form 15 that is at least 90 days old and after which the company filed no 8-K more than 30 days later (a company that keeps filing 8-Ks is still reporting, as with a Form 25 for one class of notes; a newer form is too recent to tell). Listing notices never get a badge.
+  - `eight_k`: `{total, filings}`. `filings` are up to 200 8-K and 8-K/A filings of the last three years, newest first: `{form, known_on, items: {item, name}[], receipt}`. `name` is a plain-words name of the item number; `total` counts all of them.
+  - `contests`: `{total, filings}`. Up to 20 proxy-contest filings about the company, newest first: `{form, known_on, filers, receipt}`; `filers` are the names of the filing persons.
+  - `form144`: `{total, notices}`. Up to 20 Form 144 notices of planned sales, newest first: `{notice_date, filed_on, seller, investor_id, relationships, classes: {class_title, units, market_value}[], receipt}`. `investor_id` is the registry id of the seller when the seller is linked.
+  - `plans`: `{total, rows}`. Up to 20 trading arrangements named in 10-Q and 10-K reports (Item 408), newest first: `{filed_on, report_type, period_end, person, title, investor_id, adopted, terminated, rule_10b5_1, adoption_date, termination_date, receipt}`. `person` is null when only the company is named.
 
 ### `GET /v1/companies`
 
@@ -294,6 +383,53 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `{"changes": {cik, quarters: {period, holders, shares, outstanding, prev_period, new_holders, closed_holders, increased, decreased, bought_shares, sold_shares, top_buyers: {cik, name, before, after, family_size}[], top_sellers: {cik, name, before, after, family_size}[]}[]}}` (`family_size` is 1 unless `families=1` added several managers together; `holders` and the counts then count families)
   - Or `{"changes": null}` if none.
 
+### `GET /v1/holdings/managers`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Query parameters:** all optional. `q` (at most 100 chars; every word must be part of the manager's name), `sort` (`value` default, `positions`, `name`), `limit` (1 to 100, default 50), `offset`.
+- **Response (`200`):** `{period, total, managers: {cik, name, period, positions, value_usd, quarters}[]}`.
+  - `period` is the latest quarter most managers have reported (null when no 13F data is loaded). Without `q` the list holds the managers that reported stock in that quarter; with `q` every manager that matches, each at its own latest quarter (the row's `period`).
+  - `positions` and `value_usd` count stock only: no options, no bonds, no share counts marked as wrong. `quarters` is how many quarters are loaded for the manager. Read from `f13_manager_quarter` (migration 0047; `oe f13-moves` fills it).
+
+### `GET /v1/holdings/compare`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Query parameters:** `cik` (required, manager CIK); optional `from`, `to` (quarter ends `YYYY-MM-DD`; default the manager's latest loaded quarter and the calendar quarter before it), `kind` (comma-separated `new`, `added`, `trimmed`, `closed`, `unchanged`, `not_comparable`), `q` (part of the company's name), `sort` (`size` default: the largest estimated trade either way; `traded`, `value_from`, `value_to`, `value_change`, `share_change`, `company`), `order` (`asc` or `desc`; default `asc` for `company`, else `desc`), `limit` (1 to 500, default 50), `offset`.
+- **Response (`200`):**
+  - `{"compare": {cik, name, from, to, problem, missing, quarters: {period, positions, value_usd}[], splits_unchecked, other_lines, counts: {new, added, trimmed, closed, unchanged, not_comparable}, unlinked: {positions, value_to_usd}, total, rows: {issuer_cik, issuer_name, ticker, class_title, class_before, change, shares_from, shares_to, value_from_usd, value_to_usd, value_change_usd, share_change_pct, split_factor, traded_estimate_usd, matched_by_name}[]}}`
+  - Or `{"compare": null}` when no holdings of the manager are loaded.
+  - `problem` is null when the two quarters were compared; otherwise `rows` is empty and it says why: `one_quarter` (only one quarter loaded), `no_earlier_report`, `no_later_report` (no holdings report for that quarter), `gap` (a quarter in between has none; `missing` lists them), `wrong_order` (`from` is not before `to`). Quarters are never compared across a gap.
+  - Stock only; `other_lines` counts the option and bond lines of both quarters left out. `counts` and `unlinked` describe the whole comparison, `total` the rows matching `kind` and `q`.
+  - A position is one security (company and class). The same company's security written differently in the two quarters (`COM`, `COM SHS`) is one position when the class letter and kind agree; `class_before` then holds the earlier text. Securities no company could be linked to have `issuer_cik` null and are matched by name. Where every line of a name is linked to one company in one quarter and none in the other, the unlinked ones are taken as that company (`matched_by_name` true).
+  - `change`: `added` or `trimmed` when the shares moved by more than 0.5%. `not_comparable`: a share count of one of the quarters cannot be right, so nothing is read from the pair.
+  - `split_factor`: a share split read between the two quarters from all managers' holdings (new shares per old share; at least five managers, a ratio such as 2, 3, 4 or 10 with the value per share moving the other way). `shares_from` stays as filed; `change` and `share_change_pct` are measured after it. Smaller splits and stock dividends are not detected. `splits_unchecked` lists quarters in the range that could not be checked.
+  - `value_change_usd` includes price moves. `traded_estimate_usd` is the change in shares at the later quarter's price (a closed position at the earlier value): an estimate.
+
+### `GET /v1/holdings/compare.csv`
+
+- **Auth:** Required. Not cached. Added 2026-12-22 (additive).
+- **Query parameters:** as `GET /v1/holdings/compare`, without `limit` and `offset` (every matching row).
+- **Response (`200`):** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="fund-compare.csv"`; cells are quoted and guarded as in `insider-trades.csv`.
+  - Columns: `manager,manager_cik,from_quarter,to_quarter,company,ticker,issuer_cik,class,class_before,change,shares_from,shares_to,share_change_pct,split_factor,value_from_usd,value_to_usd,value_change_usd,traded_estimate_usd,matched_by_name`.
+- **Errors:** `404` when the two quarters cannot be compared.
+
+### `GET /v1/holdings/moves`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Purpose:** across all managers, the companies with the most new, added, trimmed or closed positions in a quarter.
+- **Query parameters:** all optional. `period` (a compared quarter end; default the latest), `kind` (`new` default, `added`, `trimmed`, `closed`), `by` (`managers` default: most managers; `value`: most value), `min_managers` (only companies at least this many counted managers held in either quarter), `min_value` (only moves of this kind worth at least this many dollars), `limit` (1 to 200, default 50), `offset`.
+- **Response (`200`):** `{quarter: {period, prev_period, managers_both, managers_only_now, managers_only_prev, companies, unlinked_positions, unlinked_value_usd, linked_value_usd, suspect_left_out, splits, matched_by_name} | null, periods, total, rows: {issuer_cik, issuer_name, ticker, holders_prev, holders_now, new_managers, added_managers, trimmed_managers, closed_managers, new_value_usd, added_value_usd, trimmed_value_usd, closed_value_usd, value_usd, largest: {cik, name} | null, split_adjusted}[]}`
+  - Only managers that reported holdings in both quarters are counted (`managers_both`; the two "only" figures were left out), and only quarters where both are complete (at least half as many managers as the best-covered quarter). `quarter` is null when nothing is compared yet (`oe f13-moves`) or `period` is not a compared quarter.
+  - Positions are per company, share classes added together; new means none of the company before, closed none after. Added and trimmed compare the two quarters at the same price per share (more than 0.5% either way), after any split read. A manager and company with a share count marked as wrong in either quarter is left out (`suspect_left_out`). A name that at least 4 in 5 lines of one quarter link to one company, while at least 4 in 5 of the other quarter's carry no link, is that company in both (`matched_by_name` counts those positions). Securities linked to no company are not in the lists (`unlinked_positions`, `unlinked_value_usd` of the later quarter).
+  - `new_value_usd` is the value of the new positions, `added_value_usd` and `trimmed_value_usd` the shares added or removed at this quarter's price, `closed_value_usd` the value at the earlier quarter. `largest` is the manager with the largest move of the listed `kind`.
+
+### `GET /v1/holdings/moves/positions`
+
+- **Auth:** Required. **Cached:** 10 minutes per query. Added 2026-12-22 (additive).
+- **Purpose:** the largest single new positions or additions (one manager, one company) of a quarter.
+- **Query parameters:** all optional. `period`, `kind` (`new` default, or `added`), `min_value`, `limit` (1 to 200, default 50), `offset`.
+- **Response (`200`):** `{quarter, periods, total, rows: {cik, manager, issuer_cik, issuer_name, ticker, value_prev_usd, value_now_usd, amount_usd, split_adjusted}[]}` (`quarter` as in `/v1/holdings/moves`: `{period, prev_period, managers_both, managers_only_now, managers_only_prev, companies, unlinked_positions, unlinked_value_usd, linked_value_usd, suspect_left_out, splits, matched_by_name}`, and `periods` the compared quarters). At most the 500 largest of each kind per quarter are kept, and only companies at least five managers reported, since a value filed in the wrong unit cannot be noticed otherwise.
+
 ### `GET /v1/holders`
 
 - **Auth:** Required. **Cached:** 10 minutes per `(cik, limit)`.
@@ -301,6 +437,31 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Response (`200`):**
   - `{"holders": {cik, period, outstanding: {shares, as_of}|null, total_lines, managers_13f, stakes_listed, stakes_exited, insiders_listed, rows: {name, ciks, linked_by, roles, shares, sources: {kind, as_of, filed_on, shares, percent, detail, receipt}[]}[]}}`
   - Or `{"holders": null}` if none.
+
+### `GET /v1/network`
+
+- **Auth:** Required. Added 2026-12-20 (additive). **Cached:** 10 minutes per `(centre, depth, all_time)`.
+- **Query parameters:** exactly one of `id` (1 to 200 chars: investor ID or identity key) or `cik` (positive integer company CIK; `400` otherwise); optional `depth` (`1` default, or `2`) and `all_time` (`0` default, or `1`: lifts the 3-year window on roles, 13D/G stakes, House trades and the 5-year window on Form D, and lists exited 13D/G stakes).
+- **Response (`200`):**
+  - `{"network": {center, depth, all_time, as_of, period_13f, truncated, node_limit_hit, nodes: {id, kind, label, ticker, cik, summary, depth, more}[], edges: {from, to, kind, label, why, on, since, accession, url, weight}[]}}`
+  - `nodes[].id` is `inv:...` (an investor) or `co:<cik>` (a company); `kind` is `person`, `fund`, `company` or `official`; `depth` is 0 (the centre), 1 or 2; `more` is the number of neighbours found but not shown (null for nodes that were not expanded); `truncated` is their sum; `node_limit_hit` is true if the 120-node limit stopped the second hop.
+  - `edges[].kind` is `director`, `officer`, `ten_percent`, `other_insider` (the latest Form 3/4/5 of the person at the company), `holds_13f` (latest complete quarter, common stock), `holds_13dg` (latest Schedule 13D/G of each reporting person), `form_d_related`, `congress_trade` (House periodic transaction reports) or `relationship:<kind>` (`joint_filer`, `group_member`, `co_reporter`, `reports_for`: from the registry). `why` says in words why the edge exists; `on`, `since`, `accession` and `url` (sec.gov, or the House Clerk's PDF) are the evidence; `weight` is 0 to 1, for drawing.
+  - Or `{"network": null}` if the centre is unknown.
+
+### `GET /v1/network/interlocks`
+
+- **Auth:** Required. Added 2026-12-20 (additive). **Cached:** 10 minutes.
+- **Query parameters:** `cik` (required, positive integer company CIK).
+- **Response (`200`):**
+  - `{"interlocks": {cik, name, ticker, as_of, board_people, companies: {cik, name, ticker, people: {investor_id, name, role_here, role_there, here_on, there_on, here_accession, here_url, there_accession, there_url}[]}[]}}`: the other companies where the same person (a registry investor of kind person) was reported as director or officer on the latest Form 3/4/5 filed in the last 18 months; `board_people` counts such people at this company. Most shared people first.
+  - Or `{"interlocks": null}` if the company is unknown.
+
+### `GET /v1/network/leaders`
+
+- **Auth:** Required. Added 2026-12-20 (additive). **Cached:** 10 minutes.
+- **Query parameters:** optional `limit` (`1..=100`, default `25`).
+- **Response (`200`):**
+  - `{"leaders": {as_of, multi_board_people, people: {investor_id, name, companies_total, companies: {cik, name, ticker, role, on}[]}[], companies: {cik, name, ticker, connected, shared_people}[]}}`: people reported as director or officer at two or more companies (companies whose names say fund, trust, portfolio, income, muni, bond or ETF are left out), most companies first (`companies` lists at most 8, newest first), and the companies sharing people with the most other companies (`connected`).
 
 ### `GET /v1/funds/company`
 
@@ -346,6 +507,12 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `form144_total` (integer), `form144`: `{accession, url, company_cik, company, ticker, notice_date, filed_on, class_title, units, market_value, classes, plan_adoption_dates, relationships}[]`. `class_title`, `units` and `market_value` are the notice's first class; `classes` is every class it names, in order: `{class_title, units, market_value}[]` (a notice can name common and preferred stock, or two series).
   - `plans_total` (integer), `plans`: `{accession, url, company_cik, company, ticker, report_type, period_end, filed_on, title, adopted, terminated, rule_10b5_1, adoption_date, termination_date, securities_amount, duration_days}[]`.
 
+### `GET /v1/investor/form-d`
+
+- **Auth:** Required. Added 2026-12-20 (additive).
+- **Query parameters:** `id` (required, 1 to 200 chars: investor ID or identity key).
+- **Response (`200`):** `{total, roles: FormDRole[]}`: the private offerings that name the investor as related person, one row per offering (its latest statement that names them), newest first, at most 50. `FormDRole`: `{accession, url, issuer_cik, issuer_name, file_number, filed_on, name_as_filed, relationships, clarification, total_offering, total_offering_indefinite, amount_sold, first_sale_on}`. Found only through links the registry made on an exact name at an issuer that also files Forms 3/4/5.
+
 ### `GET /v1/review`
 
 - **Auth:** Required. Read-only (decisions are written by hand in `registry/corrections.tsv`).
@@ -364,17 +531,51 @@ Used by the browser extension's "find on this page". Names and tickers found on 
   - `cik`: integer issuer CIK.
   - `side`: `buy` or `sale` (`400` otherwise).
   - `since`: `YYYY-MM-DD` (`400` if invalid).
+  - `owner`: whose account the trade is in: `self`, `spouse`, `joint` or `child` (`400` otherwise).
+  - `committee`: a committee or subcommittee id such as `HSAG` (ASCII alphanumeric, max 10 chars; `400` otherwise). Selects members who sit on it at the date of the stored committee snapshot (`/v1/officials/committees` → `as_of`), not when they traded.
   - `limit`: integer clamped to `1..=500` (default `50`).
   - `offset`: integer clamped to `0..=1000000` (default `0`).
 - **Response (`200`):** `{total, limit, offset, trades: {bioguide, member, doc_id, line_no, filed_on, report_url, owner, asset, ticker, asset_type, tx_type, tx_date, amount, amount_min, amount_max, description, issuer_cik}[], use_limits}`.
 
 ### `GET /v1/officials/active`
 
-- **Auth:** Required. **Cached:** 10 minutes per `(since, limit)`.
+- **Auth:** Required. **Cached:** 10 minutes per `(since, limit, owner, committee)`.
 - **Query parameters (optional):**
   - `since`: `YYYY-MM-DD` (`400` if invalid).
+  - `owner`, `committee`: as in `/v1/officials/trades`; the counts and totals then cover only that kind of account or those members.
   - `limit`: integer clamped to `1..=200` (default `25`).
 - **Response (`200`):** `{"members": {bioguide, name, trades, buys, sales, low_total, high_total, first_trade, last_trade, top_tickers}[]}`.
+
+### `GET /v1/officials/rankings`
+
+Companies ranked by the trades House members reported, with a sector summary. Read from the reports at query time (no stored ranking). Facts only: it says what was reported, never why anyone traded, and a committee filter does not link a trade to a committee's work.
+
+- **Auth:** Required. **Cached:** 10 minutes per full set of parameters.
+- **Query parameters (all optional):**
+  - `side`: `buy` (default) or `sale`; the side the companies are ranked on (`400` otherwise). Exchanges are neither.
+  - `order`: `members` (default; distinct members on that side, then trades), `trades`, or `value` (sum of the ranges' lower ends, the only certain amount) (`400` otherwise). Ties break by trades, lower-end total, then company key, so the order is deterministic.
+  - `since`, `until`: `YYYY-MM-DD` dates of the trade, inclusive (`400` if invalid or `since` is after `until`).
+  - `owner`: `self`, `spouse`, `joint` or `child` (`400` otherwise).
+  - `committee`: a committee or subcommittee id (ASCII alphanumeric, max 10 chars; `400` otherwise). Members seated on it at `committee_as_of`, the latest stored snapshot (the only one), not when they traded.
+  - `sector`: one SIC division letter `A`..`J`, or `?` for companies with no industry code (`400` otherwise). It narrows `companies` only; `sectors` keeps every sector so they can be compared.
+  - `limit`: integer `1..=100` (default `25`; `400` otherwise).
+- **Response (`200`):**
+  - `side`, `order`, `since`, `until`, `owner`, `committee`, `sector`, `limit`: the filters as applied (`null` when unset).
+  - `counted`: trades that entered the ranking. `repeats_merged`: identical report lines (same member, account, asset, type, date and amount) that another report listed again and that were counted once; the largest count in any single report is kept, so identical lines within one report stay separate trades.
+  - `left_out`: `{no_company, after_report, exchanges, not_linked}`, rows that did not enter: no ticker and no CIK (bonds, funds), dated after the report that lists them, exchanges, and reports not linked to a member.
+  - `total_buys`, `total_sales`: trades of all companies (before `sector` and `limit`); they equal the sums over `sectors`.
+  - `companies_total`: companies with a trade on the ranked side (after `sector`, before `limit`).
+  - `companies`: `{issuer_cik, ticker, tickers, name, sector, sector_name, sic_description, buys, buyers, buy_low, buy_high, buy_open, sales, sellers, sale_low, sale_high, sale_open, latest, top_buyers, top_sellers}[]`. The company is the stored CIK (replaced by the SEC ticker list's single company for the ticker when the asset text begins with that company's name: `GOOG` was stored under Google Inc., now Alphabet), else the list's company when its name appears in the asset text, else the ticker alone (`issuer_cik` is `null`). `buyers` and `sellers` count distinct members. `*_low` and `*_high` add up the ranges' ends; `*_open` is `true` when a top band without an upper end (or a missing amount) is in the total, so `*_high` is "at least". `tickers` lists every ticker reported for the company, most trades first (`ticker` is the first). `latest` is the newest trade date. `top_buyers`, `top_sellers`: `{bioguide, name, trades}[]`, up to three, most trades first.
+  - `sectors`: `{sector, name, companies, buys, buyers, buy_low, buy_high, buy_open, sales, sellers, sale_low, sale_high, sale_open}[]`, including `?` ("No industry code on file").
+  - `committee_as_of`: date of the committee snapshot (or `null`). `committee_note`, `note`, `use_limits`: texts to show with the numbers (trades are reported up to 45 days late, in ranges).
+
+### `GET /v1/officials/committees`
+
+- **Auth:** Required. **Cached:** 10 minutes per `bioguide`.
+- **Query parameters (optional):**
+  - `bioguide`: ASCII alphanumeric, max 10 chars (`400` if invalid). Without it the House and joint committees to filter by are listed; with it, that member's committees.
+- **Response (`200`), without `bioguide`:** `{as_of, committees: {id, name, chamber, members, traded}[], note, use_limits}`. `members` counts members seated on the committee or one of its subcommittees at `as_of` (the latest stored snapshot); `traded` those with at least one read stock trade.
+- **Response (`200`), with `bioguide`:** `{bioguide, as_of, committees: {id, name, chamber, title, rank, side, subcommittees: {id, name, chamber, title, rank, side}[]}[], note, use_limits}`. `title` is `Chair`, `Ranking Member` and so on when the data gives one; `side` is `majority` or `minority`. A committee is as of `as_of`, not necessarily when the member traded.
 
 ### `GET /v1/studies`
 

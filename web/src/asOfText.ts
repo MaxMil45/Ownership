@@ -101,7 +101,7 @@ export function ownerText(owner_name: string | null, owner_cik: number): string 
 /** The answer in one or two sentences. */
 export function summary(v: AsOfResponse): string {
   const n = (k: number, one: string, many: string) => `${k.toLocaleString("en-US")} ${k === 1 ? one : many}`;
-  const then = `At the end of ${v.as_of} (US Eastern) the public could see ${n(v.then_total, "insider filing row", "insider filing rows")} for trades dated in the year before.`;
+  const then = `By the end of ${v.as_of} (US Eastern), the loaded filings show ${n(v.then_total, "insider filing row", "insider filing rows")} public in the one-year window.`;
   const parts: string[] = [];
   if (v.late_total > 0) parts.push(`${n(v.late_total, "row", "rows")} dated on or before that day ${v.late_total === 1 ? "was" : "were"} filed after it`);
   if (v.corrections_total > 0)
@@ -112,6 +112,7 @@ export function summary(v: AsOfResponse): string {
     parts.push(`${n(v.holdings_total, "insider holding", "insider holdings")} on that day read differently today`);
   if (v.held_back_total > 0)
     parts.push(`${n(v.held_back_total, "amendment was", "amendments were")} filed later but not applied`);
-  if (parts.length === 0) return `${then} Nothing filed since changes that picture.`;
-  return `${then} Since then: ${parts.join("; ")}.`;
+  if (parts.length === 0)
+    return `${then} ${v.then_total ? "No later changes found in the loaded filings." : "Check the dates covered by your download."}`;
+  return `${then} ${parts.join(". ")}.`;
 }

@@ -231,6 +231,21 @@ fn specs() -> Vec<Spec> {
             ),
         },
         Spec {
+            key: "npx",
+            label: "Proxy voting records (Form N-PX)",
+            expect_days: 45,
+            lag: "Filed by 31 August for the meetings of the twelve months to 30 June; \
+                  few arrive at other times.",
+            coverage: "Structured filings from the 2024 season loaded with oe npx; only \
+                       votes on companies matched to the SEC's list. Managers report \
+                       say-on-pay votes only.",
+            sql: format!(
+                "SELECT count(*), min(filed_on)::text, max(filed_on)::text, {}, \
+                 'latest season ' || extract(year FROM max(period))::text FROM npx_filing",
+                utc("max(loaded_at)")
+            ),
+        },
+        Spec {
             key: "house",
             label: "House members' trade reports",
             expect_days: 21,
@@ -242,6 +257,35 @@ fn specs() -> Vec<Spec> {
                  (SELECT count(*) FROM house_report_read)::text || ' reports read' \
                  FROM house_report WHERE filing_type = 'P'",
                 utc("max(first_seen_at)")
+            ),
+        },
+        Spec {
+            key: "lobbying",
+            label: "Lobbying reports (LDA)",
+            expect_days: 100,
+            lag: "Due 20 days after each quarter ends; amendments arrive later.",
+            coverage: "Only the years and quarters swept with oe lda-reports, then what \
+                       was posted since; clients are matched by exact name.",
+            sql: format!(
+                "SELECT count(*), min(known_on)::text, max(known_on)::text, {}, \
+                 (SELECT count(*) FROM (SELECT DISTINCT year, period FROM lda_sweep \
+                  WHERE complete AND period IS NOT NULL) p)::text || ' quarter(s) read in full' \
+                 FROM lda_report",
+                utc("max(loaded_at)")
+            ),
+        },
+        Spec {
+            key: "contracts",
+            label: "Federal contracts (USAspending)",
+            expect_days: 45,
+            lag: "Refetched at most once every 30 days; defense data is published about \
+                  90 days late.",
+            coverage: "Companies whose name matches a parent or stand-alone recipient; \
+                       totals as the service revises them.",
+            sql: format!(
+                "SELECT count(*), min(fetched_on)::text, max(fetched_on)::text, \
+                 (SELECT {} FROM contract_run WHERE complete), NULL::text FROM contract_recipient",
+                utc("max(finished_at)")
             ),
         },
         Spec {

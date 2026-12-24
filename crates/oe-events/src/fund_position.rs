@@ -1,17 +1,17 @@
 //! Form 13F fund-position events:
-//! * `fund.new_position@1` — a manager opens a material equity position.
-//! * `fund.exit@1` — a manager no longer reports a material equity position.
-//! * `fund.big_change@1` — a manager adds at least 50% or cuts at least 50%
+//! * `fund.new_position@2` — a manager opens a material equity position.
+//! * `fund.exit@2` — a manager no longer reports a material equity position.
+//! * `fund.big_change@2` — a manager adds at least 50% or cuts at least 50%
 //!   of an existing equity position (split-adjusted).
 //!
 //! Pure, standard-library only (ADR 0001). See the versioned specs in
-//! `events/specs/fund.*.v1.md`.
+//! `events/specs/fund.*.v2.md`.
 
 use oe_core::{Cik, Date, MAX_PLAUSIBLE_PRICE};
 
-pub const FUND_NEW_POSITION_RULE_ID: &str = "fund.new_position@1";
-pub const FUND_EXIT_RULE_ID: &str = "fund.exit@1";
-pub const FUND_BIG_CHANGE_RULE_ID: &str = "fund.big_change@1";
+pub const FUND_NEW_POSITION_RULE_ID: &str = "fund.new_position@2";
+pub const FUND_EXIT_RULE_ID: &str = "fund.exit@2";
+pub const FUND_BIG_CHANGE_RULE_ID: &str = "fund.big_change@2";
 
 /// Default minimum dollar size of a new position, an exited position, or
 /// the estimated dollar change of an add/cut.
@@ -24,9 +24,9 @@ pub const DEFAULT_MIN_PORTFOLIO_PCT: f64 = 1.0;
 /// Default minimum share of the company's shares outstanding (percent),
 /// applied only to single-class issuers so multi-class sums are not inflated.
 pub const DEFAULT_MIN_COMPANY_PCT: f64 = 2.0;
-/// Minimum split-adjusted share increase for `fund.big_change@1` (percent).
+/// Minimum split-adjusted share increase for `fund.big_change@2` (percent).
 pub const DEFAULT_MIN_ADD_PCT: f64 = 50.0;
-/// Minimum split-adjusted share cut for `fund.big_change@1` (percent).
+/// Minimum split-adjusted share cut for `fund.big_change@2` (percent).
 pub const DEFAULT_MIN_CUT_PCT: f64 = 50.0;
 
 /// Single-company position above $1 trillion is not plausible as filed.
@@ -49,8 +49,26 @@ pub const FILER_RESTRUCTURE_RATIO: f64 = 0.50;
 /// opening a 2nd or 5th stock is not suppressed.
 pub const MIN_POSITIONS_FOR_COUNT_CHECK: u32 = 10;
 
-/// Thresholds for the three `fund.*@1` rules. Changing a default is a new
-/// rule version (`@2`).
+/// A manager's stock portfolio more than this many times larger or smaller than
+/// the quarter before is a unit or reporting fault, not trading (G2).
+pub const MAX_PORTFOLIO_JUMP: f64 = 5.0;
+/// How far a position's value per share may be from the median of the managers
+/// holding the same thing that quarter: a quarter end has one closing price (G1).
+pub const PRICE_TOLERANCE: f64 = 1.25;
+/// Share change and value change that differ by less than this say the same.
+const SAME_CHANGE: f64 = 0.10;
+
+/// Whether a filed value per share fits the median of the other managers.
+pub fn price_agrees(value_per_share: f64, median: f64) -> bool {
+    if !(value_per_share.is_finite() && median.is_finite() && median > 0.0) {
+        return false;
+    }
+    let r = value_per_share / median;
+    (1.0 / PRICE_TOLERANCE..=PRICE_TOLERANCE).contains(&r)
+}
+
+/// Thresholds for the three `fund.*@2` rules. Changing a default is a new
+/// rule version (`@3`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FundPositionParams {
     pub min_value_usd: f64,
@@ -189,8 +207,11 @@ pub struct FundPositionEvent {
     /// Share of the company's shares outstanding (after for new/add/cut,
     /// before for exit).
     pub pct_of_company: Option<f64>,
-    /// Split-adjusted percent change in shares (for `fund.big_change@1` only).
+    /// Split-adjusted percent change in shares (for `fund.big_change@2` only).
     pub share_change_pct: Option<f64>,
+    /// The change is measured by value at the later quarter's prices, because
+    /// the position mixes share classes of different price (`fund.big_change`).
+    pub change_by_value: bool,
     pub split_adjusted: bool,
 }
 
@@ -210,6 +231,22 @@ fn plausible_pos(shares: f64, value: f64) -> bool {
         && value > 0.0
         && value <= MAX_PLAUSIBLE_POSITION_USD
         && (value / shares) <= MAX_PLAUSIBLE_PRICE
+}
+
+/// Reports that cannot be compared at all: one of them has no usable stock
+/// holdings (G3), or the whole portfolio is several times the other (G2).
+fn reports_not_comparable(c: &FundPositionChange) -> bool {
+    let (a, b) = (c.portfolio_before, c.portfolio_after);
+    if !(a.is_finite() && b.is_finite() && a > 0.0 && b > 0.0) {
+        return true;
+    }
+    let jump = b / a;
+    !(1.0 / MAX_PORTFOLIO_JUMP..=MAX_PORTFOLIO_JUMP).contains(&jump)
+}
+
+/// More shares than the company has (G6), for a company with one class.
+fn more_than_the_company(c: &FundPositionChange, shares: f64, outstanding: Option<f64>) -> bool {
+    !c.multi_class && outstanding.is_some_and(|o| o > 0.0 && shares > o)
 }
 
 fn filer_restructured(c: &FundPositionChange) -> bool {
@@ -286,13 +323,17 @@ fn collect_receipts(c: &FundPositionChange, include_prev: bool) -> (String, Vec<
     (primary, extra)
 }
 
-/// Evaluates one quarter-to-quarter change against `fund.new_position@1`,
-/// `fund.exit@1` and `fund.big_change@1`.
+/// Evaluates one quarter-to-quarter change against `fund.new_position@2`,
+/// `fund.exit@2` and `fund.big_change@2`.
 pub fn detect_fund_position(
     c: &FundPositionChange,
     params: &FundPositionParams,
 ) -> Option<FundPositionEvent> {
-    if !is_consecutive_quarter(c.prev_period, c.period) {
+    if !is_consecutive_quarter(c.prev_period, c.period)
+        || reports_not_comparable(c)
+        || more_than_the_company(c, c.shares_before, c.shares_outstanding_before)
+        || more_than_the_company(c, c.shares_after, c.shares_outstanding_after)
+    {
         return None;
     }
 
@@ -350,6 +391,7 @@ pub fn detect_fund_position(
             portfolio_pct,
             pct_of_company,
             share_change_pct: None,
+            change_by_value: false,
             split_adjusted: false,
         });
     }
@@ -408,6 +450,7 @@ pub fn detect_fund_position(
             portfolio_pct,
             pct_of_company,
             share_change_pct: None,
+            change_by_value: false,
             split_adjusted: false,
         });
     }
@@ -426,7 +469,34 @@ pub fn detect_fund_position(
         }
         let split = c.split_factor.filter(|f| f.is_finite() && *f > 0.0);
         let adj_before = c.shares_before * split.unwrap_or(1.0);
-        let ratio = c.shares_after / adj_before;
+        let share_ratio = c.shares_after / adj_before;
+        let price_after = c.value_after / c.shares_after;
+        let by_shares = (c.shares_after - adj_before).abs() * price_after;
+        // With a market price move to compare with, the change in value at
+        // constant prices must tell the same story as the change in shares.
+        // Where it does not (Class A sold, Class B kept), value is the one
+        // that can be added up across classes.
+        let (ratio, amount_usd, change_by_value) =
+            match c.market_price_ratio.filter(|m| m.is_finite() && *m > 0.0) {
+                Some(mpr) => {
+                    let held = c.value_before * mpr;
+                    let value_ratio = c.value_after / held;
+                    if (share_ratio / value_ratio - 1.0).abs() <= SAME_CHANGE {
+                        (share_ratio, by_shares, false)
+                    } else {
+                        (value_ratio, (c.value_after - held).abs(), true)
+                    }
+                }
+                None => {
+                    // Fewer than 5 common holders: skip if total value barely
+                    // moved despite a >=50% share jump/drop (classic unflagged split).
+                    if (0.75..=1.25).contains(&(c.value_after / c.value_before)) {
+                        return None;
+                    }
+                    let cap = c.value_before.max(c.value_after);
+                    (share_ratio, by_shares.min(cap), false)
+                }
+            };
         let add_floor = 1.0 + params.min_add_pct / 100.0;
         let cut_ceil = 1.0 - params.min_cut_pct / 100.0;
         let action = if ratio >= add_floor {
@@ -437,31 +507,6 @@ pub fn detect_fund_position(
             return None;
         };
 
-        // Guard against mixed-class conversions (e.g. BRK.A -> BRK.B) and
-        // unflagged stock splits: the position's value ratio, adjusted for
-        // the market's median price move for that stock, must move in the
-        // same direction as the share change.
-        let val_ratio = c.value_after / c.value_before;
-        match c.market_price_ratio.filter(|m| m.is_finite() && *m > 0.0) {
-            Some(mpr) => {
-                let real_val_ratio = val_ratio / mpr;
-                match action {
-                    FundAction::Added if real_val_ratio < 1.25 => return None,
-                    FundAction::Cut if real_val_ratio > 0.75 => return None,
-                    _ => {}
-                }
-            }
-            None => {
-                // Fewer than 5 common holders: skip if total value barely
-                // moved despite a >=50% share jump/drop (classic unflagged split).
-                if (0.75..=1.25).contains(&val_ratio) {
-                    return None;
-                }
-            }
-        }
-
-        let price_after = c.value_after / c.shares_after;
-        let amount_usd = (c.shares_after - adj_before).abs() * price_after;
         let (portfolio_pct, company_pct_gate, pct_of_company) = match action {
             FundAction::Added => {
                 let p = c
@@ -513,6 +558,7 @@ pub fn detect_fund_position(
             portfolio_pct,
             pct_of_company,
             share_change_pct: Some((ratio - 1.0) * 100.0),
+            change_by_value,
             split_adjusted: split.is_some(),
         });
     }
@@ -703,18 +749,13 @@ mod tests {
         split.shares_after = 10_000_000.0;
         split.value_after = 105_000_000.0;
         split.split_factor = Some(10.0);
-        split.market_price_ratio = Some(0.105);
+        split.market_price_ratio = Some(1.05); // split-adjusted: 0.105 a share x 10
         assert!(detect_fund_position(&split, &params).is_none());
 
         // 10-for-1 stock split WHERE manager ALSO cut 60% -> fires as -60% cut!
         let mut split_cut = split.clone();
         split_cut.shares_after = 4_000_000.0;
         split_cut.value_after = 42_000_000.0;
-        // market_price_ratio is per-share price ratio (0.105), wait: real_val_ratio
-        // compares value_after/value_before (0.42) against split-adjusted price move!
-        // Note: SQL passes split-adjusted market_price_ratio = median((v2/v1) / (s2/s1) * split)
-        // i.e. median total-value return per unchanged holder (1.05).
-        split_cut.market_price_ratio = Some(1.05);
         let ev = detect_fund_position(&split_cut, &params).unwrap();
         assert_eq!(ev.action, FundAction::Cut);
         assert!(ev.split_adjusted);
@@ -737,6 +778,65 @@ mod tests {
         thin_split.value_after = 104_000_000.0;
         thin_split.market_price_ratio = None;
         assert!(detect_fund_position(&thin_split, &params).is_none());
+    }
+
+    #[test]
+    fn faults_seen_in_the_first_version_give_no_event_or_the_right_amount() {
+        let params = FundPositionParams::default();
+        // Qube / Berkshire: B shares sold, A shares left ($224M -> $20.8M, price +17%).
+        let mut brk = base_change();
+        brk.shares_before = 387_927.0;
+        brk.value_before = 224_152_688.0;
+        brk.shares_after = 26.0;
+        brk.value_after = 20_759_482.0;
+        brk.shares_outstanding_before = None;
+        brk.shares_outstanding_after = None;
+        brk.market_price_ratio = Some(1.17);
+        let ev = detect_fund_position(&brk, &params).unwrap();
+        assert!(ev.change_by_value);
+        assert!(ev.amount_usd < 250e6, "not $310B: {}", ev.amount_usd);
+        assert!((ev.share_change_pct.unwrap() + 92.1).abs() < 0.1);
+
+        // A whole portfolio in the wrong unit, and one line that swamps the rest.
+        let mut add = base_change();
+        add.shares_before = 1_000_000.0;
+        add.value_before = 100_000_000.0;
+        add.shares_after = 2_000_000.0;
+        add.value_after = 210_000_000.0;
+        assert!(detect_fund_position(&add, &params).is_some());
+        let mut unit = add.clone();
+        unit.portfolio_after = unit.portfolio_before * 300.0;
+        assert!(detect_fund_position(&unit, &params).is_none());
+
+        // An empty report the quarter before: nothing is "new".
+        let mut empty = base_change();
+        empty.portfolio_before = 0.0;
+        empty.positions_before = 0;
+        assert!(detect_fund_position(&empty, &params).is_none());
+
+        // More shares than the company has.
+        let mut over = add.clone();
+        over.shares_outstanding_after = Some(1_500_000.0);
+        assert!(detect_fund_position(&over, &params).is_none());
+
+        // No common holders to compare with: never more than was ever reported.
+        let mut thin = base_change();
+        thin.market_price_ratio = None;
+        thin.shares_before = 1_000_000.0;
+        thin.value_before = 100_000_000.0;
+        thin.shares_after = 100.0;
+        thin.value_after = 60_000.0;
+        let ev = detect_fund_position(&thin, &params).unwrap();
+        assert_eq!(ev.amount_usd, 100_000_000.0);
+    }
+
+    #[test]
+    fn a_price_agrees_within_a_quarter_of_the_median() {
+        assert!(price_agrees(313.0, 313.0));
+        assert!(price_agrees(120.0, 100.0));
+        assert!(!price_agrees(1000.0, 660.0)); // J. Stern / Meta
+        assert!(!price_agrees(327.0, 101.0)); // JPMorgan under Kimberly-Clark's code
+        assert!(!price_agrees(1.0, 0.0));
     }
 
     #[test]

@@ -795,8 +795,9 @@ details.explain p {
   list-style: none;
   padding: 0;
   margin: 8px 0 0;
-  columns: 2 320px;
-  column-gap: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+  gap: 0 24px;
   max-height: 260px;
   overflow-y: auto;
 }
@@ -1192,11 +1193,11 @@ ul.srcs li.old {
 /* Review page */
 .review-item h3 { margin: 0 0 0.25rem; }
 .candidates { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
-.candidate { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #d0d7de); border-radius: 6px; flex-wrap: wrap; }
-.candidate.chosen-link { border-color: var(--accent, #1f6feb); }
-.candidate.chosen-split { border-style: dashed; }
-.candidate .actions { display: flex; gap: 0.5rem; }
-.candidate button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+.candidates .candidate { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #d0d7de); border-radius: 6px; flex-wrap: wrap; }
+.candidates .candidate.chosen-link { border-color: var(--accent, #1f6feb); }
+.candidates .candidate.chosen-split { border-style: dashed; }
+.candidates .candidate .actions { display: flex; gap: 0.5rem; }
+.candidates .candidate button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
 .decision { margin-top: 0.75rem; display: grid; gap: 0.5rem; }
 .decision label { display: grid; gap: 0.25rem; font-size: 12.5px; }
 .decision input { font: inherit; padding: 0.35rem 0.5rem; }
@@ -1978,6 +1979,7 @@ a.sec-link {
   gap: 10px;
   margin-bottom: 4px;
 }
+.company-title-row h1,
 .company-title-row h2,
 .company-title-row h3 {
   font-size: 21px;
@@ -2412,4 +2414,703 @@ a.sec-link {
 }
 .lab-tiles {
   margin-top: 12px;
+}
+
+/* Insider trades page */
+.sort-head {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.sort-head:hover {
+  color: var(--text-primary);
+}
+.role-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 8px 4px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.role-choices legend {
+  padding: 0 4px;
+}
+.filters label.check,
+.role-choices label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.filters label.check input {
+  padding: 0;
+}
+.saved-screens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 14px;
+  font-size: 12.5px;
+}
+.saved-screen {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px 1px 8px;
+  background: var(--wash);
+}
+.inline-form {
+  display: inline-flex;
+  gap: 6px;
+}
+table.insider-trades td .muted {
+  font-size: 12px;
+}
+
+/* Company context (industry chip, status badge, 8-K timeline) */
+.company-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.industry-chip { background: none; cursor: pointer; font: inherit; font-size: 11.5px; color: var(--s1-text); }
+.industry-chip:hover { text-decoration: underline; }
+.status-badge a { color: var(--sell-text); }
+.timeline-month h3 { margin: 12px 0 4px; font-size: 13px; }
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.timeline li { font-size: 13px; }
+
+/* Network page and board interlocks */
+.net-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.net-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.net-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.net-chip.on {
+  color: var(--text-primary);
+  background: var(--wash);
+  border-color: var(--axis);
+  font-weight: 500;
+}
+.net-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.net-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.net-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1020px) {
+  .net-stage {
+    grid-template-columns: 1fr;
+  }
+}
+.net-canvas-card {
+  padding: 12px 14px 10px;
+}
+.net-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.net-shape-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.net-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.net-zoom-controls {
+  display: inline-flex;
+  gap: 4px;
+}
+.net-zoom-btn {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.net-zoom-btn:hover {
+  background: var(--wash);
+}
+.net-svg-wrap {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--grid);
+  border-radius: 8px;
+  background: var(--page);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.net-svg-wrap:active {
+  cursor: grabbing;
+}
+.net-svg-wrap svg {
+  display: block;
+}
+.net-edge-group {
+  cursor: pointer;
+}
+.net-node {
+  cursor: pointer;
+  outline: none;
+}
+.net-shape {
+  stroke: var(--surface-1);
+  stroke-width: 1.8;
+}
+.net-node:hover .net-shape,
+.net-node:focus-visible .net-shape {
+  stroke: var(--text-primary);
+  stroke-width: 2.2;
+}
+.net-select-ring {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 3;
+}
+.net-label {
+  fill: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--page);
+  stroke-width: 3.5px;
+}
+.net-label-center {
+  font-size: 13px;
+  font-weight: 700;
+}
+.net-more-badge {
+  fill: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--page);
+  stroke-width: 3px;
+}
+.net-canvas-hint {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.net-inspector {
+  max-height: 700px;
+  overflow-y: auto;
+}
+.net-inspector-body h3 {
+  margin: 4px 0 6px;
+  font-size: 16px;
+}
+.net-ins-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.net-kind-company {
+  color: var(--s1-text);
+}
+.net-kind-person {
+  color: var(--s2-text);
+}
+.net-kind-fund {
+  color: var(--s3-text);
+}
+.net-kind-official {
+  color: var(--s4-text);
+}
+.net-ins-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 10px;
+  font-size: 13px;
+}
+.btn-link {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--text-primary);
+  color: var(--page);
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 12.5px;
+}
+.btn-link:hover {
+  opacity: 0.88;
+}
+.net-ins-more {
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.net-ins-subhead {
+  margin: 10px 0 6px;
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.net-edge-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.net-edge-item {
+  border-top: 1px solid var(--grid);
+  padding-top: 7px;
+  font-size: 12.5px;
+}
+.net-edge-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.net-edge-other {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.net-edge-why-btn {
+  margin-left: auto;
+  font-size: 11.5px;
+}
+.net-edge-meta {
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+.net-edge-ends {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.net-edge-why {
+  margin: 8px 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.net-edge-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.net-edge-facts dt {
+  color: var(--text-muted);
+}
+.net-edge-facts dd {
+  margin: 0;
+}
+.net-table-why {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.net-leader-cos {
+  font-size: 12.5px;
+}
+.interlock-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.interlock-people li {
+  font-size: 13px;
+}
+
+/* ---- Congress rankings ----------------------------------------------------- */
+.scroll-x {
+  overflow-x: auto;
+}
+.congress-filters .filters {
+  align-items: flex-start;
+}
+.filter-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.inline-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.rank-table td .ticker {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.rank-bar {
+  height: 8px;
+  background: var(--wash);
+  border-radius: 4px;
+  overflow: hidden;
+  min-width: 120px;
+}
+.rank-bar > div {
+  height: 100%;
+}
+.bar-buy {
+  background: var(--buy);
+}
+.bar-sell {
+  background: var(--sell);
+}
+.legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: baseline;
+}
+.buy-swatch {
+  background: var(--buy);
+}
+.sell-swatch {
+  background: var(--sell);
+}
+.sector-table tr.picked td {
+  background: var(--wash);
+}
+.seat-list,
+.seat-list ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+@media (max-width: 720px) {
+  .congress-filters .seg {
+    flex-wrap: wrap;
+  }
+  .rank-bar {
+    min-width: 70px;
+  }
+}
+.congress-filters select {
+  max-width: min(340px, 100%);
+}
+.congress-filters label {
+  min-width: 0;
+  max-width: 100%;
+}
+.congress-filters select {
+  width: 100%;
+}
+
+/* Washington: lobbying and federal contracts (ADR 0020). */
+.wash-bars {
+  max-width: 640px;
+  overflow-x: auto;
+}
+.wash-bars .qbar {
+  min-width: 14px;
+  max-width: 72px;
+}
+.wash-cols {
+  margin-top: 8px;
+}
+.wash-cols ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.wash-note {
+  font-size: 12px;
+  margin-top: 8px;
+}
+h4 {
+  font-size: 13px;
+  margin: 10px 0 4px;
+}
+
+/* Funds pages */
+.table-scroll {
+  overflow-x: auto;
+}
+ul.notes {
+  padding-left: 18px;
+  margin: 12px 0 0;
+}
+ul.notes li + li {
+  margin-top: 4px;
+}
+
+/* ---- clearer layout: header, sections, density (docs/plans/ui-clarity.md) ---- */
+.topbar {
+  gap: 0 10px;
+}
+.topbar .brand {
+  margin-right: 8px;
+}
+.topbar > .more-menu,
+.topbar .right,
+.topbar > .search-wrap {
+  margin-bottom: 8px;
+}
+.topbar .right {
+  padding-bottom: 0;
+}
+.topbar > .search-wrap {
+  flex: 1 1 220px;
+  max-width: 420px;
+}
+.topbar .search {
+  max-width: none;
+}
+.more-menu > summary {
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.topbar > .more-menu > .more-panel {
+  left: 0;
+  right: auto;
+  min-width: 280px;
+}
+.more-panel a {
+  display: flex;
+  flex-direction: column;
+}
+.more-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+details.terms > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+details.terms[open] > summary {
+  margin-bottom: 4px;
+}
+h1.card-title {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 0 0 4px;
+}
+.offline {
+  max-width: 640px;
+  margin-top: 32px;
+}
+.offline h1 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+.offline p {
+  margin: 6px 0 12px;
+}
+
+/* Summary tiles open the section they count. */
+button.kpi {
+  text-align: left;
+  background: none;
+  border-width: 0 1px 0 0;
+  border-radius: 0;
+  color: inherit;
+}
+button.kpi:hover:not(:disabled) {
+  background: var(--wash);
+}
+button.kpi:focus-visible {
+  outline-offset: -2px;
+}
+button.kpi:disabled {
+  opacity: 1;
+}
+
+/* The tabs and the links to each section stay in reach on a long page. */
+.sticky-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--page);
+  margin-bottom: 14px;
+}
+.sticky-tabs .section-tabs {
+  margin-bottom: 0;
+}
+.on-this-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 7px 0;
+}
+.sticky-tabs .on-this-page {
+  border-bottom: 1px solid var(--grid);
+}
+.on-this-page button {
+  border: 0;
+  background: none;
+  padding: 1px 0;
+  font-size: 12.5px;
+  color: var(--s1-text);
+}
+.on-this-page button:hover {
+  text-decoration: underline;
+}
+main h2,
+#peers,
+#congress {
+  scroll-margin-top: 112px;
+}
+
+.show-more {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  color: var(--s1-text);
+  font-size: 13px;
+}
+.none-on-file {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+.events.one-company .events-head,
+.events.one-company summary {
+  grid-template-columns: 98px 170px minmax(0, 1fr) auto;
+}
+.candidate > h2 {
+  margin-top: 20px;
+}
+
+/* Home: one name per line, so the five cards keep the same rhythm. */
+.digest-count {
+  align-items: flex-end;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.digest-card .digest-usual {
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--grid);
+}
+.digest-items li {
+  position: relative;
+}
+.digest-items .item-what {
+  flex: 1;
+}
+.digest-items .item-what > .ticker,
+.digest-items .item-what > a {
+  margin-right: 90px;
+}
+.digest-items .item-amount {
+  position: absolute;
+  right: 0;
+  top: 6px;
+}
+.item-name,
+.item-who {
+  flex: 0 0 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .sticky-tabs {
+    position: static;
+  }
+  .sticky-tabs .section-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .section-tabs button {
+    white-space: nowrap;
+  }
+  .topbar > .search-wrap {
+    order: 9;
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .topbar .right {
+    margin-left: 0;
+  }
+  .events.one-company summary {
+    grid-template-columns: 1fr;
+  }
+  main h2 {
+    scroll-margin-top: 12px;
+  }
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Phone: the header in few rows, and wide tables scroll inside their card, not the page. */
+@media (max-width: 720px) {
+  .topbar > nav[aria-label="Main"] {
+    flex: 0 0 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .topbar > nav[aria-label="Main"] a {
+    white-space: nowrap;
+  }
+  main .card:has(> table) {
+    overflow-x: auto;
+  }
+}
+@media (max-width: 720px) {
+  .topbar > nav[aria-label="Main"],
+  .sticky-tabs .section-tabs {
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
 }

@@ -16,6 +16,7 @@ import {
   type Slice,
   type SliceKind,
 } from "./ownershipLayout";
+import { displayName } from "./names";
 import { hashFor, navigate } from "./router";
 import { Term } from "./ui";
 import { useAsync } from "./useAsync";
@@ -41,7 +42,7 @@ function changeOf(s: Slice, prev: Map<number, number | null>, hadPrev: boolean):
 function TipBody({ s, b, change }: { s: Slice; b: Breakdown; change: string | null }) {
   return (
     <>
-      <strong>{s.name}</strong>
+      <strong>{displayName(s.name)}</strong>
       <div className="muted">{KIND_LABEL[s.kind]}</div>
       <div>
         {compact(s.shares)} shares · <strong>{pct(s.pct)}</strong> of {b.over ? "the shares in filings" : "the company"}
@@ -99,7 +100,7 @@ function ShareMap({ b, prev, hadPrev }: { b: Breakdown; prev: Map<number, number
               {big && (
                 <>
                   <text x={r.x + 8} y={r.y + (huge ? 26 : 20)} className={huge ? "omap-name omap-name-lg" : "omap-name"}>
-                    {fitName(s.name, chars)}
+                    {fitName(displayName(s.name), chars)}
                   </text>
                   <text x={r.x + 8} y={r.y + (huge ? 52 : 34)} className={huge ? "omap-pct omap-pct-lg" : "omap-pct"}>
                     {pct(s.pct)}
@@ -254,7 +255,7 @@ function OwnershipWeb({ b, companyCik, centre }: { b: Breakdown; companyCik: num
           pts.map((p, i) => {
             const it = satItems[i]!;
             const r = 5 + 17 * Math.sqrt(it.weight / maxW);
-            const name = fitName(it.name, narrow ? 16 : 26);
+            const name = fitName(displayName(it.name), narrow ? 16 : 26);
             const textW = Math.max(name.length, it.label.length) * 6.4;
             let right = Math.cos(p.angle) >= 0;
             if (right && p.x + r + 6 + textW > W) right = false;
@@ -313,7 +314,7 @@ function OwnershipWeb({ b, companyCik, centre }: { b: Breakdown; companyCik: num
               {show && (
                 <>
                   <text x={lx} y={ly} textAnchor={above || below ? "middle" : right ? "start" : "end"} className="omap-node-label">
-                    {fitName(n.slice.name, narrow ? 16 : 24)}
+                    {fitName(displayName(n.slice.name), narrow ? 16 : 24)}
                   </text>
                   <text x={lx} y={ly + 13} textAnchor={above || below ? "middle" : right ? "start" : "end"} className="omap-node-sub">
                     {pct(n.slice.pct)} · {compact(n.slice.shares)}
@@ -396,7 +397,7 @@ export function OwnershipMap({ cik, name, ticker }: { cik: number; name: string;
   if (!ready) {
     return (
       <div className="card omap-card">
-        <h2>Who owns {name}</h2>
+        <h2>Who owns {displayName(name)}</h2>
         <div className="omap-skeleton" aria-busy="true">Reading every ownership filing…</div>
       </div>
     );
@@ -408,7 +409,7 @@ export function OwnershipMap({ cik, name, ticker }: { cik: number; name: string;
     <div className="card omap-card">
       <div className="card-head">
         <div>
-          <h2>Who owns {name}</h2>
+          <h2>Who owns {displayName(name)}</h2>
           <div className="sub">
             Every filing that names a holder in one picture: <Term id="13f">13F</Term> managers,{" "}
             <Term id="13d">13D</Term>/<Term id="13g">13G</Term> stakes and insiders' own reports
@@ -439,7 +440,7 @@ export function OwnershipMap({ cik, name, ticker }: { cik: number; name: string;
             Funds hold <strong>{pct(funds)}</strong>
             {largest ? (
               <>
-                ; the largest single holder is <strong>{largest.name}</strong> with <strong>{pct(largest.pct)}</strong>
+                ; the largest single holder is <strong>{displayName(largest.name)}</strong> with <strong>{pct(largest.pct)}</strong>
               </>
             ) : null}
             .
@@ -552,7 +553,7 @@ export function PortfolioMap({ rows, total, hadPrev, prevName }: { rows: Portfol
                 {big && (
                   <>
                     <text x={r.x + 8} y={r.y + (huge ? 26 : 20)} className={huge ? "omap-name omap-name-lg" : "omap-name"}>
-                      {fitName(t.name, chars)}
+                      {fitName(displayName(t.name), chars)}
                     </text>
                     <text x={r.x + 8} y={r.y + (huge ? 52 : 34)} className={huge ? "omap-pct omap-pct-lg" : "omap-pct"}>
                       {pct((t.value / (total || 1)) * 100)}
@@ -577,7 +578,7 @@ export function PortfolioMap({ rows, total, hadPrev, prevName }: { rows: Portfol
         </svg>
         {tip && (
           <div className="tip" style={{ left: tip.x, top: tip.y }} aria-hidden="true">
-            <strong>{tip.t.key === "rest" ? `${count(items.restCount)} smaller holdings` : tip.t.name}</strong>
+            <strong>{tip.t.key === "rest" ? `${count(items.restCount)} smaller holdings` : displayName(tip.t.name)}</strong>
             <div>
               {money(tip.t.value)} · <strong>{pct((tip.t.value / (total || 1)) * 100)}</strong> of the portfolio
             </div>

@@ -236,9 +236,20 @@ pub fn query_events(client: &mut Client, f: &EventFilter) -> Result<EventPage, S
     let events = client
         .query(
             &format!(
-                "SELECT body FROM event_feed {filter}
-                 ORDER BY {order}
-                 LIMIT ${} OFFSET ${}",
+                // Some rules (cluster buys) know only the ticker: the company's
+                // name is filled in from the directory when the page is read.
+                // A quote inside a JSON string is escaped, so the replaced
+                // text can only be the field itself.
+                "SELECT CASE WHEN e.issuer_name IS NULL AND d.name IS NOT NULL
+                        THEN replace(e.body, '\"issuer_name\":null',
+                                     '\"issuer_name\":' || to_json(d.name)::text)
+                        ELSE e.body END
+                 FROM (SELECT body, issuer_name, issuer_cik, known_on, amount_usd, alert_key
+                       FROM event_feed {filter}
+                       ORDER BY {order}
+                       LIMIT ${} OFFSET ${}) e
+                 LEFT JOIN issuer_directory d ON d.cik = e.issuer_cik
+                 ORDER BY {order}",
                 n + 1,
                 n + 2
             ),

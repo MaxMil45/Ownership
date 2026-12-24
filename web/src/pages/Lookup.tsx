@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getInvestor,
   getInvestorCard,
@@ -11,9 +11,11 @@ import {
   type InvestorView,
 } from "../api";
 import { OfficialTradeTable } from "./Congress";
-import { inShort, kindLabel, oneLine } from "../describe";
+import { inShort, kindLabel, oneLine, termText } from "../describe";
 import { FundHoldings } from "../Holdings";
+import { FilerVotesCard } from "../NpxVotes";
 import { InvestorNotices } from "../InvestorNotices";
+import { InvestorFormD } from "../PrivateRaises";
 import { InvestorPanel } from "../InvestorPanel";
 import { relationSummaryLine } from "../investorText";
 import { Explain, InsightList } from "../ExplainBlocks";
@@ -22,7 +24,9 @@ import { RangeSwitch } from "../RangeSwitch";
 import { TradeChart } from "../TradeChart";
 import { count, money, percent, today } from "../format";
 import { hashFor, type Route } from "../router";
-import { ExternalLink, ReceiptLink } from "../ui";
+import { ExternalLink, OnThisPage, ReceiptLink } from "../ui";
+import { Name } from "../EventList";
+import { displayName } from "../names";
 import { useAsync } from "../useAsync";
 import { WatchButton } from "../WatchButton";
 
@@ -163,19 +167,29 @@ function CandidateCard({
   const ciks = candidateCiks(c);
   const fundCik = c.fund?.cik ?? (c.kinds.includes("fund") ? (ciks[0] ?? null) : null);
   const insiderCiks = c.kinds.includes("insider") ? ciks.slice(0, MAX_PATTERN_CIKS) : [];
+  const hasFormD = inv !== null && inv.identities.some((i) => i.key.startsWith("fd:"));
   const hasNoticeIds =
     insiderCiks.length > 0 ||
     (inv !== null && inv.identities.some((i) => i.key.startsWith("f144:") || i.key.startsWith("i408:")));
 
+  const sections = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    document.title = `${displayName(c.display_name)} · Ownership Engine`;
+  }, [c.display_name]);
+  // A member's first and last dates are their terms in office, not filings.
+  const onlyMember = c.official !== null && ciks.length === 0;
+
   return (
-    <div className="card candidate">
+    <div className="card candidate" ref={sections}>
       {redirectedFrom && (
         <div className="notice">
           Redirected from <code>{redirectedFrom}</code> (merged by a reviewed correction).
         </div>
       )}
       <div className="company-title-row">
-        <h3>{c.display_name}</h3>
+        <h1>
+          <Name name={c.display_name} />
+        </h1>
         <WatchButton
           item={{
             kind: "investor",
@@ -191,7 +205,10 @@ function CandidateCard({
             {kindLabel(k)}
           </span>
         ))}
-        {count(c.filings)} filing{c.filings === 1 ? "" : "s"}, {c.first_on ?? "?"} to {c.last_on ?? "?"} ·{" "}
+        {onlyMember
+          ? `${count(c.official!.reports)} trade report${c.official!.reports === 1 ? "" : "s"}`
+          : `${count(c.filings)} filing${c.filings === 1 ? "" : "s"}, ${c.first_on ?? "?"} to ${c.last_on ?? "?"}`}{" "}
+        ·{" "}
         <span className="muted">
           {c.key.startsWith("cik:")
             ? `SEC CIK ${c.key.slice(4)}`
@@ -200,16 +217,19 @@ function CandidateCard({
               : "no SEC number (named in 13D/G filings)"}
         </span>
         {!c.exact && <span className="muted"> · partial name match</span>}
+        {" · "}
+        <a href={hashFor("/network", { id: c.investor_id ?? c.key })}>Network map →</a>
       </div>
       {c.other_names.length > 0 && (
         <div className="muted">Also filed as: {c.other_names.slice(0, 4).join("; ")}</div>
       )}
       <div className="in-short">
-        <h2>In short</h2>
+        <h2 data-skip>In short</h2>
         {inShort(c).map((line, i) => (
           <p key={i}>{line}</p>
         ))}
       </div>
+      <OnThisPage root={sections} />
 
       {c.roles.length > 0 && (
         <section className="profile-section">
@@ -228,7 +248,7 @@ function CandidateCard({
                 <tr key={r.issuer_cik}>
                   <td>
                     {r.ticker && <span className="ticker">{r.ticker}</span>}{" "}
-                    <a href={hashFor("/company", { cik: String(r.issuer_cik) })}>{r.issuer_name}</a>
+                    <a href={hashFor("/company", { cik: String(r.issuer_cik) })}><Name name={r.issuer_name} /></a>
                   </td>
                   <td>{roleText(r)}</td>
                   <td className="num">
@@ -243,11 +263,13 @@ function CandidateCard({
       )}
 
       {fundCik !== null && <FundHoldings cik={fundCik} />}
+      {fundCik !== null && <FilerVotesCard of={{ cik: fundCik }} />}
 
       {insiderCiks.map((cik) => (
         <Patterns key={cik} cik={cik} />
       ))}
       {hasNoticeIds && <InvestorNotices investorKey={lookupKey} />}
+      {hasFormD && <InvestorFormD investorKey={lookupKey} />}
 
       {c.trades.length > 0 && (
         <section className="profile-section">
@@ -303,7 +325,7 @@ function CandidateCard({
                 <tr key={h.receipt.accession}>
                   <td>{h.submission_type}</td>
                   <td>
-                    <a href={hashFor("/company", { cik: String(h.issuer_cik) })}>{h.issuer_name}</a>
+                    <a href={hashFor("/company", { cik: String(h.issuer_cik) })}><Name name={h.issuer_name} /></a>
                   </td>
                   <td>{h.class_title}</td>
                   <td className="num">{h.percent !== null ? percent(h.percent) : "–"}</td>
@@ -335,12 +357,8 @@ function CandidateCard({
 
       {c.official && (
         <>
-          <h2>Member of Congress</h2>
-          <ul>
-            {c.official.terms.slice(0, 3).map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ul>
+          <h2>In Congress</h2>
+          <div className="sub">Terms: {c.official.terms.slice(0, 3).map(termText).join("; ")}</div>
           {c.official.committees.length > 0 && (
             <div className="sub">
               Committees: {c.official.committees.map((m) => (m.title ? `${m.name} (${m.title})` : m.name)).join("; ")}
@@ -439,9 +457,9 @@ export function Lookup({ route }: { route: Route }) {
       )}
       {picked.length === 0 && all.length > 1 && (
         <div className="card">
-          <h2>
+          <h1 className="card-title">
             {count(all.length)} matches for “{name}”: pick one
-          </h2>
+          </h1>
           <ul className="result-list">
             {all.map((c) => {
               const rel = relationSummaryLine(c.relationships, c.linked_total);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FilingResponse } from "./api";
 import { accessionFromUrl } from "./format";
-import { amendmentText, fingerprintText, kindLabel, publicText, rowSummary, sourceText } from "./filingText";
+import { amendmentRows, amendmentText, fingerprintText, kindLabel, publicText, rowSummary, sourceText } from "./filingText";
 
 const filing = (o: Partial<FilingResponse>): FilingResponse => ({
   accession: "0001567619-23-001723",
@@ -77,25 +77,40 @@ describe("filing page words", () => {
     expect(amendmentText({ ...a, outcome: "loaded", reason: "restates 1 row(s)" })).toContain("applied: its rows");
   });
 
+  const row = {
+    id: 1,
+    accession: "a",
+    row: 0,
+    owner_cik: 1,
+    owner_name: null,
+    derivative: false,
+    transaction_date: "2026-01-30",
+    code: "P",
+    shares: 1,
+    price: 1,
+    acquired_disposed: "A",
+    shares_after: 1,
+    direct_indirect: "D",
+    form_type: "4",
+    known_at: "",
+    receipt: { accession: "a", url: "", known_on: "2026-02-02", filing_date_only: false },
+  };
+
+  it("counts and filters changes in either direction once per row and field", () => {
+    const rows = [
+      { row, replaces: { row, changed: ["shares", "price"] }, replaced_by: { row, changed: ["shares"] } },
+      { row: { ...row, id: 2 }, replaces: null, replaced_by: { row, changed: ["price"] } },
+      { row: { ...row, id: 3 }, replaces: { row, changed: [] }, replaced_by: null },
+    ];
+    expect(amendmentRows(rows, "").visible).toEqual(rows);
+    expect(amendmentRows(rows, "*").visible).toEqual(rows.slice(0, 2));
+    const filtered = amendmentRows(rows, "shares");
+    expect(filtered.visible).toEqual([rows[0]]);
+    expect(filtered.changed).toBe(2);
+    expect([...filtered.counts]).toEqual([["shares", 1], ["price", 2]]);
+  });
+
   it("sums up the rows", () => {
-    const row = {
-      id: 1,
-      accession: "a",
-      row: 0,
-      owner_cik: 1,
-      owner_name: null,
-      derivative: false,
-      transaction_date: "2026-01-30",
-      code: "P",
-      shares: 1,
-      price: 1,
-      acquired_disposed: "A",
-      shares_after: 1,
-      direct_indirect: "D",
-      form_type: "4",
-      known_at: "",
-      receipt: { accession: "a", url: "", known_on: "2026-02-02", filing_date_only: false },
-    };
     expect(rowSummary(filing({ rows: [{ row, replaces: null, replaced_by: null }] }))).toBe("1 row; none replaced since.");
     expect(
       rowSummary(

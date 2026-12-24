@@ -45,7 +45,7 @@ jobs:
         run: |
           if [ "${{ inputs.range }}" = "test" ]; then FROM=2026-11-04; TO=2026-11-04; else FROM=2023-10-02; TO=2024-09-30; fi
           bash scripts/github/recheck-part.sh 1 "$FROM" "$TO"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: periodic-part-1
@@ -68,7 +68,7 @@ jobs:
         env:
           OE_USER_AGENT: ${{ secrets.OE_USER_AGENT }}
         run: bash scripts/github/recheck-part.sh 2 2024-10-01 2025-09-30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: periodic-part-2
@@ -91,7 +91,7 @@ jobs:
         env:
           OE_USER_AGENT: ${{ secrets.OE_USER_AGENT }}
         run: bash scripts/github/recheck-part.sh 3 2025-10-01 2026-11-20
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: periodic-part-3
@@ -104,7 +104,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: periodic-part-*
           path: parts
@@ -121,7 +121,7 @@ jobs:
           echo "### Recheck result" >> "$GITHUB_STEP_SUMMARY"
           cat summary.txt >> "$GITHUB_STEP_SUMMARY"
           echo "$(find periodic -name '*.htm' | wc -l) report excerpt(s), $(du -sh periodic | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: periodic-recheck
           path: periodic/

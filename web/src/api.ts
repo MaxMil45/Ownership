@@ -376,7 +376,7 @@ export interface EventFilter {
 // ---- requests -------------------------------------------------------------
 
 /** The query string of `GET /v1/events`: only the filters that are set. */
-export function eventsQuery(f: EventFilter): string {
+export function eventsQuery(f: object): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) {
     if (v === undefined || v === null) continue;
@@ -387,7 +387,8 @@ export function eventsQuery(f: EventFilter): string {
   return q ? `?${q}` : "";
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** The address and headers of one API call: same origin and cookie when served, the saved token otherwise. */
+function endpoint(path: string, init: RequestInit): { url: string; headers: Record<string, string> } {
   let url: string;
   let headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
   if (SERVED) {
@@ -400,6 +401,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     url = baseUrl.replace(/\/+$/, "") + "/v1" + path;
     headers = { Authorization: `Bearer ${token}`, ...headers };
   }
+  return { url, headers };
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const { url, headers } = endpoint(path, init);
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers, credentials: "same-origin" });
@@ -433,6 +439,271 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   return body as T;
 }
+
+// ---- market-wide insider trades (GET /v1/insider-trades) -------------------
+
+export type InsiderSort = "value" | "filed" | "pct_change";
+
+export interface InsiderTradeFilter {
+  since?: string;
+  until?: string;
+  side?: string;
+  /** Comma-separated: ceo, cfo, officer, director, ten_percent. */
+  role?: string;
+  min_value?: string;
+  max_value?: string;
+  ticker?: string;
+  cik?: string;
+  /** `1` leaves out trades the filing marks as Rule 10b5-1 plan trades. */
+  exclude_plan?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface InsiderTrade {
+  accession: string;
+  filed: string;
+  first_trade: string;
+  last_trade: string;
+  issuer_cik: number;
+  issuer_name: string;
+  ticker: string | null;
+  owner_cik: number;
+  owner_name: string;
+  investor_id: string | null;
+  director: boolean;
+  officer: boolean;
+  ten_percent_owner: boolean;
+  other: boolean;
+  title: string | null;
+  roles: string[];
+  /** `P` (buy) or `S` (sale). */
+  code: string;
+  shares: number;
+  avg_price: number | null;
+  value: number | null;
+  shares_after: number | null;
+  pct_change: number | null;
+  /** True: a row ticks the 10b5-1 box; false: the box exists and is not ticked; null: the filing does not say. */
+  plan: boolean | null;
+  amended: boolean;
+  /** Larger than the company's known share count: probably a typo in the filing; its value is left out of sorting. */
+  suspect: boolean;
+  /** `shares_over_outstanding`, `implausible_rows`, `price_far_from_company`, `price_far_from_market` or `unverifiable_size`. */
+  suspect_reason: string | null;
+  /** Every reporting owner of the filing; the headline owner (above) first. */
+  owners: InsiderOwner[];
+  receipt: Receipt;
+}
+
+export interface InsiderOwner {
+  cik: number;
+  name: string;
+  investor_id: string | null;
+  director: boolean;
+  officer: boolean;
+  ten_percent_owner: boolean;
+  other: boolean;
+  title: string | null;
+  roles: string[];
+}
+
+export interface InsiderTradesResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  since: string;
+  trades: InsiderTrade[];
+}
+
+export const getInsiderTrades = (f: InsiderTradeFilter, signal?: AbortSignal) =>
+  request<InsiderTradesResponse>(`/insider-trades${eventsQuery(f)}`, { signal });
+
+/** Downloads the CSV for these filters (at most 10,000 rows) through the same sign-in as every other call. */
+export const downloadInsiderCsv = (f: InsiderTradeFilter): Promise<void> =>
+  downloadCsv(`/insider-trades.csv${eventsQuery({ ...f, limit: undefined, offset: undefined })}`, "insider-trades.csv");
+
+/** Fetches a CSV of the API with the sign-in of every other call and hands it to the browser to save. */
+async function downloadCsv(path: string, filename: string): Promise<void> {
+  const { url, headers } = endpoint(path, {});
+  let res: Response;
+  try {
+    res = await fetch(url, { headers, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "Cannot reach the API.");
+  }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const body = (await res.json()) as { error?: unknown };
+      if (body.error) msg = String(body.error);
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(res.status, msg);
+  }
+  const blob = await res.blob();
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
+
+// ---- the Funds pages (13F managers) -----------------------------------------
+
+export interface ManagerRow {
+  cik: number;
+  name: string;
+  period: string;
+  positions: number;
+  value_usd: number;
+  quarters: number;
+}
+
+export interface ManagersResponse {
+  period: string | null;
+  total: number;
+  managers: ManagerRow[];
+}
+
+export interface ManagersFilter {
+  q?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const getManagers = (f: ManagersFilter, signal?: AbortSignal) =>
+  request<ManagersResponse>(`/holdings/managers${eventsQuery(f)}`, { signal });
+
+export type MoveKind = "new" | "added" | "trimmed" | "closed" | "unchanged" | "not_comparable";
+
+export interface CompareRow {
+  issuer_cik: number | null;
+  issuer_name: string;
+  ticker: string | null;
+  class_title: string;
+  class_before: string | null;
+  change: MoveKind;
+  shares_from: number | null;
+  shares_to: number | null;
+  value_from_usd: number | null;
+  value_to_usd: number | null;
+  value_change_usd: number;
+  share_change_pct: number | null;
+  split_factor: number | null;
+  traded_estimate_usd: number | null;
+  matched_by_name: boolean;
+}
+
+export interface Comparison {
+  cik: number;
+  name: string;
+  from: string | null;
+  to: string | null;
+  problem: "one_quarter" | "no_earlier_report" | "no_later_report" | "gap" | "wrong_order" | null;
+  missing: string[];
+  quarters: { period: string; positions: number; value_usd: number }[];
+  splits_unchecked: string[];
+  other_lines: number;
+  counts: Record<MoveKind, number>;
+  unlinked: { positions: number; value_to_usd: number };
+  total: number;
+  rows: CompareRow[];
+}
+
+export interface CompareFilter {
+  cik: number;
+  from?: string;
+  to?: string;
+  kind?: string;
+  q?: string;
+  sort?: string;
+  order?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const getCompare = (f: CompareFilter, signal?: AbortSignal) =>
+  request<{ compare: Comparison | null }>(`/holdings/compare${eventsQuery(f)}`, { signal });
+
+/** Every row of the comparison (not just the page shown) as a CSV file. */
+export const downloadCompareCsv = (f: CompareFilter): Promise<void> =>
+  downloadCsv(`/holdings/compare.csv${eventsQuery({ ...f, limit: undefined, offset: undefined })}`, "fund-compare.csv");
+
+export interface MoveQuarter {
+  period: string;
+  prev_period: string;
+  managers_both: number;
+  managers_only_now: number;
+  managers_only_prev: number;
+  companies: number;
+  unlinked_positions: number;
+  unlinked_value_usd: number;
+  linked_value_usd: number;
+  suspect_left_out: number;
+  splits: number;
+  matched_by_name: number;
+}
+
+export interface MovesResponse<Row> {
+  quarter: MoveQuarter | null;
+  periods: string[];
+  total: number;
+  rows: Row[];
+}
+
+export interface CompanyMoveRow {
+  issuer_cik: number;
+  issuer_name: string;
+  ticker: string | null;
+  holders_prev: number;
+  holders_now: number;
+  new_managers: number;
+  added_managers: number;
+  trimmed_managers: number;
+  closed_managers: number;
+  new_value_usd: number;
+  added_value_usd: number;
+  trimmed_value_usd: number;
+  closed_value_usd: number;
+  value_usd: number;
+  largest: { cik: number; name: string } | null;
+  split_adjusted: boolean;
+}
+
+export interface PositionMoveRow {
+  cik: number;
+  manager: string;
+  issuer_cik: number;
+  issuer_name: string;
+  ticker: string | null;
+  value_prev_usd: number;
+  value_now_usd: number;
+  amount_usd: number;
+  split_adjusted: boolean;
+}
+
+export interface MovesFilter {
+  period?: string;
+  kind?: string;
+  by?: string;
+  min_managers?: string;
+  min_value?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const getCompanyMoves = (f: MovesFilter, signal?: AbortSignal) =>
+  request<MovesResponse<CompanyMoveRow>>(`/holdings/moves${eventsQuery(f)}`, { signal });
+
+export const getPositionMoves = (f: MovesFilter, signal?: AbortSignal) =>
+  request<MovesResponse<PositionMoveRow>>(`/holdings/moves/positions${eventsQuery(f)}`, { signal });
 
 export const getEvents = (f: EventFilter, signal?: AbortSignal) =>
   request<EventsResponse>(`/events${eventsQuery(f)}`, { signal });
@@ -578,17 +849,154 @@ export interface OfficialFilter {
   cik?: string;
   side?: string;
   since?: string;
+  /** self, spouse, joint or child. */
+  owner?: string;
+  /** A committee id: members seated on it at the snapshot date. */
+  committee?: string;
   limit?: number;
   offset?: number;
 }
 
 export const getOfficialTrades = (f: OfficialFilter, signal?: AbortSignal) =>
-  request<OfficialTradesResponse>(`/officials/trades${eventsQuery(f as EventFilter)}`, { signal });
-export const getActiveMembers = (since: string | null, signal?: AbortSignal) =>
+  request<OfficialTradesResponse>(`/officials/trades${eventsQuery(f)}`, { signal });
+export const getActiveMembers = (
+  f: { since?: string | null; owner?: string; committee?: string },
+  signal?: AbortSignal,
+) =>
   request<{ members: MemberActivity[] }>(
-    `/officials/active?limit=25${since ? `&since=${since}` : ""}`,
+    `/officials/active${eventsQuery({ limit: 25, since: f.since ?? undefined, owner: f.owner, committee: f.committee })}`,
     { signal },
   );
+
+/** One side of a company or sector in the rankings: the amounts are ranges added up. */
+export interface RankSideFigures {
+  trades: number;
+  members: number;
+  low: number;
+  high: number;
+  /** A top band has no upper end (or an amount is missing): `high` is "at least". */
+  open: boolean;
+}
+
+export interface RankMember {
+  bioguide: string;
+  name: string;
+  trades: number;
+}
+
+export interface RankedCompany {
+  issuer_cik: number | null;
+  ticker: string | null;
+  /** Every ticker reported for it, most trades first. */
+  tickers: string[];
+  name: string;
+  sector: string;
+  sector_name: string;
+  sic_description: string | null;
+  buys: number;
+  buyers: number;
+  buy_low: number;
+  buy_high: number;
+  buy_open: boolean;
+  sales: number;
+  sellers: number;
+  sale_low: number;
+  sale_high: number;
+  sale_open: boolean;
+  latest: string | null;
+  top_buyers: RankMember[];
+  top_sellers: RankMember[];
+}
+
+export interface RankedSector {
+  sector: string;
+  name: string;
+  companies: number;
+  buys: number;
+  buyers: number;
+  buy_low: number;
+  buy_high: number;
+  buy_open: boolean;
+  sales: number;
+  sellers: number;
+  sale_low: number;
+  sale_high: number;
+  sale_open: boolean;
+}
+
+export interface RankingResponse {
+  side: string;
+  order: string;
+  since: string | null;
+  until: string | null;
+  owner: string | null;
+  committee: string | null;
+  sector: string | null;
+  limit: number;
+  counted: number;
+  repeats_merged: number;
+  left_out: { no_company: number; after_report: number; exchanges: number; not_linked: number };
+  total_buys: number;
+  total_sales: number;
+  companies_total: number;
+  companies: RankedCompany[];
+  sectors: RankedSector[];
+  committee_as_of: string | null;
+  committee_note: string;
+  note: string;
+  use_limits: string;
+}
+
+export interface RankingFilterQuery {
+  side?: string;
+  order?: string;
+  since?: string;
+  until?: string;
+  owner?: string;
+  committee?: string;
+  sector?: string;
+  limit?: number;
+}
+
+export const getOfficialRankings = (f: RankingFilterQuery, signal?: AbortSignal) =>
+  request<RankingResponse>(`/officials/rankings${eventsQuery(f)}`, { signal });
+
+export interface CommitteeChoice {
+  id: string;
+  name: string;
+  chamber: string;
+  members: number;
+  traded: number;
+}
+
+export interface CommitteeChoicesResponse {
+  as_of: string | null;
+  committees: CommitteeChoice[];
+  note: string;
+  use_limits: string;
+}
+
+export interface CommitteeSeat {
+  id: string;
+  name: string;
+  chamber: string;
+  title: string | null;
+  rank: number | null;
+  side: string | null;
+}
+
+export interface MemberCommitteesResponse {
+  bioguide: string;
+  as_of: string | null;
+  committees: (CommitteeSeat & { subcommittees: CommitteeSeat[] })[];
+  note: string;
+  use_limits: string;
+}
+
+export const getCommitteeChoices = (signal?: AbortSignal) =>
+  request<CommitteeChoicesResponse>("/officials/committees", { signal });
+export const getMemberCommittees = (bioguide: string, signal?: AbortSignal) =>
+  request<MemberCommitteesResponse>(`/officials/committees${eventsQuery({ bioguide })}`, { signal });
 export const lookup = (name: string, signal?: AbortSignal) =>
   request<LookupResponse>("/lookup", {
     method: "POST",
@@ -1561,3 +1969,491 @@ export const getLabStrategy = (hash: string, signal?: AbortSignal) =>
   request<LabStrategyDetail>(`/lab/strategy?hash=${encodeURIComponent(hash)}`, { signal });
 export const getLabRecommendations = (scope: "frozen" | "tested", signal?: AbortSignal) =>
   request<LabRecommendations>(`/lab/recommendations?scope=${scope}`, { signal });
+
+/** `GET /v1/company/context`: what surrounds a company, from filings already loaded. */
+export interface FinItem {
+  concept: string;
+  /** `year`, `quarter` or `balance`. */
+  kind: string;
+  period_start: string | null;
+  period_end: string;
+  filed: string;
+  value: number;
+  receipt: Receipt;
+}
+export interface FinMetric {
+  key: string;
+  label: string;
+  latest: FinItem | null;
+  annual: FinItem | null;
+}
+export interface StatusBadge {
+  /** `bankruptcy`, `delisting` or `deregistration`. */
+  kind: string;
+  label: string;
+  known_on: string;
+  receipt: Receipt;
+}
+export interface CompanyContextResponse {
+  cik: number;
+  industry: { sic: string; description: string; division: string; division_name: string } | null;
+  peers: {
+    /** `managers`, `shares` or `none`. */
+    basis: string;
+    period: string | null;
+    total: number;
+    items: { cik: number; name: string; ticker: string | null; managers: number | null; shares: number | null }[];
+  };
+  former_names: { name: string; from: string | null; to: string | null }[];
+  financials: {
+    metrics: FinMetric[];
+    annual: {
+      period_end: string;
+      revenue: number | null;
+      revenue_concept: string | null;
+      net_income: number | null;
+      net_income_concept: string | null;
+    }[];
+    shares_outstanding: { shares: number; period: string; as_of: string; concept: string; receipt: Receipt } | null;
+  };
+  status: { kind: string; label: string; known_on: string; form: string; item: string; receipt: Receipt }[];
+  badge: StatusBadge | null;
+  eight_k: {
+    total: number;
+    filings: { form: string; known_on: string; items: { item: string; name: string }[]; receipt: Receipt }[];
+  };
+  contests: { total: number; filings: { form: string; known_on: string; filers: string[]; receipt: Receipt }[] };
+  form144: {
+    total: number;
+    notices: {
+      notice_date: string | null;
+      filed_on: string;
+      seller: string;
+      investor_id: string | null;
+      relationships: string[];
+      classes: { class_title: string; units: number | null; market_value: number | null }[];
+      receipt: Receipt;
+    }[];
+  };
+  plans: {
+    total: number;
+    rows: {
+      filed_on: string;
+      report_type: string | null;
+      period_end: string | null;
+      person: string | null;
+      title: string | null;
+      investor_id: string | null;
+      adopted: boolean;
+      terminated: boolean;
+      rule_10b5_1: boolean;
+      adoption_date: string | null;
+      termination_date: string | null;
+      receipt: Receipt;
+    }[];
+  };
+}
+export const getCompanyContext = (cik: number, signal?: AbortSignal) =>
+  request<CompanyContextResponse>(`/company/context?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export interface FormDRelatedPerson {
+  name: string;
+  relationships: string[];
+  clarification: string | null;
+  /** The registry's investor, when it tied this exact name to an insider of the same company. */
+  investor_id: string | null;
+}
+
+export interface PrivateOffering {
+  accession: string;
+  url: string;
+  file_number: string | null;
+  filed_on: string;
+  first_filed_on: string;
+  statements: number;
+  submission_type: string;
+  issuer_name: string;
+  entity_type: string | null;
+  industry_group: string | null;
+  fund_type: string | null;
+  exemptions: string[];
+  first_sale_on: string | null;
+  total_offering: number | null;
+  total_offering_indefinite: boolean;
+  amount_sold: number | null;
+  remaining: number | null;
+  remaining_indefinite: boolean;
+  investors: number | null;
+  minimum_investment: number | null;
+  related: FormDRelatedPerson[];
+}
+
+export interface PrivateRaisesResponse {
+  cik: number;
+  offerings_total: number;
+  offerings: PrivateOffering[];
+  years: { year: number; offerings: number; amount_sold: number; amount_offered: number }[];
+}
+
+/** The company's private offerings from Form D filings, each as last stated. */
+export const getPrivateRaises = (cik: number, signal?: AbortSignal) =>
+  request<PrivateRaisesResponse>(`/company/private-raises?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export type WashingtonStatus = "found" | "none_found" | "not_loaded";
+
+export interface LobbyingQuarter {
+  year: number;
+  quarter: number;
+  own: number | null;
+  firms: number | null;
+  total: number | null;
+  basis: "own" | "firms" | "none";
+  own_reports: number;
+  firm_reports: number;
+  reports_without_amount: number;
+}
+
+export interface LobbyingReport {
+  uuid: string;
+  url: string;
+  filing_type: string;
+  year: number;
+  quarter: number;
+  posted_on: string;
+  registrant: string;
+  client: string;
+  own: boolean;
+  amount: number | null;
+  lobbyists: number;
+  covered_positions: number;
+  issues: string[];
+}
+
+export interface Lobbying {
+  status: WashingtonStatus;
+  periods: { year: number; quarter: number; read_on: string }[];
+  accessed_on: string | null;
+  quarters: LobbyingQuarter[];
+  issues: { code: string; name: string; reports: number }[];
+  firms: { name: string; reports: number; income: number | null }[];
+  latest: LobbyingReport[];
+  client_names: string[];
+  reports_total: number;
+  notice: string;
+}
+
+export interface Contracts {
+  status: WashingtonStatus;
+  fetched_on: string | null;
+  years: { fiscal_year: number; amount: number; unfinished: boolean }[];
+  agencies: { name: string; amount: number }[];
+  recipients: { name: string; uei: string | null; level: "P" | "R"; url: string }[];
+  notice: string;
+}
+
+export interface WashingtonResponse {
+  cik: number;
+  note: string;
+  lobbying: Lobbying;
+  contracts: Contracts | null;
+}
+
+/** The company's lobbying reports and federal contracts, as separate records. */
+export const getWashington = (cik: number, signal?: AbortSignal) =>
+  request<WashingtonResponse>(`/company/washington?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export interface FormDRole {
+  accession: string;
+  url: string;
+  issuer_cik: number;
+  issuer_name: string;
+  file_number: string | null;
+  filed_on: string;
+  name_as_filed: string;
+  relationships: string[];
+  clarification: string | null;
+  total_offering: number | null;
+  total_offering_indefinite: boolean;
+  amount_sold: number | null;
+  first_sale_on: string | null;
+}
+
+export interface InvestorFormDResponse {
+  total: number;
+  roles: FormDRole[];
+}
+
+/** Private offerings that name the investor as officer, director or promoter. */
+export const getInvestorFormD = (key: string, signal?: AbortSignal) =>
+  request<InvestorFormDResponse>(`/investor/form-d?id=${encodeURIComponent(key)}`, { signal });
+
+// ---- Network & board interlocks (GET /v1/network*) -------------------------
+
+export type NetworkNodeKind = "company" | "person" | "fund" | "official";
+
+export interface NetworkNode {
+  /** `inv:...` for investors, `co:<cik>` for companies. */
+  id: string;
+  kind: NetworkNodeKind;
+  label: string;
+  ticker: string | null;
+  cik: number | null;
+  summary: string;
+  /** 0 centre, 1 neighbour, 2 neighbour of a neighbour. */
+  depth: number;
+  /** Neighbours found at this node but not shown; null if not expanded. */
+  more: number | null;
+}
+
+export interface NetworkEdge {
+  from: string;
+  to: string;
+  kind: string;
+  label: string;
+  why: string;
+  on: string | null;
+  since: string | null;
+  accession: string | null;
+  url: string | null;
+  /** 0..1 drawing weight. */
+  weight: number;
+}
+
+export interface NetworkGraph {
+  center: string;
+  depth: number;
+  all_time: boolean;
+  as_of: string;
+  period_13f: string | null;
+  truncated: number;
+  node_limit_hit: boolean;
+  nodes: NetworkNode[];
+  edges: NetworkEdge[];
+}
+
+export interface NetworkResponse {
+  network: NetworkGraph | null;
+}
+
+export interface SharedRole {
+  investor_id: string;
+  name: string;
+  role_here: string;
+  role_there: string;
+  here_on: string;
+  there_on: string;
+  here_accession: string;
+  here_url: string;
+  there_accession: string;
+  there_url: string;
+}
+
+export interface InterlockCompany {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  people: SharedRole[];
+}
+
+export interface InterlocksData {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  as_of: string;
+  board_people: number;
+  companies: InterlockCompany[];
+}
+
+export interface InterlocksResponse {
+  interlocks: InterlocksData | null;
+}
+
+export interface LeaderCompany {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  role: string;
+  on: string;
+}
+
+export interface LeaderPerson {
+  investor_id: string;
+  name: string;
+  companies_total: number;
+  companies: LeaderCompany[];
+}
+
+export interface LeaderCompanyRow {
+  cik: number;
+  name: string;
+  ticker: string | null;
+  connected: number;
+  shared_people: number;
+}
+
+export interface LeadersData {
+  as_of: string;
+  multi_board_people: number;
+  people: LeaderPerson[];
+  companies: LeaderCompanyRow[];
+}
+
+export interface LeadersResponse {
+  leaders: LeadersData;
+}
+
+export const getNetwork = (
+  center: { cik: number } | { id: string },
+  opts: { depth?: 1 | 2; all_time?: boolean } = {},
+  signal?: AbortSignal,
+) => {
+  const q = eventsQuery({
+    cik: "cik" in center ? center.cik : undefined,
+    id: "id" in center ? center.id : undefined,
+    depth: opts.depth === 2 ? 2 : undefined,
+    all_time: opts.all_time ? 1 : undefined,
+  });
+  return request<NetworkResponse>(`/network${q}`, { signal });
+};
+
+export const getInterlocks = (cik: number, signal?: AbortSignal) =>
+  request<InterlocksResponse>(`/network/interlocks?cik=${encodeURIComponent(String(cik))}`, { signal });
+
+export const getNetworkLeaders = (limit = 25, signal?: AbortSignal) =>
+  request<LeadersResponse>(`/network/leaders?limit=${encodeURIComponent(String(limit))}`, { signal });
+
+// ---- proxy voting records (GET /v1/votes/*, Form N-PX) ---------------------
+
+/** Shares voted on one matter, or a group of matters, by funds or managers. */
+export interface VoteTally {
+  /** `null` for a group of matters: report counts cannot be added. */
+  reports: number | null;
+  reports_against: number | null;
+  reports_against_mgmt: number | null;
+  for: number;
+  against: number;
+  abstain: number;
+  withhold: number;
+  other: number;
+  with_mgmt: number;
+  against_mgmt: number;
+}
+
+export type VoteGroupId = "say_on_pay" | "directors" | "shareholder" | "other";
+
+export interface VoteMatter {
+  matter_id: number;
+  wording: string;
+  categories: string[];
+  by_holder: boolean | null;
+  group: VoteGroupId;
+  funds: VoteTally | null;
+  managers: VoteTally | null;
+}
+
+export interface VoteMeeting {
+  date: string;
+  fund_reports: number;
+  manager_reports: number;
+  groups: { group: VoteGroupId; matters: number; funds: VoteTally; managers: VoteTally }[];
+  matters: VoteMatter[];
+  matters_total: number;
+}
+
+export interface CompanyVotesResponse {
+  cik: number;
+  name: string | null;
+  note: string;
+  coverage: { season: number; fund_reports: number; manager_reports: number; last_filed: string }[];
+  seasons: number[];
+  season: number | null;
+  meetings: VoteMeeting[];
+}
+
+export interface MatterVoter {
+  filer_cik: number;
+  filer_name: string;
+  kind: "fund" | "manager";
+  series_id: string | null;
+  series_name: string | null;
+  for: number;
+  against: number;
+  abstain: number;
+  withhold: number;
+  other: number;
+  against_mgmt: number;
+  with_mgmt: number;
+  mgmt_unknown: boolean;
+  known_on: string;
+  url: string;
+}
+
+export interface MatterVotesResponse {
+  matter_id: number;
+  cik: number;
+  name: string | null;
+  meeting_date: string;
+  wording: string;
+  note: string;
+  voters_total: number;
+  voters: MatterVoter[];
+}
+
+export interface FilerVote {
+  matter_id: number;
+  cik: number;
+  name: string | null;
+  date: string;
+  wording: string;
+  for: number;
+  against: number;
+  abstain: number;
+  withhold: number;
+  other: number;
+  against_mgmt: number;
+  with_mgmt: number;
+}
+
+export interface FilerVotes {
+  filer_cik: number;
+  filer_name: string;
+  kind: "fund" | "manager";
+  series_id: string | null;
+  series_name: string | null;
+  note: string;
+  seasons: number[];
+  season: number;
+  meetings_total: number;
+  matters_total: number;
+  against_mgmt_total: number;
+  meetings: {
+    cik: number;
+    name: string | null;
+    ticker: string | null;
+    date: string;
+    matters: number;
+    against_mgmt_matters: number;
+  }[];
+  against_mgmt: FilerVote[];
+  company: FilerVote[];
+  filings: { url: string; filed_on: string; amendment: boolean; mgmt_unknown: boolean }[];
+}
+
+export const getCompanyVotes = (cik: number, of: { season?: number; meeting?: string }, signal?: AbortSignal) =>
+  request<CompanyVotesResponse>(
+    `/votes/company?cik=${cik}${of.meeting ? `&meeting=${of.meeting}` : of.season ? `&season=${of.season}` : ""}`,
+    { signal },
+  );
+export const getMatterVotes = (id: number, againstOnly: boolean, signal?: AbortSignal) =>
+  request<MatterVotesResponse>(`/votes/matter?id=${id}${againstOnly ? "&side=against_management" : ""}`, { signal });
+export const getFilerVotes = (
+  of: { series: string } | { cik: number },
+  q: { season?: number; offset?: number; company?: number },
+  signal?: AbortSignal,
+) => {
+  const p = new URLSearchParams("series" in of ? { series: of.series } : { cik: String(of.cik) });
+  if (q.season) p.set("season", String(q.season));
+  if (q.offset) p.set("offset", String(q.offset));
+  if (q.company) p.set("company", String(q.company));
+  return request<{ votes: FilerVotes | null }>(`/votes/fund?${p}`, { signal });
+};

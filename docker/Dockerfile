@@ -24,6 +24,7 @@ COPY crates crates
 COPY migrations migrations
 COPY studies studies
 COPY models models
+COPY registry registry
 RUN cargo build --release --locked -p oe-cli
 
 # 3. What runs: oe, the web app, certificates for the SEC's https. Not root.

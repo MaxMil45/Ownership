@@ -49,6 +49,14 @@ export function displayName(name: string): string {
   if (!/[A-Z]/.test(name) || /[a-z]/.test(name)) return name;
   return name
     .split(/(\s+)/)
-    .map((w, i) => (/^\s+$/.test(w) || /[/\d]/.test(w) ? w : caseWord(w, i === 0)))
+    .map((w, i) =>
+      /^\s+$/.test(w) || /[/\d]/.test(w)
+        ? w
+        : // Each half of a hyphenated name on its own: CLEVELAND-CLIFFS -> Cleveland-Cliffs.
+          w
+            .split("-")
+            .map((part, j) => caseWord(part, i === 0 && j === 0))
+            .join("-"),
+    )
     .join("");
 }
