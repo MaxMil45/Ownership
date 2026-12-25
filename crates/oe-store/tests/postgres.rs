@@ -5673,6 +5673,26 @@ fn filing_view_shows_rows_amendments_and_citing_events() {
     assert_eq!(v.amended_by[1].outcome, "held_back");
     assert_eq!(v.events.len(), 1, "only the event citing this accession");
     assert_eq!(v.events[0].key, "k1");
+    assert_eq!(
+        v.comparisons.len(),
+        1,
+        "only the loaded amendment is compared"
+    );
+    assert_eq!(
+        v.comparisons[0].earlier.receipt.accession,
+        "0000000010-26-000001"
+    );
+    assert_eq!(
+        v.comparisons[0].later.receipt.accession,
+        "0000000010-26-000002"
+    );
+    assert_eq!(v.comparisons[0].changed.len(), 1);
+    assert_eq!(
+        v.comparisons[0].changed[0].changed,
+        vec!["shares", "shares_after"]
+    );
+    assert!(v.comparisons[0].added.is_empty());
+    assert!(v.comparisons[0].not_repeated.is_empty());
 
     let a = oe_store::filing_view(c, "0000000010-26-000002")
         .unwrap()
@@ -5681,6 +5701,9 @@ fn filing_view_shows_rows_amendments_and_citing_events() {
     assert_eq!(old.accession, "0000000010-26-000001");
     assert_eq!(changed, &vec!["shares", "shares_after"]);
     assert_eq!(a.amends.as_ref().unwrap().outcome, "loaded");
+    assert_eq!(a.comparisons.len(), 1);
+    assert_eq!(a.comparisons[0].earlier.receipt.known_on, "2026-02-02");
+    assert_eq!(a.comparisons[0].later.receipt.known_on, "2026-02-20");
 
     let held = oe_store::filing_view(c, "0000000010-26-000003")
         .unwrap()
@@ -5691,6 +5714,10 @@ fn filing_view_shows_rows_amendments_and_citing_events() {
     assert_eq!(
         held.amends.as_ref().unwrap().reason,
         "does not restate the report"
+    );
+    assert!(
+        held.comparisons.is_empty(),
+        "held-back amendment must not be compared"
     );
 
     assert!(oe_store::filing_view(c, "0000000010-26-000099")

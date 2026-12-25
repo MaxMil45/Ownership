@@ -24,6 +24,42 @@ pub struct FilingLine {
     pub replaced_by: Option<(AsOfRow, Vec<&'static str>)>,
 }
 
+/// One version of a Form 3/4/5 in a comparison between linked filings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionRef {
+    pub receipt: Receipt,
+    pub form_type: String,
+    /// Time of day in US Eastern (`HH:MM:SS`), `None` when `filing_date_only`.
+    pub accepted_time_et: Option<String>,
+}
+
+/// One row matched across two directly linked versions with changed fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowChange {
+    pub before: AsOfRow,
+    pub after: AsOfRow,
+    pub changed: Vec<&'static str>,
+}
+
+/// Plain comparison between two directly linked versions of a Form 3/4/5.
+/// Built only for links whose ledger outcome is `loaded`; held-back and
+/// ambiguous amendments never produce a comparison.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AmendmentComparison {
+    pub earlier: VersionRef,
+    pub later: VersionRef,
+    /// `amendment_link.reason`.
+    pub reason: String,
+    pub changed: Vec<RowChange>,
+    /// Rows linked across both versions whose compared fields are identical.
+    pub unchanged: usize,
+    /// Rows in `later` that supersede no row of `earlier`.
+    pub added: Vec<AsOfRow>,
+    /// Rows of `earlier` that no row of `later` supersedes. Never described as
+    /// removed: an amendment may repeat only part of a filing.
+    pub not_repeated: Vec<AsOfRow>,
+}
+
 /// An amendment link (`amendment_link`, ADR 0005).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmendmentRef {
@@ -96,6 +132,9 @@ pub struct FilingView {
     pub amends: Option<AmendmentRef>,
     /// Amendments of this filing.
     pub amended_by: Vec<AmendmentRef>,
+    /// Row-by-row comparisons for directly linked (`loaded`) Form 3/4/5
+    /// amendments only. Empty when links are held back or ambiguous.
+    pub comparisons: Vec<AmendmentComparison>,
     pub sections: Vec<Section>,
     pub events: Vec<EventRef>,
 }
@@ -147,6 +186,112 @@ fn opt(v: Option<String>) -> String {
 
 fn folder_url(filer_cik: i64, accession: &str) -> String {
     oe_edgar::filing_folder_url(filer_cik as u64, &accession.replace('-', ""))
+}
+
+/// Compares two directly linked versions of a Form 3/4/5 using only the
+/// ledger's `supersedes_id` links and [`changed_fields`].
+///
+/// * Rows in `later` whose `supersedes_id` points at a row in `earlier` are
+///   paired: differing rows go in `changed`, identical rows increment
+///   `unchanged`.
+/// * Rows in `later` with `supersedes_id == None` go in `added`.
+/// * Rows in `earlier` not superseded by any row in `later` go in
+///   `not_repeated` (never called "removed", since an amendment may repeat only
+///   part of a report).
+/// * Rows in `later` whose `supersedes_id` points outside `earlier` are
+///   ignored rather than misreported as added.
+pub fn compare_versions(
+    earlier: VersionRef,
+    earlier_rows: &[AsOfRow],
+    later: VersionRef,
+    later_rows: &[AsOfRow],
+    reason: String,
+) -> AmendmentComparison {
+    let earlier_by_id: std::collections::HashMap<i64, &AsOfRow> =
+        earlier_rows.iter().map(|r| (r.id, r)).collect();
+    let mut matched = std::collections::HashSet::new();
+    let mut changed = Vec::new();
+    let mut unchanged = 0usize;
+    let mut added = Vec::new();
+
+    for new_row in later_rows {
+        match new_row.supersedes_id {
+            Some(old_id) => {
+                if let Some(&old_row) = earlier_by_id.get(&old_id) {
+                    matched.insert(old_id);
+                    let fields = changed_fields(old_row, new_row);
+                    if fields.is_empty() {
+                        unchanged += 1;
+                    } else {
+                        changed.push(RowChange {
+                            before: old_row.clone(),
+                            after: new_row.clone(),
+                            changed: fields,
+                        });
+                    }
+                }
+            }
+            None => added.push(new_row.clone()),
+        }
+    }
+
+    let not_repeated = earlier_rows
+        .iter()
+        .filter(|old| !matched.contains(&old.id))
+        .cloned()
+        .collect();
+
+    AmendmentComparison {
+        earlier,
+        later,
+        reason,
+        changed,
+        unchanged,
+        added,
+        not_repeated,
+    }
+}
+
+fn version_ref(client: &mut Client, accession: &str) -> Result<Option<VersionRef>, StoreError> {
+    Ok(client
+        .query_opt(
+            "SELECT form_type, filer_cik,
+                    to_char(accepted_at AT TIME ZONE 'America/New_York', 'HH24:MI:SS'),
+                    (accepted_at AT TIME ZONE 'America/New_York')::date::text,
+                    source
+             FROM filing WHERE accession = $1",
+            &[&accession],
+        )?
+        .map(|r| {
+            let filer: i64 = r.get(1);
+            let source: String = r.get(4);
+            let bulk = source == "bulk";
+            VersionRef {
+                receipt: Receipt {
+                    accession: accession.to_string(),
+                    url: folder_url(filer, accession),
+                    known_on: r.get(3),
+                    filing_date_only: bulk,
+                },
+                form_type: r.get(0),
+                accepted_time_et: if bulk { None } else { r.get(2) },
+            }
+        }))
+}
+
+fn ledger_rows(client: &mut Client, accession: &str) -> Result<Vec<AsOfRow>, StoreError> {
+    Ok(client
+        .query(
+            &format!(
+                "SELECT {} FROM insider_transaction t JOIN filing f ON f.accession = t.accession
+                 WHERE t.accession = $1 ORDER BY t.row_in_filing",
+                row_select()
+            ),
+            &[&accession],
+        )?
+        .iter()
+        .map(|r| read_row(r, 0))
+        .collect())
 }
 
 fn amendment_refs(
@@ -280,6 +425,7 @@ pub fn filing_view(client: &mut Client, accession: &str) -> Result<Option<Filing
         held_rows: Vec::new(),
         amends: None,
         amended_by: Vec::new(),
+        comparisons: Vec::new(),
         sections: Vec::new(),
         events: Vec::new(),
     };
@@ -369,18 +515,8 @@ fn ownership(client: &mut Client, v: &mut FilingView) -> Result<(), StoreError> 
             }
         })
         .collect();
-    let rows: Vec<AsOfRow> = client
-        .query(
-            &format!(
-                "SELECT {} FROM insider_transaction t JOIN filing f ON f.accession = t.accession
-                 WHERE t.accession = $1 ORDER BY t.row_in_filing",
-                row_select()
-            ),
-            &[&acc],
-        )?
-        .iter()
-        .map(|r| read_row(r, 0))
-        .collect();
+    let rows = ledger_rows(client, &acc)?;
+    let own_rows = rows.clone();
     for row in rows {
         let replaces = match row.supersedes_id {
             Some(id) => client
@@ -473,6 +609,47 @@ fn ownership(client: &mut Client, v: &mut FilingView) -> Result<(), StoreError> 
         "(l.original_accession = $1 OR l.replaces_accession = $1)",
         &acc,
     )?;
+    let self_ref = VersionRef {
+        receipt: Receipt {
+            accession: v.accession.clone(),
+            url: v.url.clone(),
+            known_on: v.known_on.clone(),
+            filing_date_only: v.filing_date_only,
+        },
+        form_type: v.form_type.clone(),
+        accepted_time_et: v.accepted_time_et.clone(),
+    };
+    if let Some(a) = &v.amends {
+        if a.outcome == "loaded" {
+            if let Some(earlier_acc) = a.replaces_accession.as_deref() {
+                if let Some(earlier_ref) = version_ref(client, earlier_acc)? {
+                    let earlier_rows = ledger_rows(client, earlier_acc)?;
+                    v.comparisons.push(compare_versions(
+                        earlier_ref,
+                        &earlier_rows,
+                        self_ref.clone(),
+                        &own_rows,
+                        a.reason.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    for a in &v.amended_by {
+        if a.outcome == "loaded" && a.replaces_accession.as_deref() == Some(acc.as_str()) {
+            let later_acc = &a.amendment.accession;
+            if let Some(later_ref) = version_ref(client, later_acc)? {
+                let later_rows = ledger_rows(client, later_acc)?;
+                v.comparisons.push(compare_versions(
+                    self_ref.clone(),
+                    &own_rows,
+                    later_ref,
+                    &later_rows,
+                    a.reason.clone(),
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -686,6 +863,7 @@ fn f13_view(client: &mut Client, accession: &str) -> Result<Option<FilingView>, 
         held_rows: Vec::new(),
         amends: None,
         amended_by: Vec::new(),
+        comparisons: Vec::new(),
         sections: vec![Section {
             title: "13F report".into(),
             columns: vec!["Field".into(), "As filed".into()],
@@ -722,5 +900,147 @@ mod tests {
         assert_eq!(num(Some(-1500.5)), "-1,500.5");
         assert_eq!(num(Some(12.3456)), "12.3456");
         assert_eq!(num(None), "");
+    }
+
+    fn vref(acc: &str, form: &str, known_on: &str, time_et: Option<&str>) -> VersionRef {
+        VersionRef {
+            receipt: Receipt {
+                accession: acc.into(),
+                url: format!("https://www.sec.gov/{acc}"),
+                known_on: known_on.into(),
+                filing_date_only: time_et.is_none(),
+            },
+            form_type: form.into(),
+            accepted_time_et: time_et.map(Into::into),
+        }
+    }
+
+    fn tx(
+        id: i64,
+        acc: &str,
+        row: i32,
+        code: &str,
+        shares: f64,
+        shares_after: Option<f64>,
+        supersedes_id: Option<i64>,
+    ) -> AsOfRow {
+        AsOfRow {
+            id,
+            accession: acc.into(),
+            row_in_filing: row,
+            owner_cik: 10,
+            owner_name: Some("Doe Jane".into()),
+            derivative: false,
+            transaction_date: "2026-01-30".into(),
+            code: code.into(),
+            shares: Some(shares),
+            price: Some(10.0),
+            acquired_disposed: Some("A".into()),
+            shares_after,
+            direct_indirect: Some("D".into()),
+            form_type: "4".into(),
+            known_at: "2026-02-02T20:00:00Z".into(),
+            supersedes_id,
+            receipt: Receipt {
+                accession: acc.into(),
+                url: format!("https://www.sec.gov/{acc}"),
+                known_on: "2026-02-02".into(),
+                filing_date_only: false,
+            },
+        }
+    }
+
+    #[test]
+    fn compare_versions_reports_changed_unchanged_added_and_not_repeated() {
+        let earlier = vref("0000000010-26-000001", "4", "2026-02-02", Some("15:00:00"));
+        let later = vref(
+            "0000000010-26-000002",
+            "4/A",
+            "2026-02-20",
+            Some("10:00:00"),
+        );
+        let old_rows = vec![
+            tx(1, "0000000010-26-000001", 0, "P", 100.0, Some(1000.0), None),
+            tx(2, "0000000010-26-000001", 1, "A", 50.0, Some(1050.0), None),
+            tx(3, "0000000010-26-000001", 2, "G", 20.0, Some(1030.0), None),
+        ];
+        let new_rows = vec![
+            tx(
+                11,
+                "0000000010-26-000002",
+                0,
+                "P",
+                120.0,
+                Some(1020.0),
+                Some(1),
+            ),
+            tx(
+                12,
+                "0000000010-26-000002",
+                1,
+                "A",
+                50.004,
+                Some(1050.0),
+                Some(2),
+            ),
+            tx(13, "0000000010-26-000002", 2, "M", 10.0, Some(1030.0), None),
+            // Points at an unrelated row outside `earlier`: ignored, not added.
+            tx(
+                14,
+                "0000000010-26-000002",
+                3,
+                "S",
+                1.0,
+                Some(1029.0),
+                Some(999),
+            ),
+        ];
+        let cmp = compare_versions(
+            earlier,
+            &old_rows,
+            later,
+            &new_rows,
+            "restates 2 row(s)".into(),
+        );
+        assert_eq!(cmp.changed.len(), 1);
+        assert_eq!(cmp.changed[0].before.id, 1);
+        assert_eq!(cmp.changed[0].after.id, 11);
+        assert_eq!(cmp.changed[0].changed, vec!["shares", "shares_after"]);
+        assert_eq!(cmp.unchanged, 1, "0.004 rounding delta counts as unchanged");
+        assert_eq!(cmp.added.len(), 1);
+        assert_eq!(cmp.added[0].id, 13);
+        assert_eq!(cmp.not_repeated.len(), 1);
+        assert_eq!(cmp.not_repeated[0].id, 3);
+    }
+
+    #[test]
+    fn compare_versions_handles_empty_earlier_report_with_added_rows() {
+        let earlier = vref("0000000010-26-000001", "3", "2026-02-02", None);
+        let later = vref(
+            "0000000010-26-000002",
+            "3/A",
+            "2026-02-05",
+            Some("11:30:00"),
+        );
+        let new_rows = vec![tx(
+            21,
+            "0000000010-26-000002",
+            0,
+            "A",
+            200.0,
+            Some(200.0),
+            None,
+        )];
+        let cmp = compare_versions(
+            earlier,
+            &[],
+            later,
+            &new_rows,
+            "restates 0 row(s), adds 1".into(),
+        );
+        assert!(cmp.changed.is_empty());
+        assert_eq!(cmp.unchanged, 0);
+        assert_eq!(cmp.added.len(), 1);
+        assert!(cmp.not_repeated.is_empty());
     }
 }

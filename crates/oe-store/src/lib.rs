@@ -121,7 +121,8 @@ pub use f13_moves::{
     MovesReport, PositionMove, QuarterCompare, QuarterLine,
 };
 pub use filing_view::{
-    filing_view, is_accession, AmendmentRef, EventRef, FilingLine, FilingOwner, FilingView, Section,
+    compare_versions, filing_view, is_accession, AmendmentComparison, AmendmentRef, EventRef,
+    FilingLine, FilingOwner, FilingView, RowChange, Section, VersionRef,
 };
 pub use form_d::{
     company_private_raises, investor_form_d, load_data_set as load_form_d_data_set,

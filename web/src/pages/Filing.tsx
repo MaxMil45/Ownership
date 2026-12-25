@@ -1,7 +1,18 @@
 import { useState } from "react";
-import { getFiling, type AsOfRow, type FilingResponse, type LinkedRow } from "../api";
+import { getFiling, type AmendmentComparison, type AsOfRow, type FilingResponse, type LinkedRow } from "../api";
 import { changeLines, codeLabel, fieldLabel, fieldValue, ownerText } from "../asOfText";
-import { amendmentRows, amendmentText, fingerprintText, kindLabel, publicText, rowSummary, sourceText } from "../filingText";
+import {
+  amendmentRows,
+  amendmentText,
+  comparisonSummary,
+  fingerprintText,
+  isDirectReplacement,
+  kindLabel,
+  publicText,
+  rowSummary,
+  sourceText,
+  versionPublicText,
+} from "../filingText";
 import { count, daysBefore, ruleLabel } from "../format";
 import { hashFor, type Route } from "../router";
 import { ExternalLink, Loaded, Term } from "../ui";
@@ -39,6 +50,7 @@ function Linked({ self, l, replaces }: { self: AsOfRow; l: LinkedRow; replaces: 
 function RowsTable({ f }: { f: FilingResponse }) {
   const [filter, setFilter] = useState("");
   const { visible, changed, counts } = amendmentRows(f.rows, filter);
+  const loadedAmendment = f.amends?.outcome === "loaded";
   return (
     <>
       {changed > 0 && (
@@ -62,12 +74,12 @@ function RowsTable({ f }: { f: FilingResponse }) {
           </p>
         </>
       )}
-      <Rows rows={visible} />
+      <Rows rows={visible} loadedAmendment={loadedAmendment} />
     </>
   );
 }
 
-function Rows({ rows }: { rows: FilingResponse["rows"] }) {
+function Rows({ rows, loadedAmendment }: { rows: FilingResponse["rows"]; loadedAmendment?: boolean }) {
   return (
     <table>
       <caption className="sr-only">Transaction rows and changes in linked filings</caption>
@@ -113,7 +125,11 @@ function Rows({ rows }: { rows: FilingResponse["rows"] }) {
                 {replaced_by ? (
                   <Linked self={row} l={replaced_by} replaces={false} />
                 ) : (
-                  <span className="muted small">Stands as filed{replaces ? " (this version)" : ""}</span>
+                  <span className="muted small">
+                    {loadedAmendment && !replaces
+                      ? "Added in this amendment"
+                      : `Stands as filed${replaces ? " (this version)" : ""}`}
+                  </span>
                 )}
               </td>
             </tr>
@@ -121,6 +137,142 @@ function Rows({ rows }: { rows: FilingResponse["rows"] }) {
         })}
       </tbody>
     </table>
+  );
+}
+
+function SimpleRowsTable({ rows, caption }: { rows: AsOfRow[]; caption: string }) {
+  return (
+    <table>
+      <caption className="sr-only">{caption}</caption>
+      <thead>
+        <tr>
+          <th scope="col" className="num">
+            Row
+          </th>
+          <th scope="col">Insider</th>
+          <th scope="col">Trade</th>
+          <th scope="col">Date</th>
+          <th scope="col" className="num">
+            Shares
+          </th>
+          <th scope="col" className="num">
+            Price
+          </th>
+          <th scope="col" className="num">
+            Holding after
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={`${r.accession}-${r.id}-${r.row}`}>
+            <td className="num">{r.row + 1}</td>
+            <th scope="row">
+              {ownerText(r.owner_name, r.owner_cik)}
+              <div className="muted small">
+                {fieldValue(r, "direct_indirect")}
+                {r.derivative ? ", option or derivative" : ""}
+              </div>
+            </th>
+            <td>{codeLabel(r.code)}</td>
+            <td>{r.transaction_date}</td>
+            <td className="num">{fieldValue(r, "shares")}</td>
+            <td className="num">{fieldValue(r, "price")}</td>
+            <td className="num">{fieldValue(r, "shares_after")}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function ComparisonBlock({ c, current }: { c: AmendmentComparison; current: string }) {
+  const heading =
+    c.later.receipt.accession === current
+      ? `What changed from ${c.earlier.form_type} ${c.earlier.receipt.accession}`
+      : `What changed in ${c.later.form_type} ${c.later.receipt.accession}`;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <h3 style={{ fontSize: 13.5, margin: "12px 0 4px" }}>{heading}</h3>
+      <p className="small muted" style={{ margin: "0 0 6px" }}>
+        Earlier version:{" "}
+        <FilingRef accession={c.earlier.receipt.accession} /> ({c.earlier.form_type}, public{" "}
+        {versionPublicText(c.earlier)}) · Amendment:{" "}
+        <FilingRef accession={c.later.receipt.accession} /> ({c.later.form_type}, public{" "}
+        {versionPublicText(c.later)})
+      </p>
+      <p role="status" style={{ margin: "0 0 6px" }}>
+        {comparisonSummary(c)}
+      </p>
+      {c.changed.length > 0 && (
+        <table>
+          <caption className="sr-only">Rows and fields changed between the two linked versions</caption>
+          <thead>
+            <tr>
+              <th scope="col" className="num">
+                Row
+              </th>
+              <th scope="col">Insider</th>
+              <th scope="col">Changed fields (old → new)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.changed.map((ch) => (
+              <tr key={`${ch.before.id}-${ch.after.id}`}>
+                <td className="num">
+                  {ch.before.row === ch.after.row
+                    ? ch.before.row + 1
+                    : `${ch.before.row + 1} → ${ch.after.row + 1}`}
+                </td>
+                <th scope="row">
+                  {ownerText(ch.after.owner_name ?? ch.before.owner_name, ch.after.owner_cik)}
+                  <div className="muted small">
+                    {codeLabel(ch.after.code)} · {ch.after.transaction_date}
+                  </div>
+                </th>
+                <td>
+                  <ul className="plain">
+                    {changeLines(ch.before, ch.after, ch.changed).map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {c.added.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <h4 style={{ fontSize: 12.5, margin: "8px 0 2px" }}>
+            Added in the amendment ({count(c.added.length)})
+          </h4>
+          <SimpleRowsTable
+            rows={c.added}
+            caption="Rows added in the amendment with no earlier row replaced"
+          />
+        </div>
+      )}
+      {c.not_repeated.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <h4 style={{ fontSize: 12.5, margin: "8px 0 2px" }}>
+            Not repeated in the amendment ({count(c.not_repeated.length)})
+          </h4>
+          <p className="small muted" style={{ margin: "0 0 4px" }}>
+            These rows appeared in the earlier version and are not linked to any row of this amendment. An amendment
+            may repeat only part of a filing, so this does not mean a trade was removed or undone.
+          </p>
+          <SimpleRowsTable
+            rows={c.not_repeated}
+            caption="Rows from the earlier version not repeated in the amendment"
+          />
+        </div>
+      )}
+      <p className="small muted" style={{ margin: "8px 0 0" }}>
+        Linked Form 3/4/5 restatements pair rows by position. If a filer reordered rows, unchanged trades can look
+        like corrections. Open both filings to check.
+      </p>
+    </div>
   );
 }
 
@@ -265,8 +417,15 @@ function View({ f }: { f: FilingResponse }) {
           {f.amends && (
             <p>
               This amends{" "}
-              {f.amends.original_accession ? <FilingRef accession={f.amends.original_accession} /> : "an earlier report"}:{" "}
-              {amendmentText(f.amends)}.
+              {f.amends.original_accession ? <FilingRef accession={f.amends.original_accession} /> : "an earlier report"}
+              {f.amends.replaces_accession &&
+                f.amends.replaces_accession !== f.amends.original_accession && (
+                  <>
+                    {" "}
+                    (directly replacing <FilingRef accession={f.amends.replaces_accession} />)
+                  </>
+                )}
+              : {amendmentText(f.amends)}.
             </p>
           )}
           {f.amended_by.length > 0 && (
@@ -275,13 +434,28 @@ function View({ f }: { f: FilingResponse }) {
                 <li key={a.amendment.accession}>
                   Amended by <FilingRef accession={a.amendment.accession} knownOn={a.amendment.known_on} /> ({a.form_type}):{" "}
                   {amendmentText(a)}.
+                  {a.outcome === "loaded" && !isDirectReplacement(a, f.accession) && a.replaces_accession && (
+                    <>
+                      {" "}
+                      This later amendment replaced <FilingRef accession={a.replaces_accession} />; open it to compare
+                      those versions directly.
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
           )}
+          {f.comparisons.map((c) => (
+            <ComparisonBlock
+              key={`${c.earlier.receipt.accession}-${c.later.receipt.accession}`}
+              c={c}
+              current={f.accession}
+            />
+          ))}
           <p className="small muted">
             The ledger never overwrites a row: an amendment that restates a report adds new rows that point at the old
-            ones, and one that does not is kept aside with the reason.
+            ones, and one that does not is kept aside with the reason. Comparisons are shown only for links the ledger
+            applied.
           </p>
         </div>
       )}

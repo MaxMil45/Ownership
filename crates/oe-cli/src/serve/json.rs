@@ -1008,6 +1008,42 @@ fn amendment_ref_json(a: &oe_store::AmendmentRef) -> String {
     )
 }
 
+fn version_ref_json(v: &oe_store::VersionRef) -> String {
+    format!(
+        "{{\"receipt\":{},\"form_type\":{},\"accepted_time_et\":{}}}",
+        receipt_json(&v.receipt),
+        json_string(&v.form_type),
+        opt_str(v.accepted_time_et.as_deref())
+    )
+}
+
+fn comparison_json(c: &oe_store::AmendmentComparison) -> String {
+    let changed: Vec<String> = c
+        .changed
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"before\":{},\"after\":{},\"changed\":{}}}",
+                as_of_row_json(&r.before),
+                as_of_row_json(&r.after),
+                changed_json(&r.changed)
+            )
+        })
+        .collect();
+    let added: Vec<String> = c.added.iter().map(as_of_row_json).collect();
+    let not_repeated: Vec<String> = c.not_repeated.iter().map(as_of_row_json).collect();
+    format!(
+        "{{\"earlier\":{},\"later\":{},\"reason\":{},\"changed\":[{}],\"unchanged\":{},\"added\":[{}],\"not_repeated\":[{}]}}",
+        version_ref_json(&c.earlier),
+        version_ref_json(&c.later),
+        json_string(&c.reason),
+        changed.join(","),
+        c.unchanged,
+        added.join(","),
+        not_repeated.join(",")
+    )
+}
+
 pub(crate) fn filing_json(v: &oe_store::FilingView) -> String {
     let owners: Vec<String> = v
         .owners
@@ -1061,7 +1097,7 @@ pub(crate) fn filing_json(v: &oe_store::FilingView) -> String {
         })
         .collect();
     format!(
-        "{{\"accession\":{},\"form_type\":{},\"kind\":{},\"filer_cik\":{},\"accepted_at\":{},\"accepted_time_et\":{},\"known_on\":{},\"filing_date_only\":{},\"source\":{},\"source_url\":{},\"fetched_at\":{},\"raw_sha256\":{},\"url\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owners\":[{}],\"rows\":[{}],\"held_rows\":[{}],\"amends\":{},\"amended_by\":[{}],\"sections\":[{}],\"events\":[{}]}}",
+        "{{\"accession\":{},\"form_type\":{},\"kind\":{},\"filer_cik\":{},\"accepted_at\":{},\"accepted_time_et\":{},\"known_on\":{},\"filing_date_only\":{},\"source\":{},\"source_url\":{},\"fetched_at\":{},\"raw_sha256\":{},\"url\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"owners\":[{}],\"rows\":[{}],\"held_rows\":[{}],\"amends\":{},\"amended_by\":[{}],\"comparisons\":[{}],\"sections\":[{}],\"events\":[{}]}}",
         json_string(&v.accession),
         json_string(&v.form_type),
         json_string(v.kind),
@@ -1085,6 +1121,11 @@ pub(crate) fn filing_json(v: &oe_store::FilingView) -> String {
         v.amended_by
             .iter()
             .map(amendment_ref_json)
+            .collect::<Vec<_>>()
+            .join(","),
+        v.comparisons
+            .iter()
+            .map(comparison_json)
             .collect::<Vec<_>>()
             .join(","),
         sections.join(","),
