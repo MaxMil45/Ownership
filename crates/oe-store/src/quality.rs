@@ -278,12 +278,19 @@ pub struct QualityReport {
 
 impl QualityReport {
     pub fn recall_linked(&self) -> Option<f64> {
-        (self.same_evaluated > 0).then(|| self.same_linked as f64 / self.same_evaluated as f64)
+        if self.same_evaluated > 0 {
+            Some(self.same_linked as f64 / self.same_evaluated as f64)
+        } else {
+            None
+        }
     }
 
     pub fn recall_auto(&self) -> Option<f64> {
-        (self.same_auto_evaluated > 0)
-            .then(|| self.same_auto_linked as f64 / self.same_auto_evaluated as f64)
+        if self.same_auto_evaluated > 0 {
+            Some(self.same_auto_linked as f64 / self.same_auto_evaluated as f64)
+        } else {
+            None
+        }
     }
 
     pub fn recall_with_review(&self) -> Option<f64> {

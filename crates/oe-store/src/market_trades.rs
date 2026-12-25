@@ -190,7 +190,11 @@ pub fn pct_change(code: &str, shares: f64, after: Option<f64>) -> Option<f64> {
         "S" => after + shares,
         _ => return None,
     };
-    (before > 0.0).then(|| shares / before * 100.0)
+    if before > 0.0 {
+        Some(shares / before * 100.0)
+    } else {
+        None
+    }
 }
 
 /// Order of the list.
