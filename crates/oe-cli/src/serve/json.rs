@@ -962,14 +962,17 @@ pub(crate) fn holder_view_json(v: &oe_store::HolderView) -> String {
                 .iter()
                 .map(|s| {
                     format!(
-                        "{{\"kind\":{},\"as_of\":{},\"filed_on\":{},\"shares\":{},\"percent\":{},\"detail\":{},\"receipt\":{}}}",
+                        "{{\"kind\":{},\"as_of\":{},\"filed_on\":{},\"shares\":{},\"percent\":{},\"detail\":{},\"receipt\":{},\"security_title\":{},\"not_repeated_in\":{},\"from_holding\":{}}}",
                         json_string(&s.kind),
                         json_string(&s.as_of),
                         json_string(&s.filed_on),
                         json_number(s.shares),
                         json_number(s.percent),
                         json_string(&s.detail),
-                        json_string(&s.receipt)
+                        json_string(&s.receipt),
+                        opt_str(s.security_title.as_deref()),
+                        opt_str(s.not_repeated_in.as_deref()),
+                        if s.from_holding { "true" } else { "false" }
                     )
                 })
                 .collect();
@@ -986,7 +989,7 @@ pub(crate) fn holder_view_json(v: &oe_store::HolderView) -> String {
         })
         .collect();
     format!(
-        "{{\"holders\":{{\"cik\":{},\"period\":{},\"outstanding\":{},\"total_lines\":{},\"managers_13f\":{},\"stakes_listed\":{},\"stakes_exited\":{},\"insiders_listed\":{},\"rows\":[{}]}}}}",
+        "{{\"holders\":{{\"cik\":{},\"period\":{},\"outstanding\":{},\"total_lines\":{},\"managers_13f\":{},\"stakes_listed\":{},\"stakes_exited\":{},\"insiders_listed\":{},\"insider_details_missing\":{},\"rows\":[{}]}}}}",
         v.issuer_cik,
         opt_str(v.period.as_deref()),
         v.outstanding.as_ref().map_or_else(
@@ -1002,6 +1005,7 @@ pub(crate) fn holder_view_json(v: &oe_store::HolderView) -> String {
         v.stakes_listed,
         v.stakes_exited,
         v.insiders_listed,
+        v.insider_details_missing,
         rows.join(",")
     )
 }

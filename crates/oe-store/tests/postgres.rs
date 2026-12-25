@@ -110,7 +110,8 @@ fn migrate_is_idempotent() {
             "0045_form_d",
             "0046_washington",
             "0047_fund_moves",
-            "0048_npx_votes"
+            "0048_npx_votes",
+            "0049_ownership_details"
         ]
     );
     assert!(
@@ -321,6 +322,12 @@ fn copy_as(p: &Prepared, accession: &str, accepted_at: &str) -> Prepared {
     c.filing.raw_sha256 = format!("{:0>64}", accession.replace('-', ""));
     for t in &mut c.transactions {
         t.accession = accession.into();
+    }
+    for d in &mut c.transaction_details {
+        d.accession = accession.into();
+    }
+    for h in &mut c.holdings {
+        h.accession = accession.into();
     }
     c
 }
@@ -2611,6 +2618,231 @@ fn the_holder_view_joins_stakes_filings_and_insider_holdings() {
         assert_eq!((m.prev_period.as_deref(), m.rows.len()), (None, 1));
     }
     assert!(count(&mut s.client, "SELECT count(*) FROM schedule13_filing") >= 14);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn insider_holdings_classes_trusts_amendments_and_reload() {
+    let mut s = Scratch::new("insider_holdings");
+    migrate(&mut s.client).unwrap();
+
+    let prep = |acc: &str, accepted: &str, xml: &str| {
+        let side = Sidecar::parse(&format!(
+            "accession={acc}\naccepted={accepted}Z\nurl=https://www.sec.gov/Archives/edgar/data/9999901/{acc}.txt\n"
+        ));
+        prepare(xml, &side).unwrap()
+    };
+    let doc_xml = |form: &str,
+                   period: &str,
+                   orig: Option<&str>,
+                   owners: &[(u64, &str)],
+                   body: &str| {
+        let orig_tag = orig
+            .map(|d| format!("<dateOfOriginalSubmission>{d}</dateOfOriginalSubmission>"))
+            .unwrap_or_default();
+        let owner_tags: String = owners
+            .iter()
+            .map(|(cik, name)| {
+                format!(
+                    "<reportingOwner><reportingOwnerId><rptOwnerCik>{cik}</rptOwnerCik><rptOwnerName>{name}</rptOwnerName></reportingOwnerId><reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship></reportingOwner>"
+                )
+            })
+            .collect();
+        format!(
+            "<ownershipDocument><documentType>{form}</documentType><periodOfReport>{period}</periodOfReport>{orig_tag}<issuer><issuerCik>9999901</issuerCik><issuerName>Synthetic Widgets Inc</issuerName><issuerTradingSymbol>SYNW</issuerTradingSymbol></issuer>{owner_tags}{body}</ownershipDocument>"
+        )
+    };
+
+    // 1. Holding-only Form 3 with direct, indirect trust, derivative (stored, not shown).
+    let f3 = prep(
+        "0009999901-26-000001",
+        "2026-03-01T16:00:00",
+        &doc_xml(
+            "3",
+            "2026-02-28",
+            None,
+            &[(9999911, "Owner Alpha")],
+            "<nonDerivativeTable>
+                <nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>1000</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeHolding>
+                <nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>500</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By Trust A</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+            </nonDerivativeTable>
+            <derivativeTable>
+                <derivativeHolding><securityTitle><value>Stock Option</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>9999</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></derivativeHolding>
+            </derivativeTable>",
+        ),
+    );
+    // 2. 3/A with holdings only replaces the original 3 (never counts both).
+    let f3a = prep(
+        "0009999901-26-000002",
+        "2026-03-05T16:00:00",
+        &doc_xml(
+            "3/A",
+            "2026-02-28",
+            Some("2026-03-01"),
+            &[(9999911, "Owner Alpha")],
+            "<nonDerivativeTable>
+                <nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>1200</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeHolding>
+                <nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>500</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By Trust A</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+            </nonDerivativeTable>",
+        ),
+    );
+    // 3. Joint filing Form 4 with trade + second trust + value-only holding + Class B.
+    let f4 = prep(
+        "0009999901-26-000003",
+        "2026-04-02T16:00:00",
+        &doc_xml(
+            "4",
+            "2026-04-01",
+            None,
+            &[(9999911, "Owner Alpha"), (9999912, "Alpha Co-Owner")],
+            "<nonDerivativeTable>
+                <nonDerivativeTransaction><securityTitle><value>Common Stock</value></securityTitle><transactionDate><value>2026-04-01</value></transactionDate><transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>100</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts><postTransactionAmounts><sharesOwnedFollowingTransaction><value>1300</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeTransaction>
+                <nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>250</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By Trust B</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+                <nonDerivativeHolding><securityTitle><value>Class B Common</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>75</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeHolding>
+                <nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><valueOwnedFollowingTransaction><value>50000</value></valueOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By 401(k)</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+            </nonDerivativeTable>",
+        ),
+    );
+    // 4. Late older filing (should not overwrite newer balance).
+    let f4_late = prep(
+        "0009999901-26-000004",
+        "2026-05-01T16:00:00",
+        &doc_xml(
+            "4",
+            "2026-01-15",
+            None,
+            &[(9999911, "Owner Alpha")],
+            "<nonDerivativeTable>
+                <nonDerivativeTransaction><securityTitle><value>Common Stock</value></securityTitle><transactionDate><value>2026-01-15</value></transactionDate><transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>10</value></transactionShares><transactionPricePerShare><value>9</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts><postTransactionAmounts><sharesOwnedFollowingTransaction><value>10</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeTransaction>
+            </nonDerivativeTable>",
+        ),
+    );
+    // 5. Load twice: second load changes nothing.
+    load_batch(
+        &mut s.client,
+        &[f3.clone(), f3a.clone(), f4.clone(), f4_late.clone()],
+    )
+    .unwrap();
+    let counts = |c: &mut Client| -> (i64, i64, i64) {
+        (
+            c.query_one("SELECT count(*) FROM ownership_filing_detail", &[])
+                .unwrap()
+                .get(0),
+            c.query_one("SELECT count(*) FROM ownership_holding", &[])
+                .unwrap()
+                .get(0),
+            c.query_one("SELECT count(*) FROM insider_transaction_detail", &[])
+                .unwrap()
+                .get(0),
+        )
+    };
+    let c1 = counts(&mut s.client);
+    assert_eq!(c1, (4, 8, 2)); // 3+2+3 holdings (incl. 1 derivative), 2 tx details
+    let r2 = load_batch(&mut s.client, &[f3, f3a, f4, f4_late]).unwrap();
+    assert_eq!(r2.filings_new, 0);
+    assert_eq!(counts(&mut s.client), c1);
+
+    let hv = oe_store::holder_view(&mut s.client, 9999901, 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hv.insider_details_missing, 0);
+    assert_eq!(hv.insiders_listed, 1); // joint filing kept on first owner
+    assert_eq!(hv.rows.len(), 1);
+    let alpha = &hv.rows[0];
+    assert_eq!(alpha.shares, 1300.0); // never summed
+                                      // Expected: direct 1300 (04-01), Trust B 250 (04-01), Class B 75 (04-01),
+                                      // Trust A 500 (02-28, from 3/A, NOT repeated in 04-02 filing).
+                                      // Derivative (9999) and value-only 401(k) are excluded; original 3 (1000) replaced by 3/A (1200) -> 04-01 (1300).
+    let mut got: Vec<(f64, String, Option<String>)> = alpha
+        .sources
+        .iter()
+        .map(|src| {
+            (
+                src.shares.unwrap(),
+                src.as_of.clone(),
+                src.not_repeated_in.clone(),
+            )
+        })
+        .collect();
+    got.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    assert_eq!(
+        got,
+        [
+            (75.0, "2026-04-01".into(), None),
+            (250.0, "2026-04-01".into(), None),
+            (500.0, "2026-02-28".into(), Some("2026-04-02".into())),
+            (1300.0, "2026-04-01".into(), None),
+        ]
+    );
+
+    // 6. Simulate a filing loaded the old way (before 0049), then reloaded with details.
+    let legacy = prep(
+        "0009999901-26-000005",
+        "2026-04-10T16:00:00",
+        &doc_xml(
+            "4",
+            "2026-04-09",
+            None,
+            &[(9999913, "Owner Beta")],
+            "<nonDerivativeTable>
+                <nonDerivativeTransaction><securityTitle><value>Class A Common</value></securityTitle><transactionDate><value>2026-04-09</value></transactionDate><transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>40</value></transactionShares><transactionPricePerShare><value>5</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts><postTransactionAmounts><sharesOwnedFollowingTransaction><value>40</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeTransaction>
+                <nonDerivativeHolding><securityTitle><value>Class A Common</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>88</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By IRA</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+            </nonDerivativeTable>",
+        ),
+    );
+    let mut old_way = legacy.clone();
+    old_way.transaction_details.clear();
+    old_way.holdings.clear();
+    // Insert directly without ownership_filing_detail to simulate pre-0049 state.
+    s.client
+        .execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256, source)
+             VALUES ($1, '4', 9999913, '2026-04-10 16:00:00+00', 'https://www.sec.gov/x', $2, 'xml')",
+            &[&old_way.filing.accession, &old_way.filing.raw_sha256],
+        )
+        .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative, transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after, direct_indirect, plan_10b5_1)
+             VALUES ($1, 0, 9999901, 9999913, false, '2026-04-09', '2026-04-10 16:00:00+00', 'P', 40, 5, 'A', 40, 'D', NULL)",
+            &[&old_way.filing.accession],
+        )
+        .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker) VALUES ($1, 9999901, 'Synthetic Widgets Inc', 'SYNW')",
+            &[&old_way.filing.accession],
+        )
+        .unwrap();
+    s.client
+        .execute(
+            "INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director, is_officer, is_ten_percent_owner, is_other, officer_title)
+             VALUES ($1, 0, 9999913, 'Owner Beta', true, false, false, false, NULL)",
+            &[&old_way.filing.accession],
+        )
+        .unwrap();
+    let hv_before = oe_store::holder_view(&mut s.client, 9999901, 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hv_before.insider_details_missing, 1);
+    let beta_before = hv_before.rows.iter().find(|r| r.ciks == [9999913]).unwrap();
+    assert_eq!(beta_before.sources.len(), 1);
+    assert_eq!(beta_before.sources[0].detail, "owned directly");
+
+    // Reload the exact same filing with the new loader: fills details and holding row.
+    load_batch(&mut s.client, &[legacy]).unwrap();
+    let hv_after = oe_store::holder_view(&mut s.client, 9999901, 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hv_after.insider_details_missing, 0);
+    let beta_after = hv_after.rows.iter().find(|r| r.ciks == [9999913]).unwrap();
+    assert_eq!(beta_after.sources.len(), 2);
+    assert!(beta_after
+        .sources
+        .iter()
+        .any(|src| src.shares == Some(88.0) && src.from_holding));
+
     s.finish();
 }
 

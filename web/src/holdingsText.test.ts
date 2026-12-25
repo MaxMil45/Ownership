@@ -66,8 +66,9 @@ describe("percent of the company", () => {
 describe("holder sources", () => {
   it("are named in plain words", () => {
     expect(sourceLabel("13g")).toBe("13G (passive stake)");
-    expect(sourceLabel("form4")).toBe("Form 4 (insider)");
+    expect(sourceLabel("form4")).toBe("Form 3/4/5 (insider)");
     expect(dateLabel("13f")).toBe("at quarter end");
+    expect(dateLabel("form4")).toBe("as of");
     expect(dateLabel("13g")).toBe("as of");
   });
   it("counts whole years", () => {

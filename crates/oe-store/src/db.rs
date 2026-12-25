@@ -206,6 +206,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0048_npx_votes",
         include_str!("../../../migrations/0048_npx_votes.sql"),
     ),
+    (
+        "0049_ownership_details",
+        include_str!("../../../migrations/0049_ownership_details.sql"),
+    ),
 ];
 
 #[derive(Debug)]
@@ -315,6 +319,17 @@ CREATE TEMP TABLE stage_owner_role (
 ) ON COMMIT DROP;
 CREATE TEMP TABLE stage_issuer (
     accession text, issuer_cik bigint, issuer_name text, ticker text
+) ON COMMIT DROP;
+CREATE TEMP TABLE stage_filing_detail (
+    accession text, period_of_report date
+) ON COMMIT DROP;
+CREATE TEMP TABLE stage_tx_detail (
+    accession text, row_in_filing integer, security_title text, nature_of_ownership text
+) ON COMMIT DROP;
+CREATE TEMP TABLE stage_holding (
+    accession text, row_in_filing integer, issuer_cik bigint, owner_cik bigint,
+    is_derivative boolean, period_of_report date, security_title text, shares text,
+    direct_indirect text, nature_of_ownership text
 ) ON COMMIT DROP;";
 
 const INSERT_FILING: &str = "
@@ -384,6 +399,33 @@ FROM stage_amend_tx s
 JOIN stage_filing sf ON sf.accession = s.accession
 JOIN filing f ON f.accession = s.accession AND f.raw_sha256 = sf.raw_sha256
 ON CONFLICT DO NOTHING";
+
+const INSERT_FILING_DETAIL: &str = "
+INSERT INTO ownership_filing_detail (accession, period_of_report)
+SELECT s.accession, s.period_of_report
+FROM stage_filing_detail s
+JOIN stage_filing sf ON sf.accession = s.accession
+JOIN filing f ON f.accession = s.accession AND f.raw_sha256 = sf.raw_sha256
+ON CONFLICT (accession) DO NOTHING";
+
+const INSERT_TX_DETAIL: &str = "
+INSERT INTO insider_transaction_detail (accession, row_in_filing, security_title, nature_of_ownership)
+SELECT s.accession, s.row_in_filing, s.security_title, s.nature_of_ownership
+FROM stage_tx_detail s
+JOIN stage_filing sf ON sf.accession = s.accession
+JOIN filing f ON f.accession = s.accession AND f.raw_sha256 = sf.raw_sha256
+ON CONFLICT (accession, row_in_filing) DO NOTHING";
+
+const INSERT_HOLDING: &str = "
+INSERT INTO ownership_holding (
+    accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+    period_of_report, security_title, shares, direct_indirect, nature_of_ownership)
+SELECT s.accession, s.row_in_filing, s.issuer_cik, s.owner_cik, s.is_derivative,
+       s.period_of_report, s.security_title, s.shares::numeric, s.direct_indirect, s.nature_of_ownership
+FROM stage_holding s
+JOIN stage_filing sf ON sf.accession = s.accession
+JOIN filing f ON f.accession = s.accession AND f.raw_sha256 = sf.raw_sha256
+ON CONFLICT (accession, row_in_filing) DO NOTHING";
 
 /// Amendments without a link yet, oldest first, with the number of reports
 /// that could be the one amended: a reporting owner in common, same issuer,
@@ -599,6 +641,27 @@ pub fn load_batch_with(
         }
         w.finish()?;
     }
+    {
+        let mut w = tx.copy_in("COPY stage_filing_detail FROM STDIN")?;
+        for p in batch {
+            w.write_all(p.filing_detail_copy_line().as_bytes())?;
+        }
+        w.finish()?;
+    }
+    {
+        let mut w = tx.copy_in("COPY stage_tx_detail FROM STDIN")?;
+        for p in batch {
+            w.write_all(p.transaction_detail_copy_lines().as_bytes())?;
+        }
+        w.finish()?;
+    }
+    {
+        let mut w = tx.copy_in("COPY stage_holding FROM STDIN")?;
+        for p in batch {
+            w.write_all(p.holding_copy_lines().as_bytes())?;
+        }
+        w.finish()?;
+    }
 
     let filings_new = tx.execute(INSERT_FILING, &[])?;
     let rows_new = tx.execute(INSERT_TX, &[])?;
@@ -607,6 +670,9 @@ pub fn load_batch_with(
     tx.execute(INSERT_OWNER_ROLE, &[])?;
     tx.execute(INSERT_ISSUER, &[])?;
     tx.execute(INSERT_AMEND_TX, &[])?;
+    tx.execute(INSERT_FILING_DETAIL, &[])?;
+    tx.execute(INSERT_TX_DETAIL, &[])?;
+    tx.execute(INSERT_HOLDING, &[])?;
     let links = if link {
         link_amendments(&mut tx)?
     } else {

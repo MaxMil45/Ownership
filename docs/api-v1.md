@@ -454,8 +454,9 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Auth:** Required. **Cached:** 10 minutes per `(cik, limit)`.
 - **Query parameters:** `cik` (required, positive integer company CIK), optional `limit` (`1..=100`, default `30`).
 - **Response (`200`):**
-  - `{"holders": {cik, period, outstanding: {shares, as_of}|null, total_lines, managers_13f, stakes_listed, stakes_exited, insiders_listed, rows: {name, ciks, linked_by, roles, shares, sources: {kind, as_of, filed_on, shares, percent, detail, receipt}[]}[]}}`
+  - `{"holders": {cik, period, outstanding: {shares, as_of}|null, total_lines, managers_13f, stakes_listed, stakes_exited, insiders_listed, insider_details_missing, rows: {name, ciks, linked_by, roles, shares, sources: {kind, as_of, filed_on, shares, percent, detail, receipt, security_title, not_repeated_in, from_holding}[]}[]}}`
   - Or `{"holders": null}` if none.
+  - For insiders (Forms 3/4/5, `kind: "form4"`), each non-derivative line is `(owner, share class, direct/indirect, nature of ownership)` at its latest non-null balance from a trade or holding row (`from_holding` true when from `nonDerivativeHolding`, dated by the period of report). Lines are never added together; `HolderLine.shares` is the largest single line. A latest balance of `0` removes only that line; value-only rows are not shown as `0`; derivatives are not listed as shares held. If a later filing by the same owner reports the same share class without repeating a line, it is kept with `not_repeated_in` set to that later filing's date (and noted in `detail`). Linked amendments replace their original's rows including holdings; a `3/A` with no trade rows links trivially under ADR 0005 and replaces the original `3`'s holdings (never counting both). Joint filings are listed under the first owner named on the filing. Filings loaded before migration `0049_ownership_details` keep the older per-direct/indirect rule and are counted in `insider_details_missing`.
 
 ### `GET /v1/network`
 

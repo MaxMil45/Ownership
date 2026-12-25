@@ -1343,6 +1343,7 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             stakes_listed: 0,
             stakes_exited: 0,
             insiders_listed: 0,
+            insider_details_missing: 0,
             rows: vec![oe_store::HolderLine {
                 name: "Example Fund".into(),
                 ciks: vec![1067983],
@@ -1358,6 +1359,9 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                     detail: "13F".into(),
                     receipt: "https://www.sec.gov/Archives/edgar/data/1067983/000106798326000001/"
                         .into(),
+                    security_title: None,
+                    not_repeated_in: None,
+                    from_holding: false,
                 }],
             }],
         }),

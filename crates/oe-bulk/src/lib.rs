@@ -22,7 +22,7 @@ pub mod npx;
 pub mod zip;
 
 use oe_core::{
-    AcquiredDisposed, Cik, Date, Issuer, OwnershipDocument, OwnershipNature, Relationship,
+    AcquiredDisposed, Cik, Date, Holding, Issuer, OwnershipDocument, OwnershipNature, Relationship,
     ReportingOwner, Transaction, TransactionCode,
 };
 use std::collections::HashMap;
@@ -265,11 +265,22 @@ pub fn read_quarter(zip_bytes: &[u8]) -> Result<(Vec<BulkFiling>, Skipped), Bulk
         Table::parse(&String::from_utf8_lossy(&bytes))
             .map_err(|x| BulkError(format!("{name}: {x}")))
     };
+    let opt_table = |name: &str| -> Result<Option<Table>, BulkError> {
+        let Some(e) = a.find(name) else {
+            return Ok(None);
+        };
+        let bytes = a.read(e)?;
+        Table::parse(&String::from_utf8_lossy(&bytes))
+            .map(Some)
+            .map_err(|x| BulkError(format!("{name}: {x}")))
+    };
     let sub = table("SUBMISSION.tsv")?;
     let own = table("REPORTINGOWNER.tsv")?;
     let ntx = table("NONDERIV_TRANS.tsv")?;
     let dtx = table("DERIV_TRANS.tsv")?;
-    build(&sub, &own, &ntx, &dtx)
+    let nhl = opt_table("NONDERIV_HOLDING.tsv")?;
+    let dhl = opt_table("DERIV_HOLDING.tsv")?;
+    build_with_holdings(&sub, &own, &ntx, &dtx, nhl.as_ref(), dhl.as_ref())
 }
 
 /// The same as [`read_quarter`], from tables already read (for tests).
@@ -278,6 +289,18 @@ pub fn build(
     own: &Table,
     ntx: &Table,
     dtx: &Table,
+) -> Result<(Vec<BulkFiling>, Skipped), BulkError> {
+    build_with_holdings(sub, own, ntx, dtx, None, None)
+}
+
+/// The same as [`build`], plus optional `NONDERIV_HOLDING` and `DERIV_HOLDING` tables.
+pub fn build_with_holdings(
+    sub: &Table,
+    own: &Table,
+    ntx: &Table,
+    dtx: &Table,
+    nhl: Option<&Table>,
+    dhl: Option<&Table>,
 ) -> Result<(Vec<BulkFiling>, Skipped), BulkError> {
     let mut skipped = Skipped::default();
 
@@ -322,7 +345,7 @@ pub fn build(
                 "NONDERIV_TRANS_SK"
             },
         );
-        let (sk, title, date, code, shares, price, ad, after, di) = (
+        let (sk, title, date, code, shares, price, ad, after, di, nat) = (
             t.col(sk_name)?,
             t.col("SECURITY_TITLE")?,
             t.col("TRANS_DATE")?,
@@ -332,6 +355,7 @@ pub fn build(
             t.col("TRANS_ACQUIRED_DISP_CD")?,
             t.col("SHRS_OWND_FOLWNG_TRANS")?,
             t.col("DIRECT_INDIRECT_OWNERSHIP")?,
+            t.opt_col("NATURE_OF_OWNERSHIP"),
         );
         for r in &t.rows {
             let Some(d) = parse_date(&r[date]) else {
@@ -359,6 +383,46 @@ pub fn build(
                         "I" => Some(OwnershipNature::Indirect),
                         _ => None,
                     },
+                    nature_of_ownership: nat.and_then(|c| non_empty(&r[c])),
+                },
+            ));
+        }
+    }
+
+    let mut holdings: HashMap<&str, Vec<(bool, u64, Holding)>> = HashMap::new();
+    for (opt_t, derivative) in [(nhl, false), (dhl, true)] {
+        let Some(t) = opt_t else {
+            continue;
+        };
+        let (acc, sk_name) = (
+            t.col("ACCESSION_NUMBER")?,
+            if derivative {
+                "DERIV_HOLDING_SK"
+            } else {
+                "NONDERIV_HOLDING_SK"
+            },
+        );
+        let (sk, title, shares, di, nat) = (
+            t.col(sk_name)?,
+            t.col("SECURITY_TITLE")?,
+            t.col("SHRS_OWND_FOLWNG_TRANS")?,
+            t.col("DIRECT_INDIRECT_OWNERSHIP")?,
+            t.opt_col("NATURE_OF_OWNERSHIP"),
+        );
+        for r in &t.rows {
+            holdings.entry(r[acc].as_str()).or_default().push((
+                derivative,
+                r[sk].trim().parse().unwrap_or(u64::MAX),
+                Holding {
+                    is_derivative: derivative,
+                    security_title: r[title].trim().to_string(),
+                    shares: number(&r[shares]),
+                    ownership: match r[di].trim() {
+                        "D" => Some(OwnershipNature::Direct),
+                        "I" => Some(OwnershipNature::Indirect),
+                        _ => None,
+                    },
+                    nature_of_ownership: nat.and_then(|c| non_empty(&r[c])),
                 },
             ));
         }
@@ -399,6 +463,8 @@ pub fn build(
         known.insert(acc.to_string());
         let mut rows = txns.remove(acc).unwrap_or_default();
         rows.sort_by_key(|(d, sk, _)| (*d, *sk));
+        let mut hrows = holdings.remove(acc).unwrap_or_default();
+        hrows.sort_by_key(|(d, sk, _)| (*d, *sk));
         out.push(BulkFiling {
             accession: acc.to_string(),
             filing_date,
@@ -415,6 +481,7 @@ pub fn build(
                 aff_10b5_1: saff.and_then(|i| oe_core::text::parse_flag(&r[i])),
                 not_subject_to_section16: snot16.and_then(|i| oe_core::text::parse_flag(&r[i])),
                 transactions: rows.into_iter().map(|(_, _, t)| t).collect(),
+                holdings: hrows.into_iter().map(|(_, _, h)| h).collect(),
             },
         });
     }
@@ -555,6 +622,62 @@ mod tests {
             .unwrap_err()
             .0
             .contains("REPORTINGOWNER"));
+    }
+
+    #[test]
+    fn canonical_text_is_byte_identical_with_and_without_holdings_and_nature() {
+        let (s, o, n, d) = tables();
+        let (without, _) = build(&s, &o, &n, &d).unwrap();
+        let nhl = Table::parse(
+            "ACCESSION_NUMBER\tNONDERIV_HOLDING_SK\tSECURITY_TITLE\tSHRS_OWND_FOLWNG_TRANS\tDIRECT_INDIRECT_OWNERSHIP\tNATURE_OF_OWNERSHIP\n\
+0009999901-26-000001\t10\tCommon Stock\t2500.0\tI\tBy Trust A\n\
+0009999901-26-000001\t20\tClass B Common\t\tI\tBy Trust B\n",
+        )
+        .unwrap();
+        let dhl = Table::parse(
+            "ACCESSION_NUMBER\tDERIV_HOLDING_SK\tSECURITY_TITLE\tSHRS_OWND_FOLWNG_TRANS\tDIRECT_INDIRECT_OWNERSHIP\tNATURE_OF_OWNERSHIP\n\
+0009999901-26-000001\t5\tStock Option\t300.0\tD\t\n",
+        )
+        .unwrap();
+        let ntx_nat = Table::parse(
+            "ACCESSION_NUMBER\tNONDERIV_TRANS_SK\tSECURITY_TITLE\tTRANS_DATE\tTRANS_CODE\tTRANS_SHARES\tTRANS_PRICEPERSHARE\tTRANS_ACQUIRED_DISP_CD\tSHRS_OWND_FOLWNG_TRANS\tDIRECT_INDIRECT_OWNERSHIP\tNATURE_OF_OWNERSHIP\n\
+0009999901-26-000001\t20\tCommon Stock\t29-JUL-2026\tS\t500.0\t10.25\tD\t9500.0\tD\t\n\
+0009999901-26-000001\t10\tCommon Stock\t28-JUL-2026\tP\t1,000.0\t9.5\tA\t10000.0\tI\tBy Family LLC\n\
+0009999901-26-000002\t30\tCommon Stock\t29-JUL-2026\t\t500.0\t10.25\tD\t9500.0\tD\t\n\
+0009999901-26-000404\t40\tCommon Stock\t29-JUL-2026\tP\t1.0\t1.0\tA\t1.0\tD\t\n",
+        )
+        .unwrap();
+        let (with, _) = build_with_holdings(&s, &o, &ntx_nat, &d, Some(&nhl), Some(&dhl)).unwrap();
+        let pinned = concat!(
+            "bulk\n",
+            "0009999901-26-000001\n",
+            "2026-07-31\n",
+            "4\n",
+            "0009999901\n",
+            "None\n",
+            "owner\t0009999911\n",
+            "owner\t0009999912\n",
+            "row\tfalse\t2026-07-28\tP\tSome(1000.0)\tSome(9.5)\tSome(Acquired)\tSome(10000.0)\tSome(Indirect)\n",
+            "row\tfalse\t2026-07-29\tS\tSome(500.0)\tSome(10.25)\tSome(Disposed)\tSome(9500.0)\tSome(Direct)\n",
+            "row\ttrue\t2026-07-28\tM\tSome(1000.0)\tSome(0.0)\tSome(Disposed)\tSome(0.0)\tSome(Direct)\n",
+        );
+        assert_eq!(canonical_text(&without[0]), pinned);
+        assert_eq!(canonical_text(&with[0]), pinned);
+        assert_eq!(with[0].document.transactions.len(), 3);
+        assert_eq!(
+            with[0].document.transactions[0]
+                .nature_of_ownership
+                .as_deref(),
+            Some("By Family LLC")
+        );
+        assert_eq!(with[0].document.holdings.len(), 3);
+        assert_eq!(with[0].document.holdings[0].shares, Some(2500.0));
+        assert_eq!(
+            with[0].document.holdings[0].nature_of_ownership.as_deref(),
+            Some("By Trust A")
+        );
+        assert_eq!(with[0].document.holdings[1].shares, None);
+        assert!(with[0].document.holdings[2].is_derivative);
     }
 
     #[test]

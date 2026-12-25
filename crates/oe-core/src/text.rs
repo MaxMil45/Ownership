@@ -117,6 +117,22 @@ pub fn fold_accent(c: char) -> char {
     }
 }
 
+/// Lower-case key with surrounding spaces trimmed and internal whitespace runs
+/// collapsed to a single space. Keeps distinct titles apart ("Class A Common
+/// Stock" != "Class B Common Stock").
+pub fn collapse_key(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for word in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        for c in word.chars() {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
 /// Words that say nothing about who someone is: suffixes, honorifics,
 /// degrees, and the legal forms of companies (ADR 0010, 2).
 const NOT_NAME_TOKENS: &[&str] = &[
@@ -407,6 +423,19 @@ pub fn tokens_match_nick(query: &[String], candidate: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collapse_key_trims_lowercases_and_collapses_spaces() {
+        assert_eq!(
+            collapse_key("  Class A\t Common  Stock "),
+            "class a common stock"
+        );
+        assert_ne!(
+            collapse_key("Class A Common Stock"),
+            collapse_key("Class B Common Stock")
+        );
+        assert_eq!(collapse_key("   "), "");
+    }
 
     #[test]
     fn nicknames_find_the_formal_first_name() {

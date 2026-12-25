@@ -135,7 +135,10 @@ pub use forward::{
     StoredPrediction,
 };
 pub use gate3::{gate3_coverage, gate3_sample, Gate3Coverage, Gate3Line};
-pub use holders::{holder_view, join_holders, HolderLine, HolderSource, HolderView, RawHolder};
+pub use holders::{
+    holder_view, join_holders, resolve_insider_holdings, HolderLine, HolderSource, HolderView,
+    InsiderBalanceRow, RawHolder, ResolvedHolding,
+};
 pub use house::{
     house_reports_to_read, member_activity, member_activity_for, official_trades,
     replace_house_transactions, HouseLoadReport, HouseRead, HouseTxRow, MemberActivity,
@@ -238,7 +241,8 @@ pub use review::{
     MAX_PAGE as REVIEW_PAGE,
 };
 pub use rows::{
-    prepare, prepare_bulk, FilingRow, OwnerRole, PrepareError, Prepared, Sidecar, TransactionRow,
+    prepare, prepare_bulk, FilingRow, HoldingRow, OwnerRole, PrepareError, Prepared, Sidecar,
+    TransactionDetailRow, TransactionRow,
 };
 pub use shares::{
     build_issuer_shares, companyfacts_loaded_ciks, missing_share_counts, periods_for_shares,
