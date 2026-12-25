@@ -12,13 +12,16 @@
 //!   at its most recent balance from either a trade or a holding row. Lines are
 //!   never added together. If a later filing by the same owner reports the same
 //!   share class without repeating a line, the line is kept and marked
-//!   `not_repeated_in`. Amendments linked as `loaded` replace their original's
-//!   rows (holdings included; note that a `3/A` with no trade rows links
-//!   trivially under ADR 0005, so its holdings replace the original `3`'s
-//!   holdings — never counting both, though a supplementing `3/A` can drop an
-//!   omitted line until reported again). Filings loaded before migration 0049
-//!   (no row in `ownership_filing_detail`) keep the previous per-direct/indirect
-//!   balance rule and are counted in `insider_details_missing`.
+//!   `not_repeated_in`. For `loaded` amendments, trade rows use
+//!   `supersedes_id`; holding rows are kept for both the original and the
+//!   loaded amendment so a supplementing `3/A` or `4/A` never hides untouched
+//!   holdings (the same line takes the amendment's number because it was
+//!   accepted later; omitted lines of a repeated class get `not_repeated_in`;
+//!   unrepeated classes stay unmarked; nothing is counted twice). Unlinked,
+//!   held-back, and ambiguous amendments stay excluded. Filings loaded before
+//!   migration 0049 (no row in `ownership_filing_detail`) keep the previous
+//!   per-direct/indirect balance rule and are counted in
+//!   `insider_details_missing`.
 //!
 //! Lines are joined only on evidence: the same SEC number, or, for a filing
 //! that gives no number (every 13G), the same name when exactly one investor
@@ -195,9 +198,39 @@ pub fn resolve_insider_holdings(rows: Vec<InsiderBalanceRow>) -> Vec<ResolvedHol
         lines: HashSet<SubLineKey>,
     }
 
+    let mut detailed_best: HashMap<LineKey, InsiderBalanceRow> = HashMap::new();
+    let mut detailed_mentions: HashMap<ClassKey, HashMap<String, FilingMention>> = HashMap::new();
+    // Latest date seen across all rows of each filing (accession), so a holding
+    // row dated at the filing's period_of_report (earliest trade date) is
+    // compared using its own filing's date span, not falsely treated as older
+    // than an earlier-accepted filing.
+    let mut filing_max_date: HashMap<String, String> = HashMap::new();
+    // Latest date seen in any detailed row (even 0 or NULL) for (owner_cik, di).
+    let mut detailed_latest_di: HashMap<(i64, String), String> = HashMap::new();
+    let mut legacy_best: HashMap<(i64, String), InsiderBalanceRow> = HashMap::new();
+
+    for r in &rows {
+        let entry = filing_max_date
+            .entry(r.accession.clone())
+            .or_insert_with(|| r.as_of.clone());
+        if r.as_of > *entry {
+            *entry = r.as_of.clone();
+        }
+    }
+
+    let eff_date = |r: &InsiderBalanceRow| -> String {
+        if r.from_holding {
+            filing_max_date
+                .get(&r.accession)
+                .cloned()
+                .unwrap_or_else(|| r.as_of.clone())
+        } else {
+            r.as_of.clone()
+        }
+    };
     let order_key = |r: &InsiderBalanceRow| {
         (
-            r.as_of.clone(),
+            eff_date(r),
             r.accepted_at.clone(),
             r.accession.clone(),
             !r.from_holding,
@@ -205,30 +238,28 @@ pub fn resolve_insider_holdings(rows: Vec<InsiderBalanceRow>) -> Vec<ResolvedHol
         )
     };
 
-    let mut detailed_best: HashMap<LineKey, InsiderBalanceRow> = HashMap::new();
-    let mut detailed_mentions: HashMap<ClassKey, HashMap<String, FilingMention>> = HashMap::new();
-    // Latest date seen in any detailed row (even 0 or NULL) for (owner_cik, di).
-    let mut detailed_latest_di: HashMap<(i64, String), String> = HashMap::new();
-    let mut legacy_best: HashMap<(i64, String), InsiderBalanceRow> = HashMap::new();
-
     for r in rows {
         let di = di_code(r.direct_indirect.as_deref()).to_string();
         if r.details_loaded {
             let class_k = collapse_key(&r.security_title);
             let nat_k = collapse_key(r.nature_of_ownership.as_deref().unwrap_or(""));
+            let fmax = filing_max_date
+                .get(&r.accession)
+                .cloned()
+                .unwrap_or_else(|| r.as_of.clone());
 
             let entry = detailed_mentions
                 .entry((r.owner_cik, class_k.clone()))
                 .or_default()
                 .entry(r.accession.clone())
                 .or_insert_with(|| FilingMention {
-                    max_as_of: r.as_of.clone(),
+                    max_as_of: fmax.clone(),
                     accepted_at: r.accepted_at.clone(),
                     filed_on: r.filed_on.clone(),
                     lines: HashSet::new(),
                 });
-            if r.as_of > entry.max_as_of {
-                entry.max_as_of = r.as_of.clone();
+            if fmax > entry.max_as_of {
+                entry.max_as_of = fmax;
             }
             if r.accepted_at > entry.accepted_at {
                 entry.accepted_at = r.accepted_at.clone();
@@ -236,11 +267,12 @@ pub fn resolve_insider_holdings(rows: Vec<InsiderBalanceRow>) -> Vec<ResolvedHol
             }
             entry.lines.insert((di.clone(), nat_k.clone()));
 
+            let row_eff = eff_date(&r);
             let di_entry = detailed_latest_di
                 .entry((r.owner_cik, di.clone()))
-                .or_insert_with(|| r.as_of.clone());
-            if r.as_of > *di_entry {
-                *di_entry = r.as_of.clone();
+                .or_insert_with(|| row_eff.clone());
+            if row_eff > *di_entry {
+                *di_entry = row_eff;
             }
 
             if r.shares.is_some() {
@@ -278,15 +310,17 @@ pub fn resolve_insider_holdings(rows: Vec<InsiderBalanceRow>) -> Vec<ResolvedHol
             continue;
         }
         // Check whether a strictly later filing by the same owner reported the
-        // same share class without repeating this line.
+        // same share class without repeating this line. Compare the line's own
+        // filing (its latest date, then acceptance time, then accession) with
+        // the other filing so a multi-day Form 4's holding row (dated at the
+        // earliest trade) is not marked against an earlier-accepted filing.
+        let own_max = filing_max_date
+            .get(&r.accession)
+            .map_or(r.as_of.as_str(), String::as_str);
         let not_repeated_in = detailed_mentions
             .get(&(owner_cik, class_k))
             .and_then(|filings| {
-                let line_pos = (
-                    r.as_of.as_str(),
-                    r.accepted_at.as_str(),
-                    r.accession.as_str(),
-                );
+                let line_pos = (own_max, r.accepted_at.as_str(), r.accession.as_str());
                 filings
                     .iter()
                     .filter(|(acc, fm)| {
@@ -484,6 +518,21 @@ pub fn join_holders(raw: Vec<RawHolder>) -> Vec<HolderLine> {
         add(&mut lines[at], r);
     }
     for l in &mut lines {
+        // Stale lines marked `not_repeated_in` must not set the headline figure
+        // when the holder has any unmarked source. If every source is marked,
+        // keep the largest and leave the marks visible.
+        let unmarked_max = l
+            .sources
+            .iter()
+            .filter(|s| s.not_repeated_in.is_none())
+            .filter_map(|s| s.shares)
+            .fold(None::<f64>, |acc, s| Some(acc.map_or(s, |a| a.max(s))));
+        l.shares = unmarked_max.unwrap_or_else(|| {
+            l.sources
+                .iter()
+                .filter_map(|s| s.shares)
+                .fold(0.0_f64, f64::max)
+        });
         l.sources
             .sort_by(|a, b| b.as_of.cmp(&a.as_of).then_with(|| a.kind.cmp(&b.kind)));
     }
@@ -497,11 +546,6 @@ pub fn join_holders(raw: Vec<RawHolder>) -> Vec<HolderLine> {
 }
 
 fn add(line: &mut HolderLine, r: RawHolder) {
-    if let Some(s) = r.source.shares {
-        if s > line.shares {
-            line.shares = s;
-        }
-    }
     if line.roles.is_none() {
         line.roles = r.roles;
     }
@@ -710,11 +754,7 @@ pub fn holder_view(
          WHERE h.issuer_cik = $1 AND NOT h.is_derivative
            AND coalesce(h.period_of_report, (f.accepted_at AT TIME ZONE 'America/New_York')::date) >= (now() - interval '3 years')::date
            AND coalesce(h.period_of_report, (f.accepted_at AT TIME ZONE 'America/New_York')::date) <= (f.accepted_at AT TIME ZONE 'America/New_York')::date
-           AND (f.form_type NOT LIKE '%/A' OR l.outcome = 'loaded')
-           AND NOT EXISTS (
-               SELECT 1 FROM amendment_link sup
-               WHERE sup.outcome = 'loaded' AND sup.replaces_accession = h.accession
-           )",
+           AND (f.form_type NOT LIKE '%/A' OR l.outcome = 'loaded')",
         &[&issuer_cik],
     )? {
         balance_rows.push(InsiderBalanceRow {
@@ -1407,5 +1447,222 @@ mod tests {
         let out_mix = resolve_insider_holdings(mixed);
         assert_eq!(out_mix.len(), 1);
         assert_eq!(out_mix[0].security_title.as_deref(), Some("Common Stock"));
+    }
+
+    #[test]
+    fn stale_not_repeated_line_does_not_set_headline_when_unmarked_exists() {
+        let mut stale = raw("form4", Some(10), "Owner", 5_000.0, "2026-03-01");
+        stale.source.not_repeated_in = Some("2026-04-01".into());
+        let current = raw("form4", Some(10), "Owner", 1_200.0, "2026-04-01");
+        let lines = join_holders(vec![stale, current]);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].shares, 1_200.0);
+
+        let mut all_stale_a = raw("form4", Some(11), "Owner B", 300.0, "2026-02-01");
+        all_stale_a.source.not_repeated_in = Some("2026-03-01".into());
+        let mut all_stale_b = raw("form4", Some(11), "Owner B", 900.0, "2026-02-15");
+        all_stale_b.source.not_repeated_in = Some("2026-03-01".into());
+        let lines_b = join_holders(vec![all_stale_a, all_stale_b]);
+        assert_eq!(lines_b[0].shares, 900.0);
+        assert!(lines_b[0]
+            .sources
+            .iter()
+            .all(|s| s.not_repeated_in.as_deref() == Some("2026-03-01")));
+    }
+
+    #[test]
+    fn multi_day_filing_holding_row_uses_filing_latest_date_for_ordering_and_omission() {
+        // Filing 1 (accepted Dec 1): trade on Dec 2 for Trust A (1000).
+        let mut f1 = bal(
+            10,
+            "4",
+            "f1",
+            "2026-12-02",
+            "2026-12-01",
+            0,
+            false,
+            true,
+            "Common Stock",
+            Some(1_000.0),
+            Some("I"),
+            Some("By Trust A"),
+        );
+        f1.accepted_at = "2026-12-01T18:00:00.000000Z".into();
+        // Filing 2 (accepted Dec 3): trades Dec 1..Dec 3 (direct), plus Trust A
+        // holding dated period_of_report Dec 1 (1500). It is strictly later than f1.
+        let mut f2_t1 = bal(
+            10,
+            "4",
+            "f2",
+            "2026-12-01",
+            "2026-12-03",
+            0,
+            false,
+            true,
+            "Common Stock",
+            Some(100.0),
+            Some("D"),
+            None,
+        );
+        f2_t1.accepted_at = "2026-12-03T18:00:00.000000Z".into();
+        let mut f2_t2 = bal(
+            10,
+            "4",
+            "f2",
+            "2026-12-03",
+            "2026-12-03",
+            1,
+            false,
+            true,
+            "Common Stock",
+            Some(120.0),
+            Some("D"),
+            None,
+        );
+        f2_t2.accepted_at = "2026-12-03T18:00:00.000000Z".into();
+        let mut f2_h = bal(
+            10,
+            "4",
+            "f2",
+            "2026-12-01",
+            "2026-12-03",
+            0,
+            true,
+            true,
+            "Common Stock",
+            Some(1_500.0),
+            Some("I"),
+            Some("By Trust A"),
+        );
+        f2_h.accepted_at = "2026-12-03T18:00:00.000000Z".into();
+        // Filing 3 (late, accepted Dec 10): older period Nov 10 for Trust A (500).
+        let mut f3_late = bal(
+            10,
+            "4",
+            "f3",
+            "2026-11-10",
+            "2026-12-10",
+            0,
+            true,
+            true,
+            "Common Stock",
+            Some(500.0),
+            Some("I"),
+            Some("By Trust A"),
+        );
+        f3_late.accepted_at = "2026-12-10T18:00:00.000000Z".into();
+
+        let out = resolve_insider_holdings(vec![f1, f2_t1, f2_t2, f2_h, f3_late]);
+        assert_eq!(out.len(), 2);
+        let trust = out
+            .iter()
+            .find(|h| h.detail.contains("By Trust A"))
+            .unwrap();
+        // f2's holding (period Dec 1, filing max Dec 3) beats f1 (Dec 2) AND beats late f3 (Nov 10),
+        // and is NOT marked as not repeated in f1.
+        assert_eq!(trust.shares, 1_500.0);
+        assert_eq!(trust.accession, "f2");
+        assert_eq!(trust.not_repeated_in, None);
+    }
+
+    #[test]
+    fn loaded_3a_correcting_one_line_keeps_original_other_holdings() {
+        // Original 3: Class A direct (100), Class A Trust 1 (200), Class B Trust 2 (300).
+        // 3/A (same date, accepted later) corrects only Class A direct (150).
+        let mut o1 = bal(
+            10,
+            "3",
+            "orig",
+            "2026-03-01",
+            "2026-03-01",
+            0,
+            true,
+            true,
+            "Class A Common",
+            Some(100.0),
+            Some("D"),
+            None,
+        );
+        o1.accepted_at = "2026-03-01T14:00:00.000000Z".into();
+        let mut o2 = bal(
+            10,
+            "3",
+            "orig",
+            "2026-03-01",
+            "2026-03-01",
+            1,
+            true,
+            true,
+            "Class A Common",
+            Some(200.0),
+            Some("I"),
+            Some("By Trust 1"),
+        );
+        o2.accepted_at = "2026-03-01T14:00:00.000000Z".into();
+        let mut o3 = bal(
+            10,
+            "3",
+            "orig",
+            "2026-03-01",
+            "2026-03-01",
+            2,
+            true,
+            true,
+            "Class B Common",
+            Some(300.0),
+            Some("I"),
+            Some("By Trust 2"),
+        );
+        o3.accepted_at = "2026-03-01T14:00:00.000000Z".into();
+        let mut a1 = bal(
+            10,
+            "3/A",
+            "amend",
+            "2026-03-01",
+            "2026-03-05",
+            0,
+            true,
+            true,
+            "Class A Common",
+            Some(150.0),
+            Some("D"),
+            None,
+        );
+        a1.accepted_at = "2026-03-05T14:00:00.000000Z".into();
+
+        let out = resolve_insider_holdings(vec![o1, o2, o3, a1]);
+        assert_eq!(out.len(), 3);
+        let d = out
+            .iter()
+            .find(|h| h.detail.contains("owned directly"))
+            .unwrap();
+        let t1 = out
+            .iter()
+            .find(|h| h.detail.contains("By Trust 1"))
+            .unwrap();
+        let t2 = out
+            .iter()
+            .find(|h| h.detail.contains("By Trust 2"))
+            .unwrap();
+        assert_eq!(
+            (d.shares, d.accession.as_str(), d.not_repeated_in.as_deref()),
+            (150.0, "amend", None)
+        );
+        assert_eq!(
+            (
+                t1.shares,
+                t1.accession.as_str(),
+                t1.not_repeated_in.as_deref()
+            ),
+            (200.0, "orig", Some("2026-03-05"))
+        );
+        assert_eq!(
+            (
+                t2.shares,
+                t2.accession.as_str(),
+                t2.not_repeated_in.as_deref()
+            ),
+            (300.0, "orig", None)
+        );
     }
 }

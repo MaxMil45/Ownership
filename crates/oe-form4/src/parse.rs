@@ -356,7 +356,9 @@ fn build(doc: DocBuilder) -> Result<OwnershipDocument, ParseError> {
         holdings.push(Holding {
             is_derivative: h.is_derivative,
             security_title: h.security_title.unwrap_or_default().trim().to_string(),
-            shares: number("sharesOwnedFollowingTransaction", h.shares)?,
+            // A badly written share count on a holding row must not reject a
+            // filing that parsed before holdings were read: treat it as unstated.
+            shares: h.shares.as_deref().and_then(parse_decimal),
             ownership,
             nature_of_ownership: clean_opt(h.nature_of_ownership),
         });
@@ -480,6 +482,61 @@ mod tests {
         );
         assert!(doc.holdings[1].is_derivative);
         assert_eq!(doc.holdings[1].shares, None);
+    }
+
+    #[test]
+    fn bad_share_number_in_holding_is_ignored_but_rejected_in_trade() {
+        let holding_xml = r#"<ownershipDocument>
+            <documentType>4</documentType>
+            <periodOfReport>2026-04-01</periodOfReport>
+            <issuer><issuerCik>1</issuerCik><issuerName>Example Co</issuerName></issuer>
+            <reportingOwner>
+                <reportingOwnerId><rptOwnerCik>2</rptOwnerCik><rptOwnerName>Owner</rptOwnerName></reportingOwnerId>
+                <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship>
+            </reportingOwner>
+            <nonDerivativeTable>
+                <nonDerivativeHolding>
+                    <securityTitle><value>Common Stock</value></securityTitle>
+                    <postTransactionAmounts>
+                        <sharesOwnedFollowingTransaction><value>See footnote 1</value></sharesOwnedFollowingTransaction>
+                    </postTransactionAmounts>
+                    <ownershipNature>
+                        <directOrIndirectOwnership><value>I</value></directOrIndirectOwnership>
+                        <natureOfOwnership><value>By Trust</value></natureOfOwnership>
+                    </ownershipNature>
+                </nonDerivativeHolding>
+            </nonDerivativeTable>
+        </ownershipDocument>"#;
+        let doc = parse(holding_xml).unwrap();
+        assert_eq!(doc.holdings.len(), 1);
+        assert_eq!(doc.holdings[0].shares, None);
+
+        let trade_xml = r#"<ownershipDocument>
+            <documentType>4</documentType>
+            <periodOfReport>2026-04-01</periodOfReport>
+            <issuer><issuerCik>1</issuerCik><issuerName>Example Co</issuerName></issuer>
+            <reportingOwner>
+                <reportingOwnerId><rptOwnerCik>2</rptOwnerCik><rptOwnerName>Owner</rptOwnerName></reportingOwnerId>
+                <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship>
+            </reportingOwner>
+            <nonDerivativeTable>
+                <nonDerivativeTransaction>
+                    <securityTitle><value>Common Stock</value></securityTitle>
+                    <transactionDate><value>2026-04-01</value></transactionDate>
+                    <transactionAmounts>
+                        <transactionShares><value>not-a-number</value></transactionShares>
+                    </transactionAmounts>
+                    <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+                </nonDerivativeTransaction>
+            </nonDerivativeTable>
+        </ownershipDocument>"#;
+        assert!(matches!(
+            parse(trade_xml),
+            Err(ParseError::Invalid {
+                field: "transactionShares",
+                ..
+            })
+        ));
     }
 
     #[test]

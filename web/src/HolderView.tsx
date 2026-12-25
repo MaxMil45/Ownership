@@ -93,10 +93,11 @@ export function HolderView({ cik }: { cik: number }) {
         shown as 0; derivatives are stored but not listed as shares held. If a later filing by the same owner reports
         the same share class without repeating a line, that line stays visible and is marked &ldquo;not repeated in
         the later filing&rdquo; rather than treated as current. Only filings from the last three years are included.
-        A linked amendment replaces its original&apos;s rows (including holdings); a joint filing is listed under the
-        first owner named on the filing. Lines are joined only by the same SEC number, or by exactly the same name
-        for a 13G (it gives no number); funds of one family (BlackRock&apos;s, Vanguard&apos;s) are separate lines
-        until the investor registry links them.
+        A loaded amendment updates trade rows via its link and keeps untouched holding rows from the original so a
+        partial amendment does not hide other classes or trusts; a joint filing is listed under the first owner named
+        on the filing. Lines are joined only by the same SEC number, or by exactly the same name for a 13G (it gives
+        no number); funds of one family (BlackRock&apos;s, Vanguard&apos;s) are separate lines until the investor
+        registry links them.
       </div>
     </div>
   );

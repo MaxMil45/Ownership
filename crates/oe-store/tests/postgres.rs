@@ -2843,6 +2843,70 @@ fn insider_holdings_classes_trusts_amendments_and_reload() {
         .iter()
         .any(|src| src.shares == Some(88.0) && src.from_holding));
 
+    // 7. Partial 3/A correcting only Class A direct keeps untouched holdings from original 3.
+    let p3 = prep(
+        "0009999901-26-000006",
+        "2026-06-01T14:00:00",
+        &doc_xml(
+            "3",
+            "2026-06-01",
+            None,
+            &[(9999914, "Owner Gamma")],
+            "<nonDerivativeTable>
+                <nonDerivativeHolding><securityTitle><value>Class A Common</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>100</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeHolding>
+                <nonDerivativeHolding><securityTitle><value>Class A Common</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>200</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By Trust 1</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+                <nonDerivativeHolding><securityTitle><value>Class B Common</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>300</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By Trust 2</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+            </nonDerivativeTable>",
+        ),
+    );
+    let p3a = prep(
+        "0009999901-26-000007",
+        "2026-06-05T14:00:00",
+        &doc_xml(
+            "3/A",
+            "2026-06-01",
+            Some("2026-06-01"),
+            &[(9999914, "Owner Gamma")],
+            "<nonDerivativeTable>
+                <nonDerivativeHolding><securityTitle><value>Class A Common</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>150</value></sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeHolding>
+            </nonDerivativeTable>",
+        ),
+    );
+    load_batch(&mut s.client, &[p3, p3a]).unwrap();
+    let hv_g = oe_store::holder_view(&mut s.client, 9999901, 20)
+        .unwrap()
+        .unwrap();
+    let gamma = hv_g.rows.iter().find(|r| r.ciks == [9999914]).unwrap();
+    assert_eq!(gamma.sources.len(), 3);
+    assert_eq!(gamma.shares, 300.0);
+    let g_d = gamma
+        .sources
+        .iter()
+        .find(|x| x.detail.contains("owned directly"))
+        .unwrap();
+    let g_t1 = gamma
+        .sources
+        .iter()
+        .find(|x| x.detail.contains("By Trust 1"))
+        .unwrap();
+    let g_t2 = gamma
+        .sources
+        .iter()
+        .find(|x| x.detail.contains("By Trust 2"))
+        .unwrap();
+    assert_eq!(
+        (g_d.shares, g_d.not_repeated_in.as_deref()),
+        (Some(150.0), None)
+    );
+    assert_eq!(
+        (g_t1.shares, g_t1.not_repeated_in.as_deref()),
+        (Some(200.0), Some("2026-06-05"))
+    );
+    assert_eq!(
+        (g_t2.shares, g_t2.not_repeated_in.as_deref()),
+        (Some(300.0), None)
+    );
+
     s.finish();
 }
 
