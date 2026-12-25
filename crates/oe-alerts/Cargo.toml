@@ -9,15 +9,14 @@ rust-version.workspace = true
 [features]
 default = ["net"]
 # Delivery over HTTP. Without it, alerts can still be built, filtered and printed.
-net = ["dep:ureq", "dep:rustls", "dep:webpki-roots"]
+net = ["oe-edgar/net", "dep:rustls", "dep:webpki-roots"]
 
 [dependencies]
 oe-core.workspace = true
 oe-events.workspace = true
 oe-edgar.workspace = true
-ureq = { version = "2.10", optional = true }
 # Already in the build through ureq; used directly for SMTP over TLS.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 webpki-roots = { version = "1.0", optional = true }
 
 [dev-dependencies]

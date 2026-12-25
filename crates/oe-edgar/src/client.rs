@@ -1,5 +1,6 @@
 //! Blocking HTTP client for EDGAR (built with the `net` feature).
 
+use crate::http::{self, Request};
 use crate::ratelimit::RateLimiter;
 use crate::{validate_user_agent, UserAgentError, REQUESTS_PER_SECOND};
 use std::fmt;
@@ -53,15 +54,12 @@ impl EdgarClient {
     /// `user_agent` must name you and give an email, as the SEC requires.
     pub fn new(user_agent: &str) -> Result<Self, EdgarError> {
         let ua = validate_user_agent(user_agent).map_err(EdgarError::UserAgent)?;
-        let agent = ureq::AgentBuilder::new()
-            .user_agent(&ua)
-            .timeout(Duration::from_secs(30))
-            .build();
-        let stream_agent = ureq::AgentBuilder::new()
-            .user_agent(&ua)
-            .timeout_connect(Duration::from_secs(15))
-            .timeout_read(Duration::from_secs(60))
-            .build();
+        // ureq 3 assumes a configured header is valid and unwraps it on send.
+        ureq::http::HeaderValue::from_str(&ua).map_err(|_| {
+            EdgarError::UserAgent(UserAgentError("invalid HTTP header value".into()))
+        })?;
+        let agent = http::agent(&ua, Some(Duration::from_secs(30)));
+        let stream_agent = http::agent(&ua, None);
         Ok(EdgarClient {
             agent,
             stream_agent,
@@ -78,15 +76,8 @@ impl EdgarClient {
             env!("CARGO_PKG_VERSION"),
             " (open-source research tool)"
         );
-        let agent = ureq::AgentBuilder::new()
-            .user_agent(ua)
-            .timeout(Duration::from_secs(60))
-            .build();
-        let stream_agent = ureq::AgentBuilder::new()
-            .user_agent(ua)
-            .timeout_connect(Duration::from_secs(15))
-            .timeout_read(Duration::from_secs(60))
-            .build();
+        let agent = http::agent(ua, Some(Duration::from_secs(60)));
+        let stream_agent = http::agent(ua, None);
         EdgarClient {
             agent,
             stream_agent,
@@ -104,52 +95,22 @@ impl EdgarClient {
     /// `GET` from a JSON API, optionally with `Authorization: Token <key>`
     /// (the key is never part of a URL or an error). A 429 waits for
     /// `Retry-After`; server errors and dropped connections are tried again.
-    #[allow(clippy::result_large_err)] // ureq's own error type
     pub fn api_get(&self, url: &str, token: Option<&str>) -> Result<Vec<u8>, EdgarError> {
-        self.api_call(url, || {
-            let r = self.agent.get(url).set("Accept", "application/json");
-            match token {
-                Some(t) => r.set("Authorization", &format!("Token {t}")).call(),
-                None => r.call(),
-            }
-        })
+        self.api_call(url, Request::ApiGet(token))
     }
 
     /// `POST` a JSON body to a JSON API, with the same patience as
     /// [`EdgarClient::api_get`].
-    #[allow(clippy::result_large_err)]
     pub fn api_post_json(&self, url: &str, body: &str) -> Result<Vec<u8>, EdgarError> {
-        self.api_call(url, || {
-            self.agent
-                .post(url)
-                .set("Accept", "application/json")
-                .set("Content-Type", "application/json")
-                .send_string(body)
-        })
+        self.api_call(url, Request::ApiPost(body))
     }
 
-    #[allow(clippy::result_large_err)] // ureq's own error type
-    fn api_call(
-        &self,
-        url: &str,
-        send: impl Fn() -> Result<ureq::Response, ureq::Error>,
-    ) -> Result<Vec<u8>, EdgarError> {
+    fn api_call(&self, url: &str, request: Request<'_>) -> Result<Vec<u8>, EdgarError> {
         const SERVER_WAITS: [u64; 3] = [5, 30, 120];
         let (mut throttled, mut failures) = (0u32, 0usize);
         loop {
-            self.limiter.acquire();
-            let error = match send() {
-                Ok(response) => {
-                    let mut bytes = Vec::new();
-                    match response.into_reader().read_to_end(&mut bytes) {
-                        Ok(_) => return Ok(bytes),
-                        Err(e) => EdgarError::Body {
-                            url: url.to_string(),
-                            message: e.to_string(),
-                        },
-                    }
-                }
-                Err(ureq::Error::Status(429, response)) => {
+            let error = match http::send(&self.agent, url, request, Some(&self.limiter)) {
+                Ok(response) if response.status() == 429 => {
                     throttled += 1;
                     if throttled > 10 {
                         return Err(EdgarError::Status {
@@ -157,12 +118,13 @@ impl EdgarClient {
                             code: 429,
                         });
                     }
-                    let secs = retry_after_seconds(response.header("Retry-After"));
+                    let secs = retry_after_seconds(http::retry_after(&response));
                     eprintln!("the service asked to slow down: waiting {secs} s");
                     std::thread::sleep(Duration::from_secs(secs));
                     continue;
                 }
-                Err(ureq::Error::Status(code, _)) => {
+                Ok(response) if response.status().as_u16() >= 400 => {
+                    let code = response.status().as_u16();
                     let e = EdgarError::Status {
                         url: url.to_string(),
                         code,
@@ -171,6 +133,16 @@ impl EdgarClient {
                         return Err(e);
                     }
                     e
+                }
+                Ok(response) => {
+                    let mut bytes = Vec::new();
+                    match response.into_body().into_reader().read_to_end(&mut bytes) {
+                        Ok(_) => return Ok(bytes),
+                        Err(e) => EdgarError::Body {
+                            url: url.to_string(),
+                            message: e.to_string(),
+                        },
+                    }
                 }
                 Err(other) => EdgarError::Transport {
                     url: url.to_string(),
@@ -231,7 +203,7 @@ impl EdgarClient {
         Ok(n)
     }
 
-    fn open(&self, url: &str) -> Result<Box<dyn Read + Send + Sync + 'static>, EdgarError> {
+    fn open(&self, url: &str) -> Result<ureq::BodyReader<'static>, EdgarError> {
         self.open_with(&self.agent, url)
     }
 
@@ -239,19 +211,24 @@ impl EdgarClient {
         &self,
         agent: &ureq::Agent,
         url: &str,
-    ) -> Result<Box<dyn Read + Send + Sync + 'static>, EdgarError> {
-        self.limiter.acquire();
-        let response = agent.get(url).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => EdgarError::Status {
+    ) -> Result<ureq::BodyReader<'static>, EdgarError> {
+        let response =
+            http::send(agent, url, Request::Download, Some(&self.limiter)).map_err(|e| {
+                EdgarError::Transport {
+                    url: url.to_string(),
+                    message: e.to_string(),
+                }
+            })?;
+        let code = response.status().as_u16();
+        if code >= 400 {
+            return Err(EdgarError::Status {
                 url: url.to_string(),
                 code,
-            },
-            other => EdgarError::Transport {
-                url: url.to_string(),
-                message: other.to_string(),
-            },
-        })?;
-        Ok(response.into_reader())
+            });
+        }
+        // The convenience readers impose a 10 MiB cap. Filings and archives
+        // can be larger, so keep the unlimited streaming reader.
+        Ok(response.into_body().into_reader())
     }
 }
 
@@ -265,17 +242,4 @@ fn retry_after_seconds(header: Option<&str>) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retry_after_is_read_and_bounded() {
-        assert_eq!(retry_after_seconds(Some("7")), 7);
-        assert_eq!(
-            retry_after_seconds(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
-            60
-        );
-        assert_eq!(retry_after_seconds(None), 60);
-        assert_eq!(retry_after_seconds(Some("999999")), 900);
-    }
-}
+mod tests;
