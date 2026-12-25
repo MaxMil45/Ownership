@@ -439,6 +439,107 @@ pub fn match_json(m: &oe_store::PageMatches) -> String {
     )
 }
 
+/// The answer of `POST /v1/watchlist/new`.
+pub fn watch_news_json(n: &oe_store::WatchNews) -> String {
+    let strings =
+        |v: &mut dyn Iterator<Item = &str>| v.map(json_string).collect::<Vec<_>>().join(",");
+    let filing = |f: &oe_store::NewFiling| {
+        let trades: Vec<String> = f
+            .trades
+            .iter()
+            .map(|t| {
+                format!(
+                    "{{\"code\":{},\"derivative\":{},\"acquired_disposed\":{},\"rows\":{},\"shares\":{},\"price_min\":{},\"price_max\":{},\"price_missing\":{},\"first_trade\":{},\"last_trade\":{}}}",
+                    json_string(&t.code),
+                    t.derivative,
+                    opt_str(t.acquired_disposed.as_deref()),
+                    t.rows,
+                    opt_num(t.shares),
+                    opt_num(t.price_min),
+                    opt_num(t.price_max),
+                    t.price_missing,
+                    json_string(&t.first_trade),
+                    json_string(&t.last_trade),
+                )
+            })
+            .collect();
+        let notices: Vec<String> = f
+            .notices
+            .iter()
+            .map(|c| {
+                format!(
+                    "{{\"class_title\":{},\"units\":{}}}",
+                    json_string(&c.class_title),
+                    opt_num(c.units)
+                )
+            })
+            .collect();
+        let house: Vec<String> = f
+            .house
+            .iter()
+            .map(|t| {
+                format!(
+                    "{{\"tx_type\":{},\"asset\":{},\"amount\":{},\"tx_date\":{},\"owner\":{}}}",
+                    json_string(&t.tx_type),
+                    json_string(&t.asset),
+                    json_string(&t.amount),
+                    opt_str(t.tx_date.as_deref()),
+                    opt_str(t.owner.as_deref()),
+                )
+            })
+            .collect();
+        format!(
+            "{{\"id\":{},\"kind\":{},\"form\":{},\"amendment\":{},\"public_on\":{},\"filing_date_only\":{},\"url\":{},\"issuer_cik\":{},\"issuer_name\":{},\"ticker\":{},\"who\":[{}],\"trades\":[{}],\"notices\":[{}],\"percent\":{},\"shares\":{},\"house\":[{}],\"read\":{}}}",
+            json_string(&f.id),
+            json_string(f.kind),
+            json_string(&f.form),
+            f.amendment,
+            json_string(&f.public_on),
+            f.filing_date_only,
+            json_string(&f.url),
+            f.issuer_cik.map_or("null".to_string(), |c| c.to_string()),
+            opt_str(f.issuer_name.as_deref()),
+            opt_str(f.ticker.as_deref()),
+            strings(&mut f.who.iter().map(String::as_str)),
+            trades.join(","),
+            notices.join(","),
+            opt_num(f.percent),
+            opt_num(f.shares),
+            house.join(","),
+            f.read,
+        )
+    };
+    let items: Vec<String> = n
+        .items
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"key\":{},\"checked\":[{}],\"problem\":{},\"files_13f\":{},\"any_loaded\":{},\"first_look\":{},\"total\":{},\"rows\":[{}],\"recent\":[{}],\"markable\":{}}}",
+                json_string(&i.key),
+                strings(&mut i.checked.iter().copied()),
+                opt_str(i.problem),
+                i.files_13f,
+                i.any_loaded,
+                i.first_look,
+                i.total,
+                i.rows.iter().map(filing).collect::<Vec<_>>().join(","),
+                strings(&mut i.recent.iter().map(String::as_str)),
+                i.markable,
+            )
+        })
+        .collect();
+    format!(
+        "{{\"read_at\":{},\"newest\":{{\"ownership\":{},\"form144\":{},\"schedule13\":{},\"contest\":{},\"house\":{}}},\"items\":[{}]}}",
+        json_string(&n.read_at),
+        opt_str(n.newest.ownership.as_deref()),
+        opt_str(n.newest.form144.as_deref()),
+        opt_str(n.newest.schedule13.as_deref()),
+        opt_str(n.newest.contest.as_deref()),
+        opt_str(n.newest.house.as_deref()),
+        items.join(","),
+    )
+}
+
 pub fn lookup_json(l: &Lookup) -> String {
     match l {
         Lookup::NeedsAName => {

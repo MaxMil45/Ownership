@@ -8436,3 +8436,258 @@ fn proxy_votes_are_summed_and_a_restatement_replaces_its_series() {
     );
     s.finish();
 }
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn watch_news_lists_every_new_filing_once_and_never_skips_a_late_commit() {
+    use oe_store::{watch_news, Pin, PinId};
+    let mut s = Scratch::new("watch_new");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    // (accession, form, hours since it was public, hours since it was loaded)
+    let filing = |c: &mut Client, acc: &str, form: &str, public: i32, loaded: i32| {
+        c.execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, fetched_at, source_url, raw_sha256)
+             VALUES ($1, $2, 10, now() - make_interval(hours => $3), now() - make_interval(hours => $4),
+                     'https://www.sec.gov/', 'x')",
+            &[&acc, &form, &public, &loaded],
+        )
+        .unwrap();
+    };
+    let ownership = |c: &mut Client, acc: &str, owners: &[(i64, &str)]| {
+        c.execute(
+            "INSERT INTO ownership_filing (accession, issuer_cik) VALUES ($1, 99)",
+            &[&acc],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker)
+             VALUES ($1, 99, 'Example Co', 'EXCO')",
+            &[&acc],
+        )
+        .unwrap();
+        for (i, (cik, name)) in owners.iter().enumerate() {
+            c.execute(
+                "INSERT INTO filing_owner (accession, position, owner_cik) VALUES ($1, $2, $3)",
+                &[&acc, &(i as i32), cik],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name,
+                     is_director, is_officer, is_ten_percent_owner, is_other)
+                 VALUES ($1, $2, $3, $4, true, false, false, false)",
+                &[&acc, &(i as i32), cik, name],
+            )
+            .unwrap();
+        }
+    };
+    let stake = |c: &mut Client, acc: &str, schedule: &str, cik: Option<i64>| {
+        c.execute(
+            "INSERT INTO schedule13_filing (accession, submission_type, schedule, issuer_cik, issuer_name, class_title, rules)
+             VALUES ($1, 'x', $2::text::char(1), 99, 'Example Co', 'Common', '{}')",
+            &[&acc, &schedule],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO schedule13_person (accession, position, name, cik, percent_of_class, aggregate_shares)
+             VALUES ($1, 0, 'Alpha Fund LP', $2, 6.5, 650)",
+            &[&acc, &cik],
+        )
+        .unwrap();
+    };
+
+    // One lone purchase, filed jointly: no event rule would list it.
+    filing(c, "0000000010-26-000001", "4", 48, 47);
+    ownership(
+        c,
+        "0000000010-26-000001",
+        &[(10, "Doe Jane"), (11, "Doe Joint Trust")],
+    );
+    c.batch_execute(
+        "INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed)
+         VALUES ('0000000010-26-000001', 0, 99, 10, false, '2026-01-02', now(), 'P', 100, 2.5, 'A'),
+                ('0000000010-26-000001', 1, 99, 10, false, '2026-01-03', now(), 'P', 50, 3, 'A')",
+    )
+    .unwrap();
+    // Its amendment, waiting for its link: labelled, and its rows shown as filed.
+    filing(c, "0000000010-26-000002", "4/A", 40, 39);
+    ownership(c, "0000000010-26-000002", &[(10, "Doe Jane")]);
+    c.batch_execute(
+        "INSERT INTO amendment_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, code, shares, acquired_disposed)
+         VALUES ('0000000010-26-000002', 0, 99, 10, false, '2026-01-02', 'P', 90, 'A')",
+    )
+    .unwrap();
+    filing(c, "0000000010-26-000003", "SCHEDULE 13G", 36, 35);
+    stake(c, "0000000010-26-000003", "G", None);
+    filing(c, "0000000010-26-000004", "SCHEDULE 13D", 30, 29);
+    stake(c, "0000000010-26-000004", "D", Some(10));
+    // Public 60 days ago and loaded then; and years-old history loaded an hour ago.
+    filing(c, "0000000010-26-000005", "4", 24 * 60, 24 * 60);
+    ownership(c, "0000000010-26-000005", &[(10, "Doe Jane")]);
+    filing(c, "0000000010-20-000001", "4", 24 * 2000, 1);
+    ownership(c, "0000000010-20-000001", &[(10, "Doe Jane")]);
+
+    let company = |since: Option<String>, seen: Vec<String>| Pin {
+        key: "company:99".into(),
+        id: PinId::Company(99),
+        since,
+        seen,
+    };
+    let ids = |p: &oe_store::PinNews| p.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+
+    // First look: the last 30 days, newest first, each filing once.
+    let first = watch_news(
+        c,
+        &[
+            company(None, vec![]),
+            Pin {
+                key: "person".into(),
+                id: PinId::Investor("cik:10".into()),
+                since: None,
+                seen: vec![],
+            },
+            Pin {
+                key: "name only".into(),
+                id: PinId::Investor("holder:alpha fund".into()),
+                since: None,
+                seen: vec![],
+            },
+            Pin {
+                key: "gone".into(),
+                id: PinId::Investor("inv:nobody".into()),
+                since: None,
+                seen: vec![],
+            },
+        ],
+    )
+    .unwrap();
+    let news = &first.items[0];
+    assert_eq!(
+        ids(news),
+        [
+            "0000000010-26-000004",
+            "0000000010-26-000003",
+            "0000000010-26-000002",
+            "0000000010-26-000001"
+        ]
+    );
+    assert!(news.first_look && news.markable && news.any_loaded);
+    assert!(news.recent.is_empty(), "all were loaded over 24 hours ago");
+    let buy = &news.rows[3];
+    assert_eq!(buy.who, ["Doe Jane", "Doe Joint Trust"]);
+    assert_eq!((buy.trades.len(), buy.trades[0].rows), (1, 2));
+    assert_eq!(buy.trades[0].shares, Some(150.0));
+    assert_eq!(
+        (buy.trades[0].price_min, buy.trades[0].price_max),
+        (Some(2.5), Some(3.0))
+    );
+    let fixed = &news.rows[2];
+    assert!(fixed.amendment && !buy.amendment);
+    assert_eq!(fixed.trades[0].shares, Some(90.0));
+    assert_eq!(news.rows[1].percent, Some(6.5));
+    assert!(news.rows.iter().all(|r| r.url.contains("/edgar/data/10/")));
+    // The person: by number only, so the 13G (which gives none) is not theirs.
+    assert_eq!(
+        ids(&first.items[1]),
+        [
+            "0000000010-26-000004",
+            "0000000010-26-000002",
+            "0000000010-26-000001"
+        ]
+    );
+    assert_eq!(first.items[2].problem, Some("no_number"));
+    assert_eq!(first.items[3].problem, Some("unknown_id"));
+    assert!(first.items[2].checked.is_empty() && !first.items[2].markable);
+    assert_eq!(first.newest.form144, None);
+    assert!(first.newest.ownership.is_some());
+
+    // Marked as seen: nothing new.
+    let since = Some(first.read_at.clone());
+    let again = watch_news(c, &[company(since.clone(), news.recent.clone())]).unwrap();
+    assert_eq!(again.items[0].total, 0);
+    assert!(again.items[0].checked.len() == 4 && !again.items[0].first_look);
+
+    // A batch that started two hours before the look and committed after it.
+    filing(c, "0000000010-26-000006", "4", 3, 2);
+    ownership(c, "0000000010-26-000006", &[(10, "Doe Jane")]);
+    let late = watch_news(c, &[company(since, news.recent.clone())]).unwrap();
+    assert_eq!(ids(&late.items[0]), ["0000000010-26-000006"]);
+    assert_eq!(late.items[0].recent, ["0000000010-26-000006"]);
+
+    // Marked again. Then one more filing with exactly the same load time appears.
+    c.batch_execute(
+        "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, fetched_at, source_url, raw_sha256)
+         SELECT '0000000010-26-000007', '144', 10, accepted_at, fetched_at, source_url, 'y'
+         FROM filing WHERE accession = '0000000010-26-000006';
+         INSERT INTO form144_notice (accession, issuer_cik, issuer_name, seller_name, relationships, plan_adoption_dates)
+           VALUES ('0000000010-26-000007', 99, 'Example Co', 'Doe Jane', '{}', '{}');
+         INSERT INTO form144_security (accession, position, class_title, units)
+           VALUES ('0000000010-26-000007', 0, 'Common', 40)",
+    )
+    .unwrap();
+    let same = watch_news(
+        c,
+        &[company(
+            Some(late.read_at.clone()),
+            late.items[0].recent.clone(),
+        )],
+    )
+    .unwrap();
+    assert_eq!(ids(&same.items[0]), ["0000000010-26-000007"]);
+    assert_eq!(same.items[0].rows[0].notices[0].units, Some(40.0));
+    assert_eq!(same.items[0].recent.len(), 2, "both are remembered");
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
+fn watch_news_reads_house_reports_by_bioguide_id_only() {
+    use oe_store::{watch_news, Pin, PinId};
+    let mut s = Scratch::new("watch_house");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO official (bioguide_id, first_name, last_name) VALUES
+           ('X000001', 'Example', 'Member'), ('X000002', 'Example', 'Senator');
+         INSERT INTO house_report (doc_id, year, filing_type, prefix, last_name, first_name, suffix,
+             state_district, filed_on, scanned, source_url)
+         SELECT d, 2026, 'P', '', 'Member', 'Example', '', 'TX01', (now() - ago)::date, scanned,
+                'https://disclosures-clerk.house.gov/x.pdf'
+         FROM (VALUES ('20000001', interval '5 days', false), ('9000001', interval '6 days', true),
+                      ('20000002', interval '50 days', false)) v(d, ago, scanned);
+         INSERT INTO house_report_link (doc_id, bioguide_id, basis)
+           SELECT doc_id, 'X000001', 'test' FROM house_report;
+         INSERT INTO house_report_read (doc_id, transactions, reader) VALUES ('20000001', 1, 'test');
+         INSERT INTO house_transaction (doc_id, line_no, asset, tx_type, amount) VALUES
+           ('20000001', 1, 'Example Co', 'P', '$1,001 - $15,000')",
+    )
+    .unwrap();
+    let pin = |b: &str, since: Option<String>, seen: Vec<String>| Pin {
+        key: b.into(),
+        id: PinId::Investor(format!("bioguide:{b}")),
+        since,
+        seen,
+    };
+    let v = watch_news(
+        c,
+        &[pin("X000001", None, vec![]), pin("X000002", None, vec![])],
+    )
+    .unwrap();
+    let m = &v.items[0];
+    assert_eq!(m.checked, ["house"]);
+    assert_eq!(m.rows.len(), 2);
+    assert!(m.rows[0].read && m.rows[0].house.len() == 1);
+    assert!(!m.rows[1].read, "a scanned report is listed as not read");
+    assert_eq!(m.recent.len(), 3, "the 50-day-old one is remembered too");
+    assert_eq!(v.items[1].problem, Some("no_house_reports"));
+    assert!(v.items[1].checked.is_empty());
+    let again = watch_news(
+        c,
+        &[pin("X000001", Some(v.read_at.clone()), m.recent.clone())],
+    )
+    .unwrap();
+    assert_eq!(again.items[0].total, 0);
+    s.finish();
+}

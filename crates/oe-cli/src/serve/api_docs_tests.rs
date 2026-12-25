@@ -727,6 +727,50 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
         }),
     );
     check_payload(
+        "/v1/watchlist/new",
+        &watch_news_json(&oe_store::WatchNews {
+            read_at: "2026-12-25T14:08:15.123456Z".into(),
+            newest: Default::default(),
+            items: vec![oe_store::PinNews {
+                key: "company:99".into(),
+                checked: vec!["ownership"],
+                rows: vec![oe_store::NewFiling {
+                    id: "0000000010-26-000001".into(),
+                    kind: "ownership",
+                    form: "4/A".into(),
+                    amendment: true,
+                    who: vec!["Doe Jane".into(), "Doe \"Joint\" Trust".into()],
+                    trades: vec![oe_store::NewTrade {
+                        code: "P".into(),
+                        derivative: false,
+                        acquired_disposed: Some("A".into()),
+                        rows: 2,
+                        shares: Some(100.0),
+                        price_min: Some(1.5),
+                        price_max: None,
+                        price_missing: true,
+                        first_trade: "2026-12-01".into(),
+                        last_trade: "2026-12-02".into(),
+                    }],
+                    notices: vec![oe_store::NewNotice {
+                        class_title: "Common".into(),
+                        units: None,
+                    }],
+                    house: vec![oe_store::NewHouseTrade {
+                        tx_type: "P".into(),
+                        asset: "Example Co".into(),
+                        amount: "$1,001 - $15,000".into(),
+                        tx_date: None,
+                        owner: Some("SP".into()),
+                    }],
+                    ..Default::default()
+                }],
+                recent: vec!["0000000010-26-000001".into()],
+                ..Default::default()
+            }],
+        }),
+    );
+    check_payload(
         "/v1/investor/card",
         &format!("{{\"card\":{}}}", card_json(&sample_card())),
     );
@@ -2194,4 +2238,39 @@ fn washington_sample() -> oe_store::Washington {
             }],
         }),
     }
+}
+
+#[test]
+fn watchlist_pins_are_checked_before_the_database_is_asked() {
+    let pins =
+        |body: &str| super::handlers::watch_pins(&oe_edgar::json::parse(body).expect("test JSON"));
+    let ok = pins(
+        r#"{"items":[{"key":"company:99","kind":"company","cik":99,"since":null},
+            {"key":"i","kind":"investor","id":"inv:cik:10","since":"2026-12-25T14:08:15.123456Z",
+             "seen":["0000000010-26-000001","20000001"]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(ok[0].id, oe_store::PinId::Company(99));
+    assert_eq!((ok[0].since.as_deref(), ok[0].seen.len()), (None, 0));
+    assert_eq!(ok[1].since.as_deref(), Some("2026-12-25T14:08:15.123456Z"));
+    assert_eq!(ok[1].seen.len(), 2);
+
+    // A marker that cannot be read is refused, never taken as "seen" or "none".
+    for bad in [
+        r#"{}"#,
+        r#"{"items":[]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":-1}]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":1.5}]}"#,
+        r#"{"items":[{"key":"a","kind":"investor"}]}"#,
+        r#"{"items":[{"key":"a","kind":"name","id":"Doe"}]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":1,"since":"yesterday"}]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":1,"since":"2026-12-25T25:08:15.123456Z"}]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":1,"since":5}]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":1,"seen":"x"}]}"#,
+        r#"{"items":[{"key":"a","kind":"company","cik":1,"seen":["x' OR 1"]}]}"#,
+    ] {
+        assert!(pins(bad).is_err(), "{bad}");
+    }
+    let nine = [r#"{"key":"a","kind":"company","cik":1}"#; 9].join(",");
+    assert!(pins(&format!("{{\"items\":[{nine}]}}")).is_err());
 }

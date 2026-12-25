@@ -364,11 +364,12 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'st
     if req.header("transfer-encoding").is_some() {
         return Err((400, "send a Content-Length, not chunked"));
     }
-    let limit = if req.method == "POST" && req.path == "/v1/match" {
-        MAX_MATCH_BODY
-    } else {
-        MAX_BODY
-    };
+    let limit =
+        if req.method == "POST" && matches!(req.path.as_str(), "/v1/match" | "/v1/watchlist/new") {
+            MAX_MATCH_BODY
+        } else {
+            MAX_BODY
+        };
     if length > limit {
         return Err((413, "body too large"));
     }

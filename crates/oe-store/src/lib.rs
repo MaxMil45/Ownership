@@ -63,6 +63,7 @@ pub mod stamp;
 pub mod study;
 pub mod study_read;
 pub mod washington;
+pub mod watch_new;
 
 pub use amend::{compare, RowShape, Verdict};
 pub use as_of::{
@@ -262,6 +263,10 @@ pub use washington::{
     Contracts, CurrentReport, Firm, FiscalYear, IssueCount, LdaLoadReport, LinkCounts,
     LinkedRecipient, LoadedPeriod, Lobbying, NameBook, NameLink, QuarterFigure, RecipientFigures,
     RecipientLinks, RecipientReview, Sweep, Washington,
+};
+pub use watch_new::{
+    watch_news, NewFiling, NewHouseTrade, NewNotice, NewTrade, NewestLoaded, Pin, PinId, PinNews,
+    WatchNews, MAX_PINS, MAX_ROWS,
 };
 
 /// The database connection type, re-exported so callers need no driver dependency.
