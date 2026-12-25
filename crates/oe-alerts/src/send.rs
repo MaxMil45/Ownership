@@ -4,6 +4,7 @@
 
 use crate::render;
 use crate::Alert;
+use oe_edgar::http::{self, Request};
 use std::time::Duration;
 
 /// Discord webhook URL (`https://discord.com/api/webhooks/...`).
@@ -79,7 +80,7 @@ pub fn destinations_from_env() -> Result<Vec<Destination>, String> {
 pub const PACE: Duration = Duration::from_millis(500);
 
 pub struct Sender {
-    agent: ureq::Agent,
+    agent: http::Agent,
 }
 
 impl Default for Sender {
@@ -91,10 +92,7 @@ impl Default for Sender {
 impl Sender {
     pub fn new() -> Sender {
         Sender {
-            agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(15))
-                .user_agent("ownership-engine-alerts")
-                .build(),
+            agent: http::agent("ownership-engine-alerts", Some(Duration::from_secs(15))),
         }
     }
 
@@ -106,28 +104,26 @@ impl Sender {
             Kind::Webhook => render::json(alert),
         };
         for attempt in 0..2 {
-            let result = self
-                .agent
-                .post(&to.url)
-                .set("Content-Type", "application/json")
-                .send_string(&body);
-            match result {
-                Ok(_) => return Ok(()),
-                Err(ureq::Error::Status(429, resp)) if attempt == 0 => {
-                    let wait = resp
-                        .header("Retry-After")
+            let response = http::send(&self.agent, &to.url, Request::Webhook(&body), None)
+                // The raw error may contain the secret webhook URL.
+                .map_err(|e| {
+                    format!(
+                        "{} could not be reached ({})",
+                        to.name(),
+                        http::error_kind(&e)
+                    )
+                })?;
+            match response.status().as_u16() {
+                429 if attempt == 0 => {
+                    let wait = http::retry_after(&response)
                         .and_then(|v| v.trim().parse::<f64>().ok())
+                        .filter(|v| v.is_finite())
                         .unwrap_or(2.0)
                         .clamp(0.0, 10.0);
                     std::thread::sleep(Duration::from_secs_f64(wait));
                 }
-                Err(ureq::Error::Status(code, _)) => {
-                    return Err(format!("{} answered HTTP {code}", to.name()))
-                }
-                // The transport error's text can contain the URL: give only its kind.
-                Err(ureq::Error::Transport(t)) => {
-                    return Err(format!("{} could not be reached ({})", to.name(), t.kind()))
-                }
+                code if code >= 400 => return Err(format!("{} answered HTTP {code}", to.name())),
+                _ => return Ok(()),
             }
         }
         Err(format!(
@@ -251,6 +247,23 @@ mod tests {
         let err = Sender::new().send(&to, &alert()).unwrap_err();
         assert!(err.starts_with("webhook could not be reached"), "{err}");
         assert!(!err.contains("secret"));
+    }
+
+    #[test]
+    fn webhook_keeps_its_deadline_and_stops_after_the_second_429() {
+        let sender = Sender::new();
+        assert_eq!(
+            sender.agent.config().timeouts().global,
+            Some(Duration::from_secs(15))
+        );
+        assert!(sender.agent.config().proxy().is_none());
+        let (url, h) = server(vec![429, 429]);
+        let to = Destination::new(Kind::Webhook, &url).unwrap();
+        assert_eq!(
+            sender.send(&to, &alert()).unwrap_err(),
+            "webhook answered HTTP 429"
+        );
+        assert_eq!(h.join().unwrap().len(), 2);
     }
 
     #[test]

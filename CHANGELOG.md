@@ -15,6 +15,9 @@ What it does, in short:
 - **Tests claims** with pre-registered evidence studies and research models; none is advice, and none has shown a finding that survives its own checks yet.
 
 
+### Dependency updates
+- The House PDF reader uses lopdf 0.48 and keeps double precision for text coordinates.
+
 ### Added after the first draft (2026-11-22 to 2026-12-23), newest first
 - **Fund events that hold up (`fund.new_position@2`, `fund.exit@2`, `fund.big_change@2`)** (2026-12-23): the largest events of version 1 were mistakes in the filings or in how they were read, not trades (one showed a $310B sale of Berkshire shares by a manager that held $224M). Version 2 checks the value per share against what other managers reported, measures a position with several share classes by value, reads splits that coincide with a price move (KLA, 10 for 1) or appear across 50+ holders (Honeywell 1-for-2 with a spin-off), and leaves out reports that cannot be compared, notes counted as shares, values repaired alone, values without shares, and sponsors' fund families; events carry the company's own name. Accepted on the real database: 148,595 events vs 153,154 in `@1` (-4,559; over-$10B events cut from 114 to 17, largest $41.30B). The holdings table no longer "repairs" good values by a mistaken class median (ADR 0012 addendum 11), which also corrects the Funds pages: run `oe bulk-13f --offline --rebuild`, `oe events-build --rebuild-f13`, and `oe f13-moves` once. Recent fund alerts are sent once more under the new rule. The registered study of new positions stays on version 1 and cannot be rerun on a feed without it; its stored results are unchanged.
 - **Start and update say what is wrong** (2026-12-23): `start.ps1` and `update.ps1` check that the database answers on its port (Windows sometimes reserves it), start the container again if its port is missing, print the permanent fix otherwise, and say when the newest backup or the data is old.
@@ -148,6 +151,7 @@ What it does, in short:
 - History since 2015 from the quarterly data sets: 2.4 million filings in 31 minutes, checked against the filings' own XML (ADR 0008).
 
 ### Alerts and dashboard
+- Downloads and webhooks use ureq 3.6. HTTPS and SMTP explicitly select AWS-LC in rustls 0.23.49.
 - `oe alerts` and `oe follow --alert`: each event once per destination, with links to its SEC filings, to Discord or any JSON webhook, filtered by a watchlist (ADR 0006). Measured: alerts about 1 to 1.5 minutes after SEC acceptance.
 - `oe dashboard`: one offline HTML page with charts, filters, search and every event (ADR 0007); `--db` adds insider buying and selling over the whole ledger.
 - `oe alert-delays` reports how long after SEC acceptance filings were saved and alerts delivered (every delivery is logged in `data/alerts/delivered.tsv`); `scripts/measure-trading-day.ps1` measures a whole trading day. `oe follow --alert` reads only the last 14 days of filings in each pass, and `--until` stops it at a time.
@@ -176,6 +180,9 @@ What it does, in short:
 - `scripts/update.ps1`: one command that catches up from the last finished day to yesterday (downloads, loads only new files with `db-load --changed-within <days>`, rebuilds events and the name index); remembers its place in `data/update/last-day.txt`.
 - `oe events-build` finds cluster buys over the whole ledger since 2015 (13,395 events, 126 since October), not only the Form 4 files on disk.
 - `oe events-build` stores every rule's events in the database (migration `0008_event_feed`, rebuilt whole each time); `oe serve` lists them at `/v1/events` with date, rule, ticker, company, amount and text filters, and per-day counts at `/v1/events/counts`.
+
+### Web build
+- The web app uses Vite 8 with React plugin 6 and keeps the previous browser targets.
 
 ### Known limits
 - Alert delay: measured on 2026-12-11 from 11:18 to 18:00 New York (GitHub Actions): 26 alerts, median about 1 minute after SEC acceptance, slowest 1m59s, all within 5 minutes; 559 of 560 filings saved within 5 minutes (one Form 4 took 5m56s). The morning before 11:18 was not measured. Figures in `docs/release-checklist.md`.

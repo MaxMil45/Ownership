@@ -9,8 +9,10 @@ rust-version.workspace = true
 [features]
 default = ["net"]
 # The HTTP client. Turn it off to build the rest of the project offline.
-net = ["dep:ureq"]
+net = ["dep:ureq", "dep:url", "dep:rustls"]
 
 [dependencies]
 oe-core = { workspace = true }
-ureq = { version = "2.10", optional = true }
+ureq = { version = "3.6", optional = true }
+url = { version = "2.5", optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }

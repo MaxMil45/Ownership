@@ -273,8 +273,11 @@ fn filer_restructured(c: &FundPositionChange) -> bool {
 }
 
 fn pct(part: f64, total: f64) -> Option<f64> {
-    (total.is_finite() && total > 0.0 && part.is_finite() && part >= 0.0)
-        .then(|| part / total * 100.0)
+    if total.is_finite() && total > 0.0 && part.is_finite() && part >= 0.0 {
+        Some(part / total * 100.0)
+    } else {
+        None
+    }
 }
 
 fn passes_materiality(

@@ -49,6 +49,8 @@ pub use submissions::{
 #[cfg(feature = "net")]
 mod client;
 #[cfg(feature = "net")]
+pub mod http;
+#[cfg(feature = "net")]
 pub use client::{EdgarClient, EdgarError};
 
 use std::fmt;
