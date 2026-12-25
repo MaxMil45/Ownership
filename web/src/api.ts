@@ -187,6 +187,28 @@ export interface AmendmentRef {
   reason: string;
 }
 
+export interface VersionRef {
+  receipt: Receipt;
+  form_type: string;
+  accepted_time_et: string | null;
+}
+
+export interface RowChange {
+  before: AsOfRow;
+  after: AsOfRow;
+  changed: string[];
+}
+
+export interface AmendmentComparison {
+  earlier: VersionRef;
+  later: VersionRef;
+  reason: string;
+  changed: RowChange[];
+  unchanged: number;
+  added: AsOfRow[];
+  not_repeated: AsOfRow[];
+}
+
 /** One filing as the database holds it (`GET /v1/filing`). */
 export interface FilingResponse {
   accession: string;
@@ -210,6 +232,7 @@ export interface FilingResponse {
   held_rows: AsOfRow[];
   amends: AmendmentRef | null;
   amended_by: AmendmentRef[];
+  comparisons: AmendmentComparison[];
   sections: { title: string; columns: string[]; rows: string[][] }[];
   events: { key: string; rule_id: string; known_on: string | null; headline: string }[];
 }

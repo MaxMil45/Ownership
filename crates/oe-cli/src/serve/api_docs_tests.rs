@@ -446,6 +446,27 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
                     reason: "does not restate".into(),
                 }),
                 amended_by: vec![],
+                comparisons: vec![oe_store::AmendmentComparison {
+                    earlier: oe_store::VersionRef {
+                        receipt: receipt.clone(),
+                        form_type: "4".into(),
+                        accepted_time_et: Some("15:00:00".into()),
+                    },
+                    later: oe_store::VersionRef {
+                        receipt: receipt.clone(),
+                        form_type: "4/A".into(),
+                        accepted_time_et: Some("10:00:00".into()),
+                    },
+                    reason: "restates 1 row(s)".into(),
+                    changed: vec![oe_store::RowChange {
+                        before: row.clone(),
+                        after: row.clone(),
+                        changed: vec!["shares"],
+                    }],
+                    unchanged: 0,
+                    added: vec![row.clone()],
+                    not_repeated: vec![row.clone()],
+                }],
                 sections: vec![oe_store::Section {
                     title: "Notice".into(),
                     columns: vec!["Field".into()],

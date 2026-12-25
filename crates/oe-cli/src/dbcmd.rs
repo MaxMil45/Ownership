@@ -377,6 +377,21 @@ pub fn filing(args: &[String]) -> Result<(), String> {
             a.amendment.accession, a.amendment.known_on, a.outcome, a.reason
         );
     }
+    for c in &v.comparisons {
+        println!(
+            "comparison {} {} (public {}) -> {} {} (public {}): {} changed, {} added, {} not repeated in the amendment, {} unchanged",
+            c.earlier.form_type,
+            c.earlier.receipt.accession,
+            c.earlier.receipt.known_on,
+            c.later.form_type,
+            c.later.receipt.accession,
+            c.later.receipt.known_on,
+            c.changed.len(),
+            c.added.len(),
+            c.not_repeated.len(),
+            c.unchanged
+        );
+    }
     for s in &v.sections {
         println!("{}: {}", s.title, s.columns.join(" | "));
         for row in &s.rows {

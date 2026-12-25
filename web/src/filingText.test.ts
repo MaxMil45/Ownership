@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { FilingResponse } from "./api";
 import { accessionFromUrl } from "./format";
-import { amendmentRows, amendmentText, fingerprintText, kindLabel, publicText, rowSummary, sourceText } from "./filingText";
+import {
+  amendmentRows,
+  amendmentText,
+  comparisonSummary,
+  fingerprintText,
+  isDirectReplacement,
+  kindLabel,
+  publicText,
+  rowSummary,
+  sourceText,
+  versionPublicText,
+} from "./filingText";
 
 const filing = (o: Partial<FilingResponse>): FilingResponse => ({
   accession: "0001567619-23-001723",
@@ -25,6 +36,7 @@ const filing = (o: Partial<FilingResponse>): FilingResponse => ({
   held_rows: [],
   amends: null,
   amended_by: [],
+  comparisons: [],
   sections: [],
   events: [],
   ...o,
@@ -73,8 +85,67 @@ describe("filing page words", () => {
       outcome: "held_back",
       reason: "does not restate the report",
     };
-    expect(amendmentText(a)).toBe("not applied: does not restate the report");
+    expect(amendmentText(a)).toBe("not applied, no comparison shown: does not restate the report");
+    expect(amendmentText({ ...a, outcome: "ambiguous", reason: "2 matches" })).toContain("no comparison shown");
     expect(amendmentText({ ...a, outcome: "loaded", reason: "restates 1 row(s)" })).toContain("applied: its rows");
+  });
+
+  it("summarizes linked comparisons honestly without calling omitted rows removed", () => {
+    const v = (accession: string, form_type: string, accepted_time_et: string | null) => ({
+      receipt: { accession, url: "", known_on: "2026-02-02", filing_date_only: accepted_time_et === null },
+      form_type,
+      accepted_time_et,
+    });
+    expect(versionPublicText(v("a", "4", "15:00:00"))).toBe("2026-02-02 at 15:00 New York time");
+    expect(versionPublicText(v("a", "4", null))).toContain("time of day is not");
+    const text = comparisonSummary({
+      earlier: v("a", "4", "15:00:00"),
+      later: v("b", "4/A", "10:00:00"),
+      reason: "restates 2 row(s)",
+      changed: [{ before: row, after: row, changed: ["shares"] }],
+      unchanged: 2,
+      added: [row],
+      not_repeated: [row],
+    });
+    expect(text).toBe("1 row changed, 1 row added, 1 row not repeated in the amendment, 2 rows repeated unchanged.");
+    expect(text).not.toContain("removed");
+    expect(
+      comparisonSummary({
+        earlier: v("a", "3", null),
+        later: v("b", "3/A", null),
+        reason: "restates 0 row(s)",
+        changed: [],
+        unchanged: 0,
+        added: [],
+        not_repeated: [],
+      }),
+    ).toBe("No transaction rows on either side.");
+    expect(
+      isDirectReplacement(
+        {
+          amendment: { accession: "b", url: "", known_on: "2026-02-20", filing_date_only: false },
+          form_type: "4/A",
+          original_accession: "a",
+          replaces_accession: "a",
+          outcome: "loaded",
+          reason: "",
+        },
+        "a",
+      ),
+    ).toBe(true);
+    expect(
+      isDirectReplacement(
+        {
+          amendment: { accession: "c", url: "", known_on: "2026-02-25", filing_date_only: false },
+          form_type: "4/A",
+          original_accession: "a",
+          replaces_accession: "b",
+          outcome: "loaded",
+          reason: "",
+        },
+        "a",
+      ),
+    ).toBe(false);
   });
 
   const row = {
