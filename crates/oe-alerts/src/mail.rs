@@ -498,7 +498,8 @@ fn connect_tcp(cfg: &MailConfig) -> Result<TcpStream, String> {
 #[cfg(feature = "net")]
 fn tls(host: &str, tcp: TcpStream) -> Result<Box<dyn Io>, String> {
     use std::sync::Arc;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // Other dependencies may also enable ring. Never infer the SMTP provider from features.
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -585,6 +586,15 @@ pub fn send_text(cfg: &MailConfig, subject: &str, body: &str, now_unix: u64) -> 
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn smtp_tls_builds_with_an_explicit_provider() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        // Construct the real TLS client without contacting a mail server.
+        assert!(tls("mail.example.org", tcp).is_ok());
+    }
 
     #[test]
     fn urls_are_read_without_ever_showing_the_password() {

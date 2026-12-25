@@ -148,6 +148,7 @@ What it does, in short:
 - History since 2015 from the quarterly data sets: 2.4 million filings in 31 minutes, checked against the filings' own XML (ADR 0008).
 
 ### Alerts and dashboard
+- Downloads and webhooks use ureq 3.6. HTTPS and SMTP explicitly select AWS-LC in rustls 0.23.49.
 - `oe alerts` and `oe follow --alert`: each event once per destination, with links to its SEC filings, to Discord or any JSON webhook, filtered by a watchlist (ADR 0006). Measured: alerts about 1 to 1.5 minutes after SEC acceptance.
 - `oe dashboard`: one offline HTML page with charts, filters, search and every event (ADR 0007); `--db` adds insider buying and selling over the whole ledger.
 - `oe alert-delays` reports how long after SEC acceptance filings were saved and alerts delivered (every delivery is logged in `data/alerts/delivered.tsv`); `scripts/measure-trading-day.ps1` measures a whole trading day. `oe follow --alert` reads only the last 14 days of filings in each pass, and `--until` stops it at a time.
