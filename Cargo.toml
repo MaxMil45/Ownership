@@ -47,10 +47,14 @@ oe-model = { path = "crates/oe-model" }
 oe-edgar = { path = "crates/oe-edgar", default-features = false }
 oe-lab = { path = "crates/oe-lab" }
 
-# Debug builds keep line numbers for backtraces but not full debug info, and
-# dependencies none: with full debug info target/debug grew to 27 GB.
+# Debug builds keep line numbers for backtraces but not full debug info,
+# dependencies keep none (with full debug info target/debug grew to 27 GB),
+# and incremental caches are off: they were 43% of a clean dev+test build
+# (~800 MB) and pile up across branches and feature sets. Set
+# CARGO_INCREMENTAL=1 locally when iterating on a single crate.
 [profile.dev]
 debug = "line-tables-only"
+incremental = false
 
 [profile.dev.package."*"]
 debug = false

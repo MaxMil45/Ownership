@@ -53,6 +53,10 @@ cargo test -p oe-store --test postgres -- --ignored --test-threads=1
 
 See the [install guide](docs/guide/install.md) for prerequisites and [CI](.github/workflows/ci.yml) for the checks run on pull requests.
 
+## Disk usage
+
+`target/` keeps separate copies for each profile (`dev`, `release`) and feature set (`default`, `--no-default-features`, `--features net`) and never removes old hashed artifacts on its own. `[profile.dev]` disables `incremental` to keep clean builds smaller and avoid stale caches piling up across branches; set `CARGO_INCREMENTAL=1` in your shell while iterating on one crate, and run `cargo clean` (or `cargo-sweep`) when `target/` grows large.
+
 ## Pull requests
 
 Explain the user-visible change and why it is needed. Include the commands used to test it, note any tests you could not run, and link related issues. Do not include downloaded data or secrets in screenshots, logs, or attachments.
