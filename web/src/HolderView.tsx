@@ -80,7 +80,9 @@ export function HolderView({ cik }: { cik: number }) {
       {more}
       <div className="muted">
         Percent of a 13F line is of the company's shares outstanding; percent of a 13D or 13G is of the class the
-        filer named. Insiders' shares are as reported after their last trade, all kinds of shares together. Lines
+        filer named. An insider's figure is the balance stated on one row: the latest trade of shares held directly,
+        and the latest of shares held indirectly, in the last three years. Balances are not added up, so other share
+        classes, other trusts or accounts, and holdings filed without a trade can be missing. Lines
         are joined only by the same SEC number, or by exactly the same name for a 13G (it gives no number); funds of
         one family (BlackRock's, Vanguard's) are separate lines until the investor registry links them.
       </div>

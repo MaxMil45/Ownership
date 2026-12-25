@@ -19,14 +19,14 @@ This document specifies every `/v1` endpoint, query parameter, request body, res
   2. Cookie `oe_session=<64-hex>` set by `GET /login?code=<32-hex>`, accepted **only** on same-origin requests (never from extensions or cross-origin dev servers; a request whose `Sec-Fetch-Site` is `same-site` or `cross-site` does not count the cookie either). A repeated `Host`, `Origin`, `Authorization`, `Cookie`, `Content-Length`, `Content-Type` or `Sec-Fetch-Site` header is `400`; the whole request must arrive within 15 seconds.
 - **Limits:**
   - Request headers: max `16384` bytes (`400` if exceeded).
-  - Request body: max `4096` bytes (`65536` bytes for `POST /v1/match`; `413` if exceeded). Chunked `Transfer-Encoding` is rejected with `400`; send `Content-Length`.
+  - Request body: max `4096` bytes (`65536` bytes for `POST /v1/match` and `POST /v1/watchlist/new`; `413` if exceeded). Chunked `Transfer-Encoding` is rejected with `400`; send `Content-Length`.
   - Static web-app files: max `25 MiB`.
 - **Standard response headers:**
   - `X-Content-Type-Options: nosniff`
   - `Cache-Control: no-store` (except immutable `/assets/*` static web-app files)
   - `Content-Encoding: gzip` and `Vary: Accept-Encoding` on `200` JSON, CSV, HTML, JS, CSS, or SVG responses of at least `1024` bytes when `Accept-Encoding` permits `gzip` (respecting `q=0`).
 - **In-memory cache:** Whole-ledger and slow endpoints noted below are cached in memory for 10 minutes (up to 256 entries / 64 MiB).
-- **Privacy:** Server logs record only UTC timestamp, HTTP method, path (truncated to 40 chars), status code, and elapsed milliseconds. Query strings, headers, tokens, and `POST /v1/lookup` and `POST /v1/match` bodies are never logged.
+- **Privacy:** Server logs record only UTC timestamp, HTTP method, path (truncated to 40 chars), status code, and elapsed milliseconds. Query strings, headers, tokens, and `POST /v1/lookup`, `POST /v1/match` and `POST /v1/watchlist/new` bodies are never logged.
 
 ## Errors and Status Codes
 
@@ -46,8 +46,8 @@ Every `/v1/*` error returns JSON with `Content-Type: application/json; charset=u
 | `403` | Forbidden | Disallowed `Host` header, disallowed `Origin` header, or invalid/used `/login` code. |
 | `404` | Not Found | Unknown `/v1/*` path (`"no such endpoint"`), missing resource on `/v1/company`, `/v1/app-link` (when `--no-app`), `/v1/studies/*.csv` (unrun study), `/v1/models/run`, or missing static file. |
 | `405` | Method Not Allowed | Known `/v1/*` path called with the wrong HTTP method (or non-`GET` on web-app paths). |
-| `413` | Payload Too Large | Request body exceeds `4096` bytes (`65536` for `POST /v1/match`). |
-| `415` | Unsupported Media Type | `POST /v1/lookup` or `POST /v1/match` without `Content-Type: application/json`. |
+| `413` | Payload Too Large | Request body exceeds `4096` bytes (`65536` for `POST /v1/match` and `POST /v1/watchlist/new`). |
+| `415` | Unsupported Media Type | `POST /v1/lookup`, `POST /v1/match` or `POST /v1/watchlist/new` without `Content-Type: application/json`. |
 | `500` | Internal Server Error | Database query failure (`"database error (see the oe serve window)"`) or recovered worker panic (`"internal server error"`). |
 | `503` | Service Unavailable | `DATABASE_URL` not set or PostgreSQL unreachable. |
 
@@ -143,6 +143,23 @@ Used by the browser extension's "find on this page". Names and tickers found on 
 - **Headers:** `Content-Type: application/json` required (`415` otherwise).
 - **Request body:** `{"names": string[], "tickers": string[]}` (max 64 KB; each list at most 300 entries, each name at most 200 characters; at least one entry in all; `400` otherwise).
 - **Response (`200`):** `{"people": {"text": string, "card": PersonCard}[], "companies": {"ticker": string, "cik": integer, "name": string}[]}`. `text` is the name exactly as sent.
+
+### `POST /v1/watchlist/new`
+
+- **Auth:** Required. Never cached. Added 2026-12-25 (additive). It only reads: the caller keeps the markers.
+- **Purpose:** The filings loaded for each pinned company or investor since the caller last marked it as seen, whether or not an event rule fired. Filings are found by number (CIK, or Bioguide id for House reports), never by name.
+- **Headers:** `Content-Type: application/json` required (`415` otherwise).
+- **Request body:** `{"items": Pin[]}`, 1 to 8 pins, max 64 KB; `400` for anything malformed. `Pin`: `{key, kind, cik, id, since, seen}`. `key` is the caller's own and comes back unchanged. `kind` is `company` (with `cik`) or `investor` (with `id`: a registry id, `cik:<n>` or `bioguide:<id>`). `since` is the `read_at` of the answer last marked as seen, or absent for a pin never marked (then: filings public in the last 30 days). `seen` is that answer's `recent` for the pin (at most 300).
+- **Marking as seen:** keep `read_at` and the pin's `recent`, both from the answer that was shown, never the time of the click. The next answer lists everything loaded since 24 hours before `since` except the filings in `seen`. A filing's load time is the start of its batch, which can commit after a read; the 24 hours cover that, and `seen` keeps already shown filings out.
+- **Response (`200`):** `{read_at, newest, items}`. `newest`: the newest filing date loaded per kind, `{ownership, form144, schedule13, contest, house}`, each `null` when none is loaded. `items`, one per pin in order: `{key, checked, problem, files_13f, any_loaded, first_look, total, rows, recent, markable}`.
+  - `checked`: what was looked at: `ownership` (Forms 3/4/5), `form144`, `schedule13` (13D and 13G), `schedule13d` (13D only: a 13G gives no holder number), `contest`, `house`. Empty: the pin is not covered, which is not the same as nothing new.
+  - `problem`: `null`, `no_number` (known by name only), `unknown_id` (no longer in the registry) or `no_house_reports` (a member with no House report loaded, such as a senator).
+  - `files_13f`: the investor files 13F reports, which this endpoint does not list. `any_loaded`: at least one filing of the kinds looked at is loaded, of any age. `first_look`: no `since` was sent.
+  - `total`: new filings; `rows` holds the newest 300. `markable` is false when `rows` or `recent` would be cut short; do not mark such a pin.
+  - Filings public more than 90 days before the read are left out, unless they became public after `since`.
+  - `rows`, newest first: `{id, kind, form, amendment, public_on, filing_date_only, url, issuer_cik, issuer_name, ticker, who, trades, notices, percent, shares, house, read}`. `id` is the accession number, or a House report's document id. `kind` is `ownership`, `form144`, `schedule13`, `contest` or `house`. `who` names the filers as filed.
+  - `trades` (Forms 3/4/5), rows of one code added up as filed: `{code, derivative, acquired_disposed, rows, shares, price_min, price_max, price_missing, first_trade, last_trade}`. `shares` is `null` when a row states none. `notices` (Form 144): `{class_title, units}[]`. `percent` and `shares` (13D/G): the largest one reporting person states.
+  - `house`: `{tx_type, asset, amount, tx_date, owner}[]`, as in `GET /v1/officials/trades`. `read` is false for a House report whose lines were not read (scanned, or not yet).
 
 ### `GET /v1/events`
 

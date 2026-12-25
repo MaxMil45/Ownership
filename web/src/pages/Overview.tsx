@@ -12,6 +12,7 @@ import { hashFor } from "../router";
 import { SearchBox } from "../SearchBox";
 import { Loaded, Term } from "../ui";
 import { useAsync } from "../useAsync";
+import { WatchNew } from "../WatchNew";
 import { useWatchlist, watchHref, watchKey } from "../watchlist";
 
 /** Events in the unified activity stream. */
@@ -39,10 +40,11 @@ export function Overview() {
     if (kind === "watchlist") {
       if (watchlist.items.length === 0) return [];
       const lists = await Promise.all(
-        watchlist.items.slice(0, 12).map((w) =>
-          w.kind === "company"
-            ? getEvents({ cik: String(w.cik), limit: 6 }, s).then((r) => r.events).catch(() => [])
-            : getEvents({ investor: w.id, limit: 6 }, s).then((r) => r.events).catch(() => []),
+        // A failed request fails the list: it must not look like "no events".
+        watchlist.items.map((w) =>
+          getEvents(w.kind === "company" ? { cik: String(w.cik), limit: 6 } : { investor: w.id, limit: 6 }, s).then(
+            (r) => r.events,
+          ),
         ),
       );
       return topItems(lists, "newest", LATEST);
@@ -99,6 +101,8 @@ export function Overview() {
         </div>
       </section>
 
+      <WatchNew items={watchlist.items} />
+
       <Loaded state={counts}>
         {(c) => (through ? <Digest counts={c} through={through} /> : <div className="empty">No events yet.</div>)}
       </Loaded>
@@ -107,7 +111,7 @@ export function Overview() {
         <div className="workspace-main">
           <div className="card">
             <div className="card-head">
-              <h2>Latest filings</h2>
+              <h2>Rule matches</h2>
               <div className="seg" role="group" aria-label="Kind of filing">
                 <button type="button" aria-pressed={kind === "all"} onClick={() => setKind("all")}>
                   Mixed
@@ -127,12 +131,12 @@ export function Overview() {
             </div>
             <div className="sub">
               {kind === "watchlist"
-                ? "Latest filings across the companies and investors you pinned on this browser."
+                ? "Newest filings of your pins that matched one of the app's rules. Many filings match no rule: the full list is in “New since you last looked”, above."
                 : kind === "congress"
                   ? "Latest stock trades reported by House members, newest first."
                   : kind === "all"
-                    ? "The newest few of every kind, so one busy kind does not crowd out the rest. Open a row for details and its filings."
-                    : "Newest first; filings of the same day and company share a row."}
+                    ? "Filings that matched one of the app's rules, not every filing: the newest few of every kind. Open a row for details and its filings."
+                    : "Filings that matched one of the app's rules, newest first; those of the same day and company share a row."}
             </div>
 
             {kind === "congress" ? (
@@ -175,7 +179,7 @@ export function Overview() {
               <h2>Your watchlist</h2>
               {watchlist.items.length > 0 && (
                 <button type="button" className="link-btn" onClick={() => setKind("watchlist")}>
-                  Show feed
+                  Show rule matches
                 </button>
               )}
             </div>

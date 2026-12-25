@@ -43,7 +43,8 @@ const TOKEN_FILE: &str = "data/serve/token.txt";
 const WORKERS: usize = 8;
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 4 * 1024;
-/// `POST /v1/match` carries the names found on a page.
+/// `POST /v1/match` carries the names found on a page, `POST /v1/watchlist/new`
+/// the filings each pin has already seen.
 const MAX_MATCH_BODY: usize = 64 * 1024;
 const MAX_NAME: usize = 200;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -285,7 +286,7 @@ pub fn serve(argv: &[String]) -> Result<(), String> {
         token_file.display()
     );
     println!(
-        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/insider-trades{{,.csv}}, GET /v1/company?cik=, GET /v1/company/context?cik=, GET /v1/company/washington?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/network{{,/interlocks,/leaders}}, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active,rankings,committees}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research, GET /v1/lab{{,/strategy,/recommendations}}"
+        "endpoints: GET /v1/health, POST /v1/lookup {{\"name\": ...}}, POST /v1/watchlist/new, GET /v1/app-link, GET /v1/status, GET /v1/flow, GET /v1/events, GET /v1/events/counts, GET /v1/insider-trades{{,.csv}}, GET /v1/company?cik=, GET /v1/company/context?cik=, GET /v1/company/washington?cik=, GET /v1/companies?q=, GET /v1/trades?cik=|owner=, GET /v1/history, GET /v1/history/insiders, GET /v1/history/extremes?family=, GET /v1/history/outcomes?owner=|cik=, GET /v1/prices?cik=, GET /v1/holdings/{{fund,company,periods,profile,family,changes}}, GET /v1/holders?cik=, GET /v1/network{{,/interlocks,/leaders}}, GET /v1/funds/{{company,series,search}}, GET /v1/investor{{/card,/notices}}?id=, GET /v1/review, GET /v1/officials/{{trades,active,rankings,committees}}, GET /v1/studies{{/cases,/figures.csv,/cases.csv}}, GET /v1/models{{/run,/score}}, GET /v1/research, GET /v1/lab{{,/strategy,/recommendations}}"
     );
     println!("Ctrl+C stops it. Looked-up names are never logged.");
     if open && app_dir.is_some() {

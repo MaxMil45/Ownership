@@ -1062,6 +1062,81 @@ export const lookup = (name: string, signal?: AbortSignal) =>
     signal,
   });
 
+// ---- new filings of the watchlist's pins (POST /v1/watchlist/new) ------------
+
+export interface WatchPin {
+  key: string;
+  kind: "company" | "investor";
+  cik?: number;
+  id?: string;
+  since?: string;
+  seen?: string[];
+}
+
+export interface WatchTrade {
+  code: string;
+  derivative: boolean;
+  acquired_disposed: string | null;
+  rows: number;
+  shares: number | null;
+  price_min: number | null;
+  price_max: number | null;
+  price_missing: boolean;
+  first_trade: string;
+  last_trade: string;
+}
+
+export interface WatchFiling {
+  id: string;
+  kind: "ownership" | "form144" | "schedule13" | "contest" | "house";
+  form: string;
+  amendment: boolean;
+  public_on: string;
+  filing_date_only: boolean;
+  url: string;
+  issuer_cik: number | null;
+  issuer_name: string | null;
+  ticker: string | null;
+  who: string[];
+  trades: WatchTrade[];
+  notices: { class_title: string; units: number | null }[];
+  percent: number | null;
+  shares: number | null;
+  house: { tx_type: string; asset: string; amount: string; tx_date: string | null; owner: string | null }[];
+  read: boolean;
+}
+
+export type WatchSource = "ownership" | "form144" | "schedule13" | "schedule13d" | "contest" | "house";
+
+export interface WatchItemNews {
+  key: string;
+  checked: WatchSource[];
+  problem: "no_number" | "unknown_id" | "no_house_reports" | null;
+  files_13f: boolean;
+  any_loaded: boolean;
+  first_look: boolean;
+  total: number;
+  rows: WatchFiling[];
+  recent: string[];
+  markable: boolean;
+}
+
+export type WatchNewest = Record<"ownership" | "form144" | "schedule13" | "contest" | "house", string | null>;
+
+export interface WatchNewsResponse {
+  read_at: string;
+  newest: WatchNewest;
+  items: WatchItemNews[];
+}
+
+export const getWatchNews = (items: WatchPin[], signal?: AbortSignal) =>
+  request<WatchNewsResponse>("/watchlist/new", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+    signal,
+  });
+
 // ---- Form 13F holdings (ADR 0012) --------------------------------------------
 
 export interface FundPosition {

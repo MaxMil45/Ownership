@@ -21,6 +21,96 @@ struct CompanyVotesQuery {
 const COMPANY_VOTES_USAGE: &str =
     "expected ?cik=<the company's CIK>[&season=<year>|&meeting=<YYYY-MM-DD>]";
 
+/// `2026-12-25T14:08:15.123456Z`, exactly as `read_at` is written.
+fn is_read_at(s: &str) -> bool {
+    let b = s.as_bytes();
+    let below = |at: usize, max: u32| {
+        s.get(at..at + 2)
+            .filter(|t| t.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|t| t.parse::<u32>().ok())
+            .is_some_and(|n| n < max)
+    };
+    s.is_ascii()
+        && b.len() == 27
+        && is_date(&s[..10])
+        && (b[10], b[13], b[16], b[19], b[26]) == (b'T', b':', b':', b'.', b'Z')
+        && below(11, 24)
+        && below(14, 60)
+        && below(17, 60)
+        && b[20..26].iter().all(u8::is_ascii_digit)
+}
+
+const WATCH_USAGE: &str = "expected {\"items\": [{\"key\", \"kind\": \"company\", \"cik\"} or {\"key\", \"kind\": \"investor\", \"id\"}, ...], each with optional \"since\" and \"seen\"}";
+
+/// The pins of a `POST /v1/watchlist/new` body.
+pub fn watch_pins(body: &oe_edgar::json::Json) -> Result<Vec<oe_store::Pin>, &'static str> {
+    use oe_edgar::json::Json;
+    let items = body
+        .get("items")
+        .and_then(Json::as_array)
+        .ok_or(WATCH_USAGE)?;
+    if items.is_empty() || items.len() > oe_store::MAX_PINS {
+        return Err("items must hold 1 to 8 pins");
+    }
+    let present = |i: &Json, k: &str| i.get(k).is_some_and(|v| !matches!(v, Json::Null));
+    let text = |i: &Json, k: &str| -> Option<String> {
+        i.get(k)
+            .and_then(Json::as_str)
+            .filter(|v| {
+                !v.is_empty() && v.chars().count() <= MAX_NAME && !v.chars().any(char::is_control)
+            })
+            .map(str::to_string)
+    };
+    let mut pins = Vec::with_capacity(items.len());
+    for i in items {
+        let key = text(i, "key").ok_or(WATCH_USAGE)?;
+        let id = match i.get("kind").and_then(Json::as_str) {
+            Some("company") => i
+                .get("cik")
+                .and_then(Json::as_f64)
+                .filter(|c| c.fract() == 0.0 && (1.0..1e10).contains(c))
+                .map(|c| oe_store::PinId::Company(c as i64)),
+            Some("investor") => text(i, "id").map(oe_store::PinId::Investor),
+            _ => None,
+        }
+        .ok_or(WATCH_USAGE)?;
+        let since = if present(i, "since") {
+            Some(
+                text(i, "since")
+                    .filter(|s| is_read_at(s))
+                    .ok_or("since must be a read_at this endpoint gave")?,
+            )
+        } else {
+            None
+        };
+        let seen: Vec<String> = if present(i, "seen") {
+            i.get("seen")
+                .and_then(Json::as_str_vec)
+                .filter(|v| {
+                    v.len() <= oe_store::MAX_ROWS
+                        && v.iter().all(|s| {
+                            !s.is_empty()
+                                && s.len() <= 40
+                                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        })
+                })
+                .ok_or("seen must be a list of at most 300 filing numbers")?
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        pins.push(oe_store::Pin {
+            key,
+            id,
+            since,
+            seen,
+        });
+    }
+    Ok(pins)
+}
+
 fn positive_id(v: Option<&String>) -> Option<i64> {
     v.and_then(|c| c.trim().parse::<i64>().ok())
         .filter(|c| *c > 0)
@@ -335,6 +425,7 @@ pub(crate) const V1_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/health"),
     ("POST", "/v1/lookup"),
     ("POST", "/v1/match"),
+    ("POST", "/v1/watchlist/new"),
     ("GET", "/v1/app-link"),
     ("GET", "/v1/status"),
     ("GET", "/v1/sources"),
@@ -532,6 +623,7 @@ impl Worker {
             ),
             ("POST", "/v1/lookup") => self.lookup(req),
             ("POST", "/v1/match") => self.match_page(req),
+            ("POST", "/v1/watchlist/new") => self.watchlist_new(req),
             ("GET", "/v1/app-link") => app_link(&self.shared),
             ("GET", "/v1/status") => {
                 self.cached("status", |c| oe_store::status(c).map(status_json))
@@ -2004,6 +2096,35 @@ impl Worker {
         };
         match oe_store::match_page(client, &names, &tickers) {
             Ok(m) => Response::json(200, match_json(&m)),
+            Err(e) => self.store_error(e),
+        }
+    }
+
+    /// What was loaded for each pin since it was last marked as seen. Not
+    /// cached: an old answer must never look like "nothing new".
+    fn watchlist_new(&mut self, req: &Request) -> Response {
+        let json_type = req
+            .header("content-type")
+            .is_some_and(|t| t.split(';').next().unwrap_or("").trim() == "application/json");
+        if !json_type {
+            return Response::error(415, "send Content-Type: application/json");
+        }
+        let Ok(text) = std::str::from_utf8(&req.body) else {
+            return Response::error(400, "body not UTF-8");
+        };
+        let Ok(body) = oe_edgar::json::parse(text) else {
+            return Response::error(400, "body is not JSON");
+        };
+        let pins = match watch_pins(&body) {
+            Ok(p) => p,
+            Err(m) => return Response::error(400, m),
+        };
+        let client = match self.db() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        match oe_store::watch_news(client, &pins) {
+            Ok(n) => Response::json(200, watch_news_json(&n)),
             Err(e) => self.store_error(e),
         }
     }
