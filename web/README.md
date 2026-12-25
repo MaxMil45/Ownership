@@ -30,6 +30,10 @@ npm run dev
 
 Open <http://127.0.0.1:5173>, go to Settings, paste the token `oe serve` printed (also in `data\serve\token.txt`), and save.
 
+## Build tools
+
+Vite 8 and React plugin 6 must be upgraded together. The production build keeps the browser targets from Vite 6. Keep scripts and styles in local files so the server can continue to enforce its content security policy.
+
 ## Commands
 
 | Command | What it does |

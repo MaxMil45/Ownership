@@ -181,6 +181,9 @@ What it does, in short:
 - `oe events-build` finds cluster buys over the whole ledger since 2015 (13,395 events, 126 since October), not only the Form 4 files on disk.
 - `oe events-build` stores every rule's events in the database (migration `0008_event_feed`, rebuilt whole each time); `oe serve` lists them at `/v1/events` with date, rule, ticker, company, amount and text filters, and per-day counts at `/v1/events/counts`.
 
+### Web build
+- The web app uses Vite 8 with React plugin 6 and keeps the previous browser targets.
+
 ### Known limits
 - Alert delay: measured on 2026-12-11 from 11:18 to 18:00 New York (GitHub Actions): 26 alerts, median about 1 minute after SEC acceptance, slowest 1m59s, all within 5 minutes; 559 of 560 filings saved within 5 minutes (one Form 4 took 5m56s). The morning before 11:18 was not measured. Figures in `docs/release-checklist.md`.
 - Email delivery is checked against a stand-in mail server and a real server's TLS handshake, not yet with a real account; Discord not yet with a real channel.
