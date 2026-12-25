@@ -269,7 +269,8 @@ function ComparisonBlock({ c, current }: { c: AmendmentComparison; current: stri
         </div>
       )}
       <p className="small muted" style={{ margin: "8px 0 0" }}>
-        Linked Form 3/4/5 restatements pair rows by position. If a filer reordered rows, unchanged trades can look
+        Only the values in the rows are compared, not footnotes or remarks, so an amendment can change those while every
+        row is unchanged. Linked Form 3/4/5 restatements pair rows by position. If a filer reordered rows, unchanged trades can look
         like corrections. Open both filings to check.
       </p>
     </div>
