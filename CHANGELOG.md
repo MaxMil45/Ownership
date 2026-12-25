@@ -15,6 +15,9 @@ What it does, in short:
 - **Tests claims** with pre-registered evidence studies and research models; none is advice, and none has shown a finding that survives its own checks yet.
 
 
+### Dependency updates
+- The House PDF reader uses lopdf 0.48 and keeps double precision for text coordinates.
+
 ### Added after the first draft (2026-11-22 to 2026-12-23), newest first
 - **Fund events that hold up (`fund.new_position@2`, `fund.exit@2`, `fund.big_change@2`)** (2026-12-23): the largest events of version 1 were mistakes in the filings or in how they were read, not trades (one showed a $310B sale of Berkshire shares by a manager that held $224M). Version 2 checks the value per share against what other managers reported, measures a position with several share classes by value, reads splits that coincide with a price move (KLA, 10 for 1) or appear across 50+ holders (Honeywell 1-for-2 with a spin-off), and leaves out reports that cannot be compared, notes counted as shares, values repaired alone, values without shares, and sponsors' fund families; events carry the company's own name. Accepted on the real database: 148,595 events vs 153,154 in `@1` (-4,559; over-$10B events cut from 114 to 17, largest $41.30B). The holdings table no longer "repairs" good values by a mistaken class median (ADR 0012 addendum 11), which also corrects the Funds pages: run `oe bulk-13f --offline --rebuild`, `oe events-build --rebuild-f13`, and `oe f13-moves` once. Recent fund alerts are sent once more under the new rule. The registered study of new positions stays on version 1 and cannot be rerun on a feed without it; its stored results are unchanged.
 - **Start and update say what is wrong** (2026-12-23): `start.ps1` and `update.ps1` check that the database answers on its port (Windows sometimes reserves it), start the container again if its port is missing, print the permanent fix otherwise, and say when the newest backup or the data is old.

@@ -48,7 +48,7 @@ impl M {
 fn num(o: &Object) -> Option<f64> {
     match o {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(*r as f64),
+        Object::Real(r) => Some(*r),
         _ => None,
     }
 }
@@ -531,4 +531,11 @@ fn run(
             _ => {}
         }
     }
+}
+
+#[test]
+fn pdf_coordinates_keep_double_precision() {
+    let ops = lopdf::content::Content::decode(b"1 0 0 1 123.000001 42 cm").unwrap();
+    let transform = matrix(&ops.operations[0].operands).unwrap();
+    assert_eq!(transform.apply(0.0, 0.0), (123.000001, 42.0));
 }
