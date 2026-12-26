@@ -989,7 +989,7 @@ pub(crate) fn holder_view_json(v: &oe_store::HolderView) -> String {
         })
         .collect();
     format!(
-        "{{\"holders\":{{\"cik\":{},\"period\":{},\"outstanding\":{},\"total_lines\":{},\"managers_13f\":{},\"stakes_listed\":{},\"stakes_exited\":{},\"insiders_listed\":{},\"insider_details_missing\":{},\"rows\":[{}]}}}}",
+        "{{\"holders\":{{\"cik\":{},\"period\":{},\"outstanding\":{},\"total_lines\":{},\"managers_13f\":{},\"stakes_listed\":{},\"stakes_exited\":{},\"insiders_listed\":{},\"insider_filings\":{},\"insider_latest_filed_on\":{},\"insider_details_missing\":{},\"rows\":[{}]}}}}",
         v.issuer_cik,
         opt_str(v.period.as_deref()),
         v.outstanding.as_ref().map_or_else(
@@ -1005,6 +1005,8 @@ pub(crate) fn holder_view_json(v: &oe_store::HolderView) -> String {
         v.stakes_listed,
         v.stakes_exited,
         v.insiders_listed,
+        v.insider_filings,
+        opt_str(v.insider_latest_filed_on.as_deref()),
         v.insider_details_missing,
         rows.join(",")
     )

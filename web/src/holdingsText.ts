@@ -2,7 +2,25 @@
 // Facts from the filings only; a 13F says what a manager held at a quarter
 // end, not when or why they traded.
 
-import type { FundPosition } from "./api";
+import type { FundPosition, HolderViewResponse } from "./api";
+import { count } from "./format";
+
+type InsiderCoverage = Pick<NonNullable<HolderViewResponse["holders"]>,
+  "insider_filings" | "insider_latest_filed_on" | "insider_details_missing">;
+
+export function insiderCoverage(d: InsiderCoverage): string {
+  const { insider_filings: total, insider_latest_filed_on: latest, insider_details_missing: missing } = d;
+  const source = "SEC Forms 3, 4 and 5";
+  if (total === 0) {
+    return `This database has no filings for this company on ${source} in the last three years, so insider ownership is unknown.`;
+  }
+  const filings = total == null ? "filings" : `${count(total)} ${total === 1 ? "filing" : "filings"}`;
+  const date = latest ? ` (newest made public ${latest})` : "";
+  const gaps = missing == null ? "the number missing details is not known"
+    : missing === 0 ? "none are missing details"
+    : missing === 1 ? "1 is missing details" : `${count(missing)} are missing details`;
+  return `Of the ${filings} on ${source} in this database${date}, ${gaps}, and other filings may be missing.`;
+}
 
 export type Change =
   | { kind: "new" }

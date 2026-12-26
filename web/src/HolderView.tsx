@@ -1,7 +1,7 @@
 import { getHolderView, type HolderLine } from "./api";
 import { Name } from "./EventList";
 import { compact, count, today } from "./format";
-import { dateLabel, pct, sourceLabel, yearsBetween } from "./holdingsText";
+import { dateLabel, insiderCoverage, pct, sourceLabel, yearsBetween } from "./holdingsText";
 import { hashFor } from "./router";
 import { ReceiptLink, Term, useCapped } from "./ui";
 import { useAsync } from "./useAsync";
@@ -60,16 +60,13 @@ export function HolderView({ cik }: { cik: number }) {
       <p className="lead">
         {count(d.managers_13f)} managers reported it
         {d.period ? ` (${d.period})` : ""}; {count(d.stakes_listed)} hold a stake over 5% on file
-        {d.stakes_exited > 0 ? ` (${count(d.stakes_exited)} more fell below 5%)` : ""}; {count(d.insiders_listed)} insiders
-        reported owning shares in the last three years. {count(d.total_lines)} lines in all, the largest first.
+        {d.stakes_exited > 0 ? ` (${count(d.stakes_exited)} more fell below 5%)` : ""}.
+        {" "}{d.insider_filings !== 0 && (
+          <>{count(d.insiders_listed)} {d.insiders_listed === 1 ? "insider" : "insiders"} reported owning shares in the last three years.{" "}</>
+        )}
+        {count(d.total_lines)} lines in all, the largest first.
       </p>
-      {(d.insider_details_missing ?? 0) > 0 && (
-        <div className="muted">
-          Note: {count(d.insider_details_missing ?? 0)} Form 3/4/5{" "}
-          {(d.insider_details_missing ?? 0) === 1 ? "filing has" : "filings have"} not been reloaded with share
-          classes, indirect-ownership notes and holding-only rows yet, so the insider list is not complete.
-        </div>
-      )}
+      <div className="muted">{insiderCoverage(d)}</div>
       <table>
         <thead>
           <tr>

@@ -1343,6 +1343,8 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             stakes_listed: 0,
             stakes_exited: 0,
             insiders_listed: 0,
+            insider_filings: 4,
+            insider_latest_filed_on: Some("2026-05-01".into()),
             insider_details_missing: 0,
             rows: vec![oe_store::HolderLine {
                 name: "Example Fund".into(),

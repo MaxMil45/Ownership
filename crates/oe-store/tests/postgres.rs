@@ -2743,9 +2743,23 @@ fn insider_holdings_classes_trusts_amendments_and_reload() {
     assert_eq!(r2.filings_new, 0);
     assert_eq!(counts(&mut s.client), c1);
 
+    // Neither an old filing nor a newer filing for another issuer counts as missing.
+    s.client
+        .batch_execute(
+            "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256, source)
+             VALUES ('0009999901-10-000001', '5', 9999913, '2010-03-01 16:00:00+00', 'https://example.org/old', 'old', 'xml'),
+                    ('0009999902-26-000001', '5', 9999913, '2026-06-01 16:00:00+00', 'https://example.org/other', 'other', 'xml');
+             INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name)
+             VALUES ('0009999901-10-000001', 9999901, 'Synthetic Widgets Inc'),
+                    ('0009999902-26-000001', 9999902, 'Other Widgets Inc');",
+        )
+        .unwrap();
+
     let hv = oe_store::holder_view(&mut s.client, 9999901, 20)
         .unwrap()
         .unwrap();
+    assert_eq!(hv.insider_filings, 4); // includes the 3/A and the late Form 4
+    assert_eq!(hv.insider_latest_filed_on.as_deref(), Some("2026-05-01"));
     assert_eq!(hv.insider_details_missing, 0);
     assert_eq!(hv.insiders_listed, 1); // joint filing kept on first owner
     assert_eq!(hv.rows.len(), 1);
@@ -2825,6 +2839,11 @@ fn insider_holdings_classes_trusts_amendments_and_reload() {
     let hv_before = oe_store::holder_view(&mut s.client, 9999901, 20)
         .unwrap()
         .unwrap();
+    assert_eq!(hv_before.insider_filings, 5);
+    assert_eq!(
+        hv_before.insider_latest_filed_on.as_deref(),
+        Some("2026-05-01")
+    );
     assert_eq!(hv_before.insider_details_missing, 1);
     let beta_before = hv_before.rows.iter().find(|r| r.ciks == [9999913]).unwrap();
     assert_eq!(beta_before.sources.len(), 1);
@@ -2835,6 +2854,11 @@ fn insider_holdings_classes_trusts_amendments_and_reload() {
     let hv_after = oe_store::holder_view(&mut s.client, 9999901, 20)
         .unwrap()
         .unwrap();
+    assert_eq!(hv_after.insider_filings, 5);
+    assert_eq!(
+        hv_after.insider_latest_filed_on.as_deref(),
+        Some("2026-05-01")
+    );
     assert_eq!(hv_after.insider_details_missing, 0);
     let beta_after = hv_after.rows.iter().find(|r| r.ciks == [9999913]).unwrap();
     assert_eq!(beta_after.sources.len(), 2);
