@@ -118,6 +118,33 @@ pub struct TransactionRow {
     pub plan_10b5_1: Option<bool>,
 }
 
+/// Security title and indirect-ownership explanation for one transaction row
+/// (table `insider_transaction_detail`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransactionDetailRow {
+    pub accession: String,
+    pub row_in_filing: i32,
+    pub security_title: String,
+    pub nature_of_ownership: Option<String>,
+}
+
+/// One holding-only row (`nonDerivativeHolding` / `derivativeHolding`), stored
+/// in `ownership_holding`. Its date is the filing's `period_of_report`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HoldingRow {
+    pub accession: String,
+    /// Position among the document's holding rows, starting at 0.
+    pub row_in_filing: i32,
+    pub issuer_cik: u64,
+    pub owner_cik: u64,
+    pub is_derivative: bool,
+    pub period_of_report: Option<String>,
+    pub security_title: String,
+    pub shares: Option<f64>,
+    pub direct_indirect: Option<char>,
+    pub nature_of_ownership: Option<String>,
+}
+
 /// One reporting owner's name and relationship to the issuer, as filed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerRole {
@@ -137,6 +164,8 @@ pub struct Prepared {
     pub owners: Vec<u64>,
     /// Amendments only: `dateOfOriginalSubmission`, `YYYY-MM-DD`.
     pub date_of_original_submission: Option<String>,
+    /// `periodOfReport`, `YYYY-MM-DD` (date of holding-only rows).
+    pub period_of_report: Option<String>,
     /// Every reporting owner as named in the filing, in the order of `owners`
     /// (table `filing_owner_role`).
     pub owner_roles: Vec<OwnerRole>,
@@ -147,6 +176,12 @@ pub struct Prepared {
     /// All transaction rows. For an amendment they go to
     /// `amendment_transaction` (see module docs).
     pub transactions: Vec<TransactionRow>,
+    /// Security title and nature of ownership for every transaction row
+    /// (table `insider_transaction_detail`).
+    pub transaction_details: Vec<TransactionDetailRow>,
+    /// Holding-only rows (`nonDerivativeHolding` / `derivativeHolding`,
+    /// table `ownership_holding`).
+    pub holdings: Vec<HoldingRow>,
 }
 
 impl Prepared {
@@ -224,6 +259,53 @@ impl Prepared {
             self.issuer_cik,
             opt_field(self.date_of_original_submission.as_deref())
         )
+    }
+
+    /// The `ownership_filing_detail` COPY line.
+    pub fn filing_detail_copy_line(&self) -> String {
+        format!(
+            "{}\t{}\n",
+            copy_field(&self.filing.accession),
+            opt_field(self.period_of_report.as_deref())
+        )
+    }
+
+    /// `insider_transaction_detail` COPY lines.
+    pub fn transaction_detail_copy_lines(&self) -> String {
+        self.transaction_details
+            .iter()
+            .map(|d| {
+                format!(
+                    "{}\t{}\t{}\t{}\n",
+                    copy_field(&d.accession),
+                    d.row_in_filing,
+                    copy_field(&d.security_title),
+                    opt_field(d.nature_of_ownership.as_deref())
+                )
+            })
+            .collect()
+    }
+
+    /// `ownership_holding` COPY lines.
+    pub fn holding_copy_lines(&self) -> String {
+        self.holdings
+            .iter()
+            .map(|h| {
+                format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    copy_field(&h.accession),
+                    h.row_in_filing,
+                    h.issuer_cik,
+                    h.owner_cik,
+                    if h.is_derivative { "t" } else { "f" },
+                    opt_field(h.period_of_report.as_deref()),
+                    copy_field(&h.security_title),
+                    opt_field(h.shares),
+                    opt_field(h.direct_indirect),
+                    opt_field(h.nature_of_ownership.as_deref())
+                )
+            })
+            .collect()
     }
 }
 
@@ -355,8 +437,58 @@ fn prepare_document(
             .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("none"))
             .map(str::to_string),
         date_of_original_submission: doc.date_of_original_submission.map(|d| d.to_string()),
+        period_of_report: doc.period_of_report.map(|d| d.to_string()),
         transactions: transaction_rows(doc, accession),
+        transaction_details: transaction_detail_rows(doc, accession),
+        holdings: holding_rows(doc, accession),
     })
+}
+
+fn transaction_detail_rows(doc: &OwnershipDocument, accession: &str) -> Vec<TransactionDetailRow> {
+    doc.transactions
+        .iter()
+        .enumerate()
+        .map(|(i, t)| TransactionDetailRow {
+            accession: accession.to_string(),
+            row_in_filing: i as i32,
+            security_title: t.security_title.trim().to_string(),
+            nature_of_ownership: t
+                .nature_of_ownership
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        })
+        .collect()
+}
+
+fn holding_rows(doc: &OwnershipDocument, accession: &str) -> Vec<HoldingRow> {
+    let owner = doc.owners[0].cik.0;
+    let period = doc.period_of_report.map(|d| d.to_string());
+    doc.holdings
+        .iter()
+        .enumerate()
+        .map(|(i, h)| HoldingRow {
+            accession: accession.to_string(),
+            row_in_filing: i as i32,
+            issuer_cik: doc.issuer.cik.0,
+            owner_cik: owner,
+            is_derivative: h.is_derivative,
+            period_of_report: period.clone(),
+            security_title: h.security_title.trim().to_string(),
+            shares: h.shares,
+            direct_indirect: h.ownership.map(|o| match o {
+                OwnershipNature::Direct => 'D',
+                OwnershipNature::Indirect => 'I',
+            }),
+            nature_of_ownership: h
+                .nature_of_ownership
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        })
+        .collect()
 }
 
 fn transaction_rows(doc: &OwnershipDocument, accession: &str) -> Vec<TransactionRow> {
@@ -576,11 +708,21 @@ mod tests {
     }
 
     #[test]
-    fn form3_is_a_filing_without_rows() {
+    fn form3_is_a_filing_without_transaction_rows_but_keeps_holdings() {
         let (xml, side) = real("oxy_0001628280-26-071244");
         let p = prepare(&xml, &side).unwrap();
         assert_eq!(p.filing.form_type, "3");
         assert!(p.transactions.is_empty() && !p.is_amendment());
+        assert_eq!(p.period_of_report.as_deref(), Some("2026-10-26"));
+        assert!(!p.holdings.is_empty());
+        assert_eq!(p.holdings[0].shares, Some(179935.0));
+        assert_eq!(p.holdings[0].direct_indirect, Some('D'));
+        assert_eq!(p.holdings[1].shares, Some(7724.0));
+        assert_eq!(p.holdings[1].direct_indirect, Some('I'));
+        assert_eq!(
+            p.holdings[1].nature_of_ownership.as_deref(),
+            Some("By OPC Savings Plan")
+        );
     }
 
     #[test]
@@ -701,6 +843,8 @@ mod tests {
         assert_eq!(p.filing.raw_sha256.len(), 64);
         assert_ne!(p.filing.raw_sha256, from_xml.filing.raw_sha256);
         assert_eq!(p.transactions, from_xml.transactions);
+        assert_eq!(p.transaction_details, from_xml.transaction_details);
+        assert_eq!(p.holdings, from_xml.holdings);
         assert_eq!(p.owners, from_xml.owners);
         assert!(p.filing.copy_line().ends_with("\tbulk\n"));
     }

@@ -86,7 +86,7 @@ export function sourceLabel(kind: string): string {
     case "13d":
       return "13D (stake that may seek change)";
     case "form4":
-      return "Form 4 (insider)";
+      return "Form 3/4/5 (insider)";
     default:
       return kind;
   }
@@ -98,7 +98,7 @@ export function dateLabel(kind: string): string {
     case "13f":
       return "at quarter end";
     case "form4":
-      return "last trade";
+      return "as of";
     default:
       return "as of";
   }

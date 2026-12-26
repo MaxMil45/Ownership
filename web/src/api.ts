@@ -1300,6 +1300,12 @@ export interface HolderSource {
   percent: number | null;
   detail: string;
   receipt: string;
+  /** Share class title for detailed Form 3/4/5 rows. */
+  security_title?: string | null;
+  /** Filing date of a later filing by the same owner reporting the same class without this line. */
+  not_repeated_in?: string | null;
+  /** True when the balance comes from a holding-only row (no trade). */
+  from_holding?: boolean;
 }
 
 export interface HolderLine {
@@ -1323,6 +1329,8 @@ export interface HolderViewResponse {
     stakes_listed: number;
     stakes_exited: number;
     insiders_listed: number;
+    /** Form 3/4/5 filings in the last 3 years whose full details are not loaded yet. */
+    insider_details_missing?: number;
     rows: HolderLine[];
   } | null;
 }

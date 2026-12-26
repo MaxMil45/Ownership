@@ -53,9 +53,9 @@ export function HolderView({ cik }: { cik: number }) {
       <h2>Who holds it</h2>
       <div className="sub">
         Every kind of filing that says who holds a company, in one list: <Term id="13f">13F reports</Term> of
-        managers, <Term id="13d">13D</Term> and <Term id="13g">13G</Term> stakes over 5%, and what insiders own
-        after their latest trade (Form 4). One line per investor, largest first, with each source and its date: the
-        numbers differ because the dates and the rules differ.
+        managers, <Term id="13d">13D</Term> and <Term id="13g">13G</Term> stakes over 5%, and every non-derivative
+        holding line insiders reported on Forms 3, 4 and 5. One line per investor, largest single line first, with
+        each source and its date: the numbers differ because the dates and the rules differ.
       </div>
       <p className="lead">
         {count(d.managers_13f)} managers reported it
@@ -63,6 +63,13 @@ export function HolderView({ cik }: { cik: number }) {
         {d.stakes_exited > 0 ? ` (${count(d.stakes_exited)} more fell below 5%)` : ""}; {count(d.insiders_listed)} insiders
         reported owning shares in the last three years. {count(d.total_lines)} lines in all, the largest first.
       </p>
+      {(d.insider_details_missing ?? 0) > 0 && (
+        <div className="muted">
+          Note: {count(d.insider_details_missing ?? 0)} Form 3/4/5{" "}
+          {(d.insider_details_missing ?? 0) === 1 ? "filing has" : "filings have"} not been reloaded with share
+          classes, indirect-ownership notes and holding-only rows yet, so the insider list is not complete.
+        </div>
+      )}
       <table>
         <thead>
           <tr>
@@ -80,11 +87,17 @@ export function HolderView({ cik }: { cik: number }) {
       {more}
       <div className="muted">
         Percent of a 13F line is of the company's shares outstanding; percent of a 13D or 13G is of the class the
-        filer named. An insider's figure is the balance stated on one row: the latest trade of shares held directly,
-        and the latest of shares held indirectly, in the last three years. Balances are not added up, so other share
-        classes, other trusts or accounts, and holdings filed without a trade can be missing. Lines
-        are joined only by the same SEC number, or by exactly the same name for a 13G (it gives no number); funds of
-        one family (BlackRock's, Vanguard's) are separate lines until the investor registry links them.
+        filer named. For insiders (Forms 3, 4 and 5), each share class, direct holding, and indirect holding (such as
+        a trust or spouse) is shown on its own line with its own date — never added together. A holding row uses the
+        filing's period of report as its date. A balance of 0 removes only that line; value-only holdings are not
+        shown as 0; derivatives are stored but not listed as shares held. If a later filing by the same owner reports
+        the same share class without repeating a line, that line stays visible and is marked &ldquo;not repeated in
+        the later filing&rdquo; rather than treated as current. Only filings from the last three years are included.
+        A loaded amendment updates trade rows via its link and keeps untouched holding rows from the original so a
+        partial amendment does not hide other classes or trusts; a joint filing is listed under the first owner named
+        on the filing. Lines are joined only by the same SEC number, or by exactly the same name for a 13G (it gives
+        no number); funds of one family (BlackRock&apos;s, Vanguard&apos;s) are separate lines until the investor
+        registry links them.
       </div>
     </div>
   );

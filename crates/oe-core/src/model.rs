@@ -113,6 +113,20 @@ pub struct Transaction {
     pub acquired_disposed: Option<AcquiredDisposed>,
     pub shares_owned_after: Option<f64>,
     pub ownership: Option<OwnershipNature>,
+    /// Indirect ownership explanation (`natureOfOwnership`), when given.
+    pub nature_of_ownership: Option<String>,
+}
+
+/// One holding-only row (`nonDerivativeHolding` / `derivativeHolding`).
+/// A holding has no transaction date: its date is the filing's `period_of_report`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Holding {
+    pub is_derivative: bool,
+    pub security_title: String,
+    /// `None` for value-only holdings or when no share count is stated.
+    pub shares: Option<f64>,
+    pub ownership: Option<OwnershipNature>,
+    pub nature_of_ownership: Option<String>,
 }
 
 /// Dollar amounts above either limit are treated as filing errors as filed,
@@ -171,6 +185,8 @@ pub struct OwnershipDocument {
     pub aff_10b5_1: Option<bool>,
     pub not_subject_to_section16: Option<bool>,
     pub transactions: Vec<Transaction>,
+    /// Holding-only rows (`nonDerivativeHolding` and `derivativeHolding`).
+    pub holdings: Vec<Holding>,
 }
 
 impl OwnershipDocument {

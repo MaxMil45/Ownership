@@ -7,7 +7,7 @@
 use oe_core::text::{parse_decimal, parse_flag as flag};
 use oe_core::xml::{tokenize, Token, XmlError};
 use oe_core::{
-    AcquiredDisposed, Cik, Date, Issuer, OwnershipDocument, OwnershipNature, Relationship,
+    AcquiredDisposed, Cik, Date, Holding, Issuer, OwnershipDocument, OwnershipNature, Relationship,
     ReportingOwner, Transaction, TransactionCode,
 };
 use std::fmt;
@@ -59,6 +59,16 @@ struct TxnBuilder {
     acquired_disposed: Option<String>,
     shares_after: Option<String>,
     ownership: Option<String>,
+    nature_of_ownership: Option<String>,
+}
+
+#[derive(Default)]
+struct HoldingBuilder {
+    is_derivative: bool,
+    security_title: Option<String>,
+    shares: Option<String>,
+    ownership: Option<String>,
+    nature_of_ownership: Option<String>,
 }
 
 #[derive(Default)]
@@ -73,6 +83,7 @@ struct DocBuilder {
     issuer_ticker: Option<String>,
     owners: Vec<OwnerBuilder>,
     transactions: Vec<TxnBuilder>,
+    holdings: Vec<HoldingBuilder>,
 }
 
 /// Parses one ownership document (the `.xml` file of a Form 3, 4 or 5).
@@ -87,6 +98,7 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
     let mut text_buf: Vec<String> = Vec::new();
     let mut owner: Option<OwnerBuilder> = None;
     let mut txn: Option<TxnBuilder> = None;
+    let mut holding: Option<HoldingBuilder> = None;
 
     for token in &tokens {
         match token {
@@ -102,6 +114,13 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
                             ..TxnBuilder::default()
                         })
                     }
+                    "nonDerivativeHolding" => holding = Some(HoldingBuilder::default()),
+                    "derivativeHolding" => {
+                        holding = Some(HoldingBuilder {
+                            is_derivative: true,
+                            ..HoldingBuilder::default()
+                        })
+                    }
                     _ => {}
                 }
             }
@@ -110,6 +129,8 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
                     if !text.is_empty() {
                         if let Some(t) = txn.as_mut() {
                             assign_txn(t, &stack, Some(text));
+                        } else if let Some(h) = holding.as_mut() {
+                            assign_holding(h, &stack, Some(text));
                         } else if let Some(o) = owner.as_mut() {
                             assign_owner(o, &stack, &text);
                         } else {
@@ -122,6 +143,9 @@ pub fn parse(xml: &str) -> Result<OwnershipDocument, ParseError> {
                     "reportingOwner" => doc.owners.extend(owner.take()),
                     "nonDerivativeTransaction" | "derivativeTransaction" => {
                         doc.transactions.extend(txn.take())
+                    }
+                    "nonDerivativeHolding" | "derivativeHolding" => {
+                        doc.holdings.extend(holding.take())
                     }
                     _ => {}
                 }
@@ -203,10 +227,31 @@ fn assign_txn(t: &mut TxnBuilder, stack: &[&str], value: Option<String>) {
         &mut t.shares_after
     } else if ends_with(stack, &["directOrIndirectOwnership", "value"]) {
         &mut t.ownership
+    } else if ends_with(stack, &["natureOfOwnership", "value"]) {
+        &mut t.nature_of_ownership
     } else {
         return;
     };
     *slot = value;
+}
+
+fn assign_holding(h: &mut HoldingBuilder, stack: &[&str], value: Option<String>) {
+    let slot = if ends_with(stack, &["securityTitle", "value"]) {
+        &mut h.security_title
+    } else if ends_with(stack, &["sharesOwnedFollowingTransaction", "value"]) {
+        &mut h.shares
+    } else if ends_with(stack, &["directOrIndirectOwnership", "value"]) {
+        &mut h.ownership
+    } else if ends_with(stack, &["natureOfOwnership", "value"]) {
+        &mut h.nature_of_ownership
+    } else {
+        return;
+    };
+    *slot = value;
+}
+
+fn clean_opt(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
 /// SEC filings write booleans as `1`/`0` or `true`/`false`.
@@ -280,7 +325,7 @@ fn build(doc: DocBuilder) -> Result<OwnershipDocument, ParseError> {
         };
         transactions.push(Transaction {
             is_derivative: t.is_derivative,
-            security_title: t.security_title.unwrap_or_default(),
+            security_title: t.security_title.unwrap_or_default().trim().to_string(),
             date: date(
                 "transactionDate",
                 t.date
@@ -297,6 +342,25 @@ fn build(doc: DocBuilder) -> Result<OwnershipDocument, ParseError> {
             acquired_disposed,
             shares_owned_after: number("sharesOwnedFollowingTransaction", t.shares_after)?,
             ownership,
+            nature_of_ownership: clean_opt(t.nature_of_ownership),
+        });
+    }
+
+    let mut holdings = Vec::with_capacity(doc.holdings.len());
+    for h in doc.holdings {
+        let ownership = match h.ownership.as_deref() {
+            Some("D") => Some(OwnershipNature::Direct),
+            Some("I") => Some(OwnershipNature::Indirect),
+            _ => None,
+        };
+        holdings.push(Holding {
+            is_derivative: h.is_derivative,
+            security_title: h.security_title.unwrap_or_default().trim().to_string(),
+            // A badly written share count on a holding row must not reject a
+            // filing that parsed before holdings were read: treat it as unstated.
+            shares: h.shares.as_deref().and_then(parse_decimal),
+            ownership,
+            nature_of_ownership: clean_opt(h.nature_of_ownership),
         });
     }
 
@@ -319,6 +383,7 @@ fn build(doc: DocBuilder) -> Result<OwnershipDocument, ParseError> {
         aff_10b5_1: doc.aff_10b5_1.as_deref().and_then(flag),
         not_subject_to_section16: doc.not_subject_to_section16.as_deref().and_then(flag),
         transactions,
+        holdings,
     })
 }
 
@@ -360,11 +425,118 @@ mod tests {
             rel.officer_title.as_deref(),
             Some("Chief Executive Officer")
         );
-        // The holding row is not a transaction.
+        // The holding row is kept separately from transactions.
         assert_eq!(doc.transactions.len(), 1);
         let t = &doc.transactions[0];
+        assert_eq!(t.security_title, "Common Stock");
         assert_eq!(t.price_per_share, Some(12.8125));
         assert_eq!(t.ownership, Some(OwnershipNature::Indirect));
+        assert_eq!(t.nature_of_ownership.as_deref(), Some("By family trust"));
+        assert_eq!(doc.holdings.len(), 1);
+        let h = &doc.holdings[0];
+        assert!(!h.is_derivative);
+        assert_eq!(h.security_title, "Common Stock");
+        assert_eq!(h.shares, Some(5000.0));
+        assert_eq!(h.ownership, Some(OwnershipNature::Direct));
+        assert_eq!(h.nature_of_ownership, None);
+    }
+
+    #[test]
+    fn parses_value_only_and_derivative_holdings() {
+        let xml = r#"<ownershipDocument>
+            <documentType>3</documentType>
+            <periodOfReport>2026-04-01</periodOfReport>
+            <issuer><issuerCik>1</issuerCik><issuerName>Example Co</issuerName></issuer>
+            <reportingOwner>
+                <reportingOwnerId><rptOwnerCik>2</rptOwnerCik><rptOwnerName>Owner</rptOwnerName></reportingOwnerId>
+                <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship>
+            </reportingOwner>
+            <nonDerivativeTable>
+                <nonDerivativeHolding>
+                    <securityTitle><value>Class A Common</value></securityTitle>
+                    <postTransactionAmounts>
+                        <valueOwnedFollowingTransaction><value>250000</value></valueOwnedFollowingTransaction>
+                    </postTransactionAmounts>
+                    <ownershipNature>
+                        <directOrIndirectOwnership><value>I</value></directOrIndirectOwnership>
+                        <natureOfOwnership><value>By 401(k) Plan</value></natureOfOwnership>
+                    </ownershipNature>
+                </nonDerivativeHolding>
+            </nonDerivativeTable>
+            <derivativeTable>
+                <derivativeHolding>
+                    <securityTitle><value>Stock Option</value></securityTitle>
+                    <ownershipNature>
+                        <directOrIndirectOwnership><value>D</value></directOrIndirectOwnership>
+                    </ownershipNature>
+                </derivativeHolding>
+            </derivativeTable>
+        </ownershipDocument>"#;
+        let doc = parse(xml).unwrap();
+        assert!(doc.transactions.is_empty());
+        assert_eq!(doc.holdings.len(), 2);
+        assert_eq!(doc.holdings[0].shares, None);
+        assert_eq!(
+            doc.holdings[0].nature_of_ownership.as_deref(),
+            Some("By 401(k) Plan")
+        );
+        assert!(doc.holdings[1].is_derivative);
+        assert_eq!(doc.holdings[1].shares, None);
+    }
+
+    #[test]
+    fn bad_share_number_in_holding_is_ignored_but_rejected_in_trade() {
+        let holding_xml = r#"<ownershipDocument>
+            <documentType>4</documentType>
+            <periodOfReport>2026-04-01</periodOfReport>
+            <issuer><issuerCik>1</issuerCik><issuerName>Example Co</issuerName></issuer>
+            <reportingOwner>
+                <reportingOwnerId><rptOwnerCik>2</rptOwnerCik><rptOwnerName>Owner</rptOwnerName></reportingOwnerId>
+                <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship>
+            </reportingOwner>
+            <nonDerivativeTable>
+                <nonDerivativeHolding>
+                    <securityTitle><value>Common Stock</value></securityTitle>
+                    <postTransactionAmounts>
+                        <sharesOwnedFollowingTransaction><value>See footnote 1</value></sharesOwnedFollowingTransaction>
+                    </postTransactionAmounts>
+                    <ownershipNature>
+                        <directOrIndirectOwnership><value>I</value></directOrIndirectOwnership>
+                        <natureOfOwnership><value>By Trust</value></natureOfOwnership>
+                    </ownershipNature>
+                </nonDerivativeHolding>
+            </nonDerivativeTable>
+        </ownershipDocument>"#;
+        let doc = parse(holding_xml).unwrap();
+        assert_eq!(doc.holdings.len(), 1);
+        assert_eq!(doc.holdings[0].shares, None);
+
+        let trade_xml = r#"<ownershipDocument>
+            <documentType>4</documentType>
+            <periodOfReport>2026-04-01</periodOfReport>
+            <issuer><issuerCik>1</issuerCik><issuerName>Example Co</issuerName></issuer>
+            <reportingOwner>
+                <reportingOwnerId><rptOwnerCik>2</rptOwnerCik><rptOwnerName>Owner</rptOwnerName></reportingOwnerId>
+                <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship>
+            </reportingOwner>
+            <nonDerivativeTable>
+                <nonDerivativeTransaction>
+                    <securityTitle><value>Common Stock</value></securityTitle>
+                    <transactionDate><value>2026-04-01</value></transactionDate>
+                    <transactionAmounts>
+                        <transactionShares><value>not-a-number</value></transactionShares>
+                    </transactionAmounts>
+                    <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+                </nonDerivativeTransaction>
+            </nonDerivativeTable>
+        </ownershipDocument>"#;
+        assert!(matches!(
+            parse(trade_xml),
+            Err(ParseError::Invalid {
+                field: "transactionShares",
+                ..
+            })
+        ));
     }
 
     #[test]
