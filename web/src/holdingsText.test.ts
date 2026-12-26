@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FundPosition } from "./api";
 import { compact } from "./format";
-import { biggestMoves, change, changeText, dateLabel, familyLines, partLabel, pct, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
+import { biggestMoves, change, changeText, dateLabel, familyLines, insiderCoverage, partLabel, pct, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
 
 const pos = (o: Partial<FundPosition>): FundPosition => ({
   issuer_cik: 1,
@@ -102,5 +102,27 @@ describe("combination reports", () => {
       ["Trust Company", 30],
     ]);
     expect(lines.reduce((a, l) => a + l.pct, 0)).toBeCloseTo(100);
+  });
+});
+
+describe("insider coverage", () => {
+  it.each([
+    [3, "3 are missing details, so the insider list may be incomplete."],
+    [1, "1 is missing details, so the insider list may be incomplete."],
+    [0, "None are missing details."],
+    [undefined, "How many are missing details is not known."],
+  ] as const)("reports missing details (%s)", (missing, expected) => {
+    expect(insiderCoverage({
+      insider_filings: 12, insider_latest_filed_on: "2026-05-01", insider_details_missing: missing,
+    })).toBe(`The insider count comes from 12 SEC Form 3, 4 and 5 filings made public in the last three years (newest 2026-05-01). ${expected} Filings not loaded here are not counted.`);
+  });
+
+  it("does not infer zero from an older response", () => {
+    expect(insiderCoverage({})).toBe("The insider count comes from SEC Form 3, 4 and 5 filings made public in the last three years. How many are missing details is not known. Filings not loaded here are not counted.");
+  });
+
+  it("does not infer ownership when nothing is loaded", () => {
+    expect(insiderCoverage({ insider_filings: 0, insider_latest_filed_on: null, insider_details_missing: 0 }))
+      .toBe("No SEC Form 3, 4 or 5 filings from the last three years are loaded for this company, so insider ownership is unknown.");
   });
 });

@@ -87,6 +87,9 @@ pub struct HolderView {
     pub stakes_listed: usize,
     pub stakes_exited: usize,
     pub insiders_listed: usize,
+    /// Loaded Form 3/4/5 filings including amendments, by Eastern acceptance date.
+    pub insider_filings: usize,
+    pub insider_latest_filed_on: Option<String>,
     /// Form 3/4/5 filings for this company in the last 3 years whose full
     /// details (holdings, security titles, nature of ownership) are not loaded yet.
     pub insider_details_missing: usize,
@@ -790,19 +793,17 @@ pub fn holder_view(
         }
         roles.insert(row.get(0), (row.get(1), parts.join(", ")));
     }
-    // Count Form 3/4/5 filings in the last 3 years whose details are not yet loaded.
-    let insider_details_missing: i64 = client
-        .query_one(
-            "SELECT count(*)
+    // ownership_issuer_issuer selects the company's Forms 3/4/5, one row per accession.
+    let coverage = client.query_one(
+            "SELECT count(*), count(*) FILTER (WHERE od.accession IS NULL),
+                    (max(f.accepted_at) AT TIME ZONE 'America/New_York')::date::text
              FROM ownership_issuer i
              JOIN filing f USING (accession)
              LEFT JOIN ownership_filing_detail od USING (accession)
              WHERE i.issuer_cik = $1
-               AND (f.accepted_at AT TIME ZONE 'America/New_York')::date >= (now() - interval '3 years')::date
-               AND od.accession IS NULL",
+               AND (f.accepted_at AT TIME ZONE 'America/New_York')::date >= (now() - interval '3 years')::date",
             &[&issuer_cik],
-        )?
-        .get(0);
+        )?;
 
     // Gather non-derivative trade rows (both detailed and legacy) and holding rows.
     let mut balance_rows: Vec<InsiderBalanceRow> = Vec::new();
@@ -925,7 +926,9 @@ pub fn holder_view(
         stakes_listed,
         stakes_exited,
         insiders_listed,
-        insider_details_missing: insider_details_missing as usize,
+        insider_filings: coverage.get::<_, i64>(0) as usize,
+        insider_details_missing: coverage.get::<_, i64>(1) as usize,
+        insider_latest_filed_on: coverage.get(2),
     }))
 }
 

@@ -1331,6 +1331,8 @@ export interface HolderViewResponse {
     insiders_listed: number;
     /** Form 3/4/5 filings in the last 3 years whose full details are not loaded yet. */
     insider_details_missing?: number;
+    insider_filings?: number;
+    insider_latest_filed_on?: string | null;
     rows: HolderLine[];
   } | null;
 }
