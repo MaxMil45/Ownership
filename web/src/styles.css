@@ -865,6 +865,11 @@ button.linkish {
 .legend span {
   white-space: nowrap;
 }
+/* A sentence, not a key: it wraps on a narrow screen. */
+.legend span.muted {
+  display: inline;
+  white-space: normal;
+}
 
 /* ---- search, pages and guide ------------------------------------------- */
 .search {
