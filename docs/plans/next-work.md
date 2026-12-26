@@ -24,7 +24,7 @@ says so.
 - Jobs longer than ~10 minutes: write the command or script, then ask the maintainer to run it in
   their own PowerShell window.
 - Windows ignores case in file names: never make two files that differ only in case.
-- When a task is done: tick it here, add a line to `CHANGELOG.md` and to `AGENTS.md` "Next steps",
+- When a task is done: tick it here, add a line to `CHANGELOG.md` and to `docs/project-log.md`,
   and update `ROADMAP.md`.
 
 ---
