@@ -171,6 +171,42 @@ fn detailed_label(
     out
 }
 
+/// The share class a title names, whichever way the filer worded it this time:
+/// "Common", "Common Stock" and "Common Stock, par value $0.01 per share" are
+/// one class, as are "Class A Common" and "Common Class A". Any other word
+/// ("Class B", "voting", "units") keeps the class apart.
+fn class_key(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let mut words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    // Drop a par value only when it is all that follows, never a class after it.
+    let par_word = |w: &str| {
+        matches!(w, "par" | "value" | "no" | "per" | "share" | "of")
+            || w.trim_start_matches('$')
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '/')
+    };
+    if let Some(par) = words.iter().position(|w| *w == "par") {
+        let start = words[..par]
+            .iter()
+            .rposition(|w| !par_word(w))
+            .map_or(0, |i| i + 1);
+        if start > 0 && words[start..].iter().all(|w| par_word(w)) {
+            words.truncate(start);
+        }
+    }
+    if words.contains(&"common") {
+        words.retain(|w| !matches!(*w, "stock" | "stocks" | "share" | "shares"));
+        // "Common Class A" is "Class A Common".
+        if words.len() == 3 && words[..2] == ["common", "class"] {
+            words.rotate_left(1);
+        }
+    }
+    words.join(" ")
+}
+
 /// Puts ownership notes back on the indirect rows they were filed against.
 ///
 /// The SEC's quarterly data sets close the gap a direct row leaves in the
@@ -215,8 +251,10 @@ fn restore_moved_notes(rows: &mut [InsiderBalanceRow]) {
 /// Resolves non-derivative Form 3/4/5 trade and holding rows into holding lines:
 ///
 /// * Detailed filings (`details_loaded = true`): one line per
-///   `(owner_cik, class_key, direct_indirect, nature_key)`. Never merges
-///   similar titles, never sums lines. Picks the most recent non-null balance
+///   `(owner_cik, class_key, direct_indirect, nature_key)`. Joins only titles
+///   that word the same class differently ([`class_key`]), never sums lines.
+///   Several holding rows of one filing that share a key are separate holdings
+///   and all stay; trade rows are one running balance. Picks the most recent non-null balance
 ///   by `(as_of, accepted_at, accession, is_trade, row_in_filing)`. A latest
 ///   balance of `0` (or negative) removes that line only. A value-only row
 ///   (`shares = None`) never becomes `0` and never removes a prior balance,
@@ -242,6 +280,8 @@ pub fn resolve_insider_holdings(mut rows: Vec<InsiderBalanceRow>) -> Vec<Resolve
     }
 
     let mut detailed_best: HashMap<LineKey, InsiderBalanceRow> = HashMap::new();
+    // Every balance each filing states for a line.
+    let mut stated: HashMap<(LineKey, String), Vec<InsiderBalanceRow>> = HashMap::new();
     let mut detailed_mentions: HashMap<ClassKey, HashMap<String, FilingMention>> = HashMap::new();
     // Latest date seen across all rows of each filing (accession), so a holding
     // row dated at the filing's period_of_report (earliest trade date) is
@@ -284,7 +324,7 @@ pub fn resolve_insider_holdings(mut rows: Vec<InsiderBalanceRow>) -> Vec<Resolve
     for r in rows {
         let di = di_code(r.direct_indirect.as_deref()).to_string();
         if r.details_loaded {
-            let class_k = collapse_key(&r.security_title);
+            let class_k = class_key(&r.security_title);
             let nat_k = collapse_key(r.nature_of_ownership.as_deref().unwrap_or(""));
             let fmax = filing_max_date
                 .get(&r.accession)
@@ -320,6 +360,10 @@ pub fn resolve_insider_holdings(mut rows: Vec<InsiderBalanceRow>) -> Vec<Resolve
 
             if r.shares.is_some() {
                 let key = (r.owner_cik, class_k, di, nat_k);
+                stated
+                    .entry((key.clone(), r.accession.clone()))
+                    .or_default()
+                    .push(r.clone());
                 match detailed_best.get(&key) {
                     Some(prev) if order_key(prev) >= order_key(&r) => {}
                     _ => {
@@ -344,8 +388,27 @@ pub fn resolve_insider_holdings(mut rows: Vec<InsiderBalanceRow>) -> Vec<Resolve
         }
     }
 
+    // The filing holding the latest balance speaks for the whole line: its last
+    // trade balance plus each holding row, less those repeating a trade balance.
+    let mut lines: Vec<(LineKey, InsiderBalanceRow)> = Vec::new();
+    for (key, best) in detailed_best {
+        let mut rows = stated
+            .remove(&(key.clone(), best.accession))
+            .unwrap_or_default();
+        rows.sort_by_key(&order_key);
+        let (held, traded): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.from_holding);
+        let mut seen: Vec<Option<f64>> = traded.iter().map(|r| r.shares).collect();
+        lines.extend(traded.into_iter().last().map(|r| (key.clone(), r)));
+        for r in held {
+            if !seen.contains(&r.shares) {
+                seen.push(r.shares);
+                lines.push((key.clone(), r));
+            }
+        }
+    }
+
     let mut out = Vec::new();
-    for ((owner_cik, class_k, di_k, nat_k), r) in detailed_best {
+    for ((owner_cik, class_k, di_k, nat_k), r) in lines {
         let Some(shares) = r.shares else {
             continue;
         };
@@ -1070,6 +1133,68 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn separate_direct_holdings_of_one_filing_all_stay_until_the_next_filing() {
+        let row = |acc: &str, day: &str, n: i32, held: bool, shares: f64| {
+            bal(
+                10,
+                "4",
+                acc,
+                day,
+                day,
+                n,
+                held,
+                true,
+                "Common",
+                Some(shares),
+                Some("D"),
+                None,
+            )
+        };
+        let shares = |rows| -> Vec<f64> {
+            resolve_insider_holdings(rows)
+                .iter()
+                .map(|h| h.shares)
+                .collect()
+        };
+        let first = vec![
+            // Two trades are one running balance; the holding rows are others.
+            row("a1", "2026-03-02", 0, false, 120.0),
+            row("a1", "2026-03-02", 1, false, 100.0),
+            row("a1", "2026-03-02", 0, true, 9000.0),
+            row("a1", "2026-03-02", 1, true, 700.0),
+            // Repeats of a balance already stated are not another holding.
+            row("a1", "2026-03-02", 2, true, 120.0),
+            row("a1", "2026-03-02", 3, true, 700.0),
+        ];
+        assert_eq!(shares(first.clone()), [9000.0, 700.0, 100.0]);
+        let mut later = first;
+        later.push(row("a2", "2026-06-02", 0, false, 50.0));
+        assert_eq!(shares(later), [50.0]);
+    }
+
+    #[test]
+    fn one_class_worded_differently_is_one_class() {
+        let same = |a: &str, b: &str| assert_eq!(class_key(a), class_key(b), "{a} / {b}");
+        let apart = |a: &str, b: &str| assert_ne!(class_key(a), class_key(b), "{a} / {b}");
+        same("Common", "Common Stock");
+        same("COMMON  STOCK", "common shares");
+        same("Common Stock", "Common Stock, par value $0.01 per share");
+        same("Common Stock", "Common Stock $.01 par value");
+        same("Common Stock", "Common Stock, $1 2/3 par value");
+        same("Common Stock", "Common Stock, no par value");
+        same("Class A Common Stock", "Common Class A");
+        same("Class A Common Stock, $0.001 par value", "Class A Common");
+        apart("Class A Common Stock", "Class B Common Stock");
+        apart("Common Stock", "Class A Common Stock");
+        apart("Common Stock", "Voting Common Stock");
+        apart("Common Stock", "Common Units");
+        apart("Common Stock", "Preferred Stock");
+        apart("Common Stock", "Common Stock, par value $0.01, Series B");
+        apart("Series 1", "Series 2");
+        apart("Common Stock", "");
     }
 
     #[test]
