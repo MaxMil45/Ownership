@@ -10,16 +10,17 @@ type InsiderCoverage = Pick<NonNullable<HolderViewResponse["holders"]>,
 
 export function insiderCoverage(d: InsiderCoverage): string {
   const { insider_filings: total, insider_latest_filed_on: latest, insider_details_missing: missing } = d;
-  const source = "SEC Forms 3, 4 and 5";
   if (total === 0) {
-    return `This database has no filings for this company on ${source} in the last three years, so insider ownership is unknown.`;
+    return "No SEC Form 3, 4 or 5 filings from the last three years are loaded for this company, so insider ownership is unknown.";
   }
-  const filings = total == null ? "filings" : `${count(total)} ${total === 1 ? "filing" : "filings"}`;
-  const date = latest ? ` (newest made public ${latest})` : "";
-  const gaps = missing == null ? "the number missing details is not known"
-    : missing === 0 ? "none are missing details"
-    : missing === 1 ? "1 is missing details" : `${count(missing)} are missing details`;
-  return `Of the ${filings} on ${source} in this database${date}, ${gaps}, and other filings may be missing.`;
+  const filings = `SEC Form 3, 4 and 5 ${total === 1 ? "filing" : "filings"}`;
+  const from = total == null ? filings : `${count(total)} ${filings}`;
+  const date = latest ? ` (newest ${latest})` : "";
+  const gaps = missing == null ? "How many are missing details is not known."
+    : missing === 0 ? "None are missing details."
+    : missing === 1 ? "1 is missing details, so the insider list may be incomplete."
+    : `${count(missing)} are missing details, so the insider list may be incomplete.`;
+  return `The insider count comes from ${from} made public in the last three years${date}. ${gaps} Filings not loaded here are not counted.`;
 }
 
 export type Change =
