@@ -302,7 +302,7 @@ Acceptance: vitest for `labText.ts` (tier wording, staleness, number formats); c
 the real DB, no console errors; screenshot of the result page in the final report.
 
 **Task 8: docs.** `docs/guide/lab.md` (what it is, the seven points of section 0 in plain words, how to
-refresh prices, how tiers work), CHANGELOG, `AGENTS.md` state line, ROADMAP note. Merge the branch.
+refresh prices, how tiers work), CHANGELOG, `docs/project-log.md` entry, ROADMAP note. Merge the branch.
 
 ## 9. Kill and stop rules
 
