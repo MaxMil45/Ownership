@@ -171,6 +171,47 @@ fn detailed_label(
     out
 }
 
+/// Puts ownership notes back on the indirect rows they were filed against.
+///
+/// The SEC's quarterly data sets close the gap a direct row leaves in the
+/// nature-of-ownership column, so each note moves up one row and "By Trust"
+/// lands on the direct holding. The order survives, and the filing's notes
+/// still number the same as its indirect rows, so they can be handed back in
+/// order. A filing where the two counts differ is left exactly as published.
+fn restore_moved_notes(rows: &mut [InsiderBalanceRow]) {
+    let has_note = |r: &InsiderBalanceRow| {
+        r.nature_of_ownership
+            .as_deref()
+            .is_some_and(|n| !n.trim().is_empty())
+    };
+    let mut tables: HashMap<(String, bool), Vec<usize>> = HashMap::new();
+    for (i, r) in rows.iter().enumerate().filter(|(_, r)| r.details_loaded) {
+        tables
+            .entry((r.accession.clone(), r.from_holding))
+            .or_default()
+            .push(i);
+    }
+    for mut idx in tables.into_values() {
+        let is = |i: usize, code: &str| di_code(rows[i].direct_indirect.as_deref()) == code;
+        if !idx.iter().any(|&i| is(i, "D") && has_note(&rows[i])) {
+            continue;
+        }
+        idx.sort_by_key(|&i| rows[i].row_in_filing);
+        let indirect: Vec<usize> = idx.iter().copied().filter(|&i| is(i, "I")).collect();
+        let noted: Vec<usize> = idx.into_iter().filter(|&i| has_note(&rows[i])).collect();
+        if noted.len() != indirect.len() {
+            continue;
+        }
+        let notes: Vec<_> = noted
+            .iter()
+            .map(|&i| rows[i].nature_of_ownership.take())
+            .collect();
+        for (i, note) in indirect.into_iter().zip(notes) {
+            rows[i].nature_of_ownership = note;
+        }
+    }
+}
+
 /// Resolves non-derivative Form 3/4/5 trade and holding rows into holding lines:
 ///
 /// * Detailed filings (`details_loaded = true`): one line per
@@ -186,7 +227,9 @@ fn detailed_label(
 /// * Legacy filings (`details_loaded = false`): keeps the existing
 ///   `(owner_cik, direct_indirect)` fallback when no detailed row for that
 ///   `(owner_cik, direct_indirect)` is at least as recent.
-pub fn resolve_insider_holdings(rows: Vec<InsiderBalanceRow>) -> Vec<ResolvedHolding> {
+pub fn resolve_insider_holdings(mut rows: Vec<InsiderBalanceRow>) -> Vec<ResolvedHolding> {
+    restore_moved_notes(&mut rows);
+
     type LineKey = (i64, String, String, String);
     type ClassKey = (i64, String);
     type SubLineKey = (String, String);
@@ -976,6 +1019,108 @@ mod tests {
             direct_indirect: di.map(str::to_string),
             nature_of_ownership: nature.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn notes_moved_up_by_the_quarterly_data_go_back_to_the_indirect_rows() {
+        let row = |acc: &str, day: &str, n: i32, shares: f64, di: &str, note: Option<&str>| {
+            bal(
+                10,
+                "4",
+                acc,
+                day,
+                day,
+                n,
+                true,
+                true,
+                "Common",
+                Some(shares),
+                Some(di),
+                note,
+            )
+        };
+        let out = resolve_insider_holdings(vec![
+            // As published: the direct row's gap was closed, so notes moved up.
+            row("a1", "2026-03-02", 0, 9000.0, "D", Some("By LLC")),
+            row("a1", "2026-03-02", 1, 500.0, "I", Some("By Trust")),
+            row("a1", "2026-03-02", 2, 300.0, "I", None),
+            // The next filing, read from the original document.
+            row("a2", "2026-06-02", 0, 1000.0, "D", None),
+            row("a2", "2026-06-02", 1, 400.0, "I", Some("By LLC")),
+            row("a2", "2026-06-02", 2, 200.0, "I", Some("By Trust")),
+        ]);
+        let got: Vec<(f64, &str, Option<&str>)> = out
+            .iter()
+            .map(|h| (h.shares, h.detail.as_str(), h.not_repeated_in.as_deref()))
+            .collect();
+        // Without the repair the sold-down 9,000 would survive as its own line.
+        assert_eq!(
+            got,
+            [
+                (1000.0, "Common · owned directly · Form 4 holding", None),
+                (
+                    400.0,
+                    "Common · owned indirectly · By LLC · Form 4 holding",
+                    None
+                ),
+                (
+                    200.0,
+                    "Common · owned indirectly · By Trust · Form 4 holding",
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn notes_stay_as_published_when_they_cannot_be_matched_to_indirect_rows() {
+        let mut rows = vec![
+            bal(
+                10,
+                "4",
+                "a1",
+                "2026-03-02",
+                "2026-03-02",
+                0,
+                true,
+                true,
+                "Common",
+                Some(9.0),
+                Some("D"),
+                Some("By LLC"),
+            ),
+            bal(
+                10,
+                "4",
+                "a1",
+                "2026-03-02",
+                "2026-03-02",
+                1,
+                true,
+                true,
+                "Common",
+                Some(5.0),
+                Some("I"),
+                None,
+            ),
+            bal(
+                10,
+                "4",
+                "a1",
+                "2026-03-02",
+                "2026-03-02",
+                2,
+                true,
+                true,
+                "Common",
+                Some(3.0),
+                Some("I"),
+                None,
+            ),
+        ];
+        let before = rows.clone();
+        restore_moved_notes(&mut rows);
+        assert_eq!(rows, before);
     }
 
     #[test]
