@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership Engine: see who owns a US company, and what changed</title>
+<meta name="description" content="Reads the ownership reports filed with the SEC and shows what was public on any day, with a link to every filing. Runs on your own computer.">
+<meta property="og:title" content="Ownership Engine: see who owns a US company, and what changed">
+<meta property="og:description" content="Reads the ownership reports filed with the SEC and shows what was public on any day, with a link to every filing. Runs on your own computer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%238a3b12'/%3E%3Cpath d='M4 5h8M4 8h8M4 11h5' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><p class="brand">Ownership Engine</p><a href="https://github.com/MaxMil45/Ownership">Code on GitHub</a></header>
+<main>
+<h1>See who owns a US company, and what changed</h1>
+<p>Insiders and large investors must report their holdings to the SEC. Ownership Engine turns those reports into a history you can check: who filed, when it became public, and what was corrected later.</p>
+<div class="go"><a class="main" href="https://github.com/MaxMil45/Ownership#try-it">Set it up</a><a href="https://github.com/MaxMil45/Ownership/blob/main/docs/worked-example.md">Read the whole example</a></div>
+<figure>
+<img src="then-and-now.png" width="1644" height="1437" alt="The Then vs. now page for a made-up company. On 17 March an insider was reported to hold 8,200 shares. A correction filed a week later changed that to 8,500, and the page shows both, each with its filing.">
+<figcaption>What the public knew on 17 March 2026, and what a later correction changed. The app is real. The company, people and numbers are made up.</figcaption>
+</figure>
+<h2>Every figure leads to its filing</h2>
+<p>A correction never replaces the earlier report. Both stay, with the changed lines side by side.</p>
+<figure>
+<img src="receipt.png" width="1644" height="1877" loading="lazy" alt="The page for a corrected filing. Shares bought changed from 1,200 to 1,500, and the holding after it from 8,200 to 8,500, with a link to the original filing.">
+<figcaption>The same made-up company.</figcaption>
+</figure>
+<h2>What it reads</h2>
+<ul>
+<li>Trades and holdings of directors and officers (Forms 3, 4, 5 and 144).</li>
+<li>Stakes above 5% (Schedules 13D and 13G).</li>
+<li>Large managers and funds (Forms 13F and N-PORT).</li>
+<li>Typed trade reports from members of the House. Senate reports and scanned ones are not read.</li>
+</ul>
+<h2>Before you start</h2>
+<ul>
+<li>There is no finished download yet. You build it yourself, with Git, Docker, Rust and Node.js. The guided setup is for Windows.</li>
+<li>A first run needs about 2 GB of disk. The full ten-year history needs about 100 GB.</li>
+<li>It is not connected to the SEC, and it is not investment advice.</li>
+</ul>
+</main>
+<footer><a href="https://github.com/MaxMil45/Ownership/tree/main/docs/guide">Guides</a></footer>
+</body>
+</html>

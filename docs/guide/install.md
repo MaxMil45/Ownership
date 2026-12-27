@@ -55,4 +55,4 @@ Then run each `oe` command inside the container (`docker compose -f docker/compo
 
 ## Prebuilt `oe`
 
-Each release on [GitHub Releases](https://github.com/MaxMil45/Ownership/releases) carries `oe` for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64) with a `SHA256SUMS.txt`. These are the command-line program only; the web app needs the source (or the Docker-only way).
+There is no release yet, so for now build `oe` from the source as above. Once there is one, [GitHub Releases](https://github.com/MaxMil45/Ownership/releases) will carry `oe` for Windows, macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64) with a `SHA256SUMS.txt`. These are the command-line program only; the web app needs the source (or the Docker-only way).
