@@ -1,4 +1,4 @@
-// Captures the three README worked-example screenshots from the real web/ app
+// Captures the three worked-example screenshots from the real web/ app
 // using 100% fictional API responses (no database, no SEC requests, no real
 // people or companies).
 //
