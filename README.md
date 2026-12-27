@@ -5,7 +5,7 @@ It reads the ownership reports that insiders and large investors must file with 
 
 ![The Then vs. now page for a made-up company. On 17 March an insider was reported to hold 8,200 shares. A correction filed a week later changed that to 8,500, and the page shows both, each with its filing.](docs/images/worked-example-1-earlier-date.png)
 
-*The real app with a made-up company. It shows what the public knew on 17 March 2026, and what a later correction changed. [See the whole example](docs/worked-example.md).*
+*The real app with a made-up company. It shows what the public knew on 17 March 2026, and what a later correction changed. [See the whole example](docs/worked-example.md) or [the project page](https://ownershipengine.vercel.app).*
 
 [![CI status](https://github.com/MaxMil45/Ownership/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaxMil45/Ownership/actions/workflows/ci.yml)
 
