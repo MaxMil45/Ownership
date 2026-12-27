@@ -3,43 +3,184 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ownership Engine: see who owns a US company, and what changed</title>
-<meta name="description" content="Reads the ownership reports filed with the SEC and shows what was public on any day, with a link to every filing. Runs on your own computer.">
-<meta property="og:title" content="Ownership Engine: see who owns a US company, and what changed">
-<meta property="og:description" content="Reads the ownership reports filed with the SEC and shows what was public on any day, with a link to every filing. Runs on your own computer.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%238a3b12'/%3E%3Cpath d='M4 5h8M4 8h8M4 11h5' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E">
+<title>Ownership Engine: see who owns a US company, and when it became public</title>
+<meta name="description" content="Reads the ownership reports filed with the SEC and shows what was public on any day, with a link to every filing. Free, open source, and runs on your own computer.">
+<meta property="og:title" content="Ownership Engine">
+<meta property="og:description" content="See who owns a US company, and when the public found out.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ownershipengine.vercel.app/">
+<meta property="og:image" content="https://ownershipengine.vercel.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f1f4f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101714" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230e5f47'/%3E%3Cpath d='M3 5h6M3 8h10M3 11h4' stroke='white' stroke-width='1.8'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="page.js" defer></script>
 </head>
 <body>
-<header><p class="brand">Ownership Engine</p><a href="https://github.com/MaxMil45/Ownership">Code on GitHub</a></header>
-<main>
-<h1>See who owns a US company, and what changed</h1>
-<p>Insiders and large investors must report their holdings to the SEC. Ownership Engine turns those reports into a history you can check: who filed, when it became public, and what was corrected later.</p>
-<div class="go"><a class="main" href="https://github.com/MaxMil45/Ownership#try-it">Set it up</a><a href="https://github.com/MaxMil45/Ownership/blob/main/docs/worked-example.md">Read the whole example</a></div>
-<figure>
-<img src="then-and-now.png" width="1644" height="1437" alt="The Then vs. now page for a made-up company. On 17 March an insider was reported to hold 8,200 shares. A correction filed a week later changed that to 8,500, and the page shows both, each with its filing.">
-<figcaption>What the public knew on 17 March 2026, and what a later correction changed. The app is real. The company, people and numbers are made up.</figcaption>
-</figure>
-<h2>Every figure leads to its filing</h2>
-<p>A correction never replaces the earlier report. Both stay, with the changed lines side by side.</p>
-<figure>
-<img src="receipt.png" width="1644" height="1877" loading="lazy" alt="The page for a corrected filing. Shares bought changed from 1,200 to 1,500, and the holding after it from 8,200 to 8,500, with a link to the original filing.">
-<figcaption>The same made-up company.</figcaption>
-</figure>
-<h2>What it reads</h2>
-<ul>
-<li>Trades and holdings of directors and officers (Forms 3, 4, 5 and 144).</li>
-<li>Stakes above 5% (Schedules 13D and 13G).</li>
-<li>Large managers and funds (Forms 13F and N-PORT).</li>
-<li>Typed trade reports from members of the House. Senate reports and scanned ones are not read.</li>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="wrap top">
+<span class="brand">Ownership Engine</span>
+<nav aria-label="Site"><a href="#setup">Set it up</a><a href="https://github.com/MaxMil45/Ownership">GitHub</a></nav>
+</header>
+<main id="main">
+<div class="wrap">
+<div class="intro">
+<h1>See who owns a US company, and when the public found out</h1>
+<div>
+<p>Insiders and big investors must report their shares to the SEC, but the news often comes days or weeks after the trade. Ownership Engine keeps every report, so you can go back to any day and see what was known.</p>
+<div class="go"><a class="main" href="#setup">Set it up</a><a href="https://github.com/MaxMil45/Ownership/blob/main/docs/guide/index.md">Read the guide</a></div>
+</div>
+</div>
+
+<section class="replay" aria-label="Replay: what the public knew on each day" style="--now:.72">
+<p class="say" id="say"><strong>17 March</strong><span>The purchase is public: 1,200 shares bought, 8,200 held. Both numbers will turn out wrong.</span></p>
+<div class="row">
+<div class="who"><b>Mara Lindholm</b><span>Chief executive</span></div>
+<div class="track" aria-hidden="true"><i class="hid" id="m-hid" style="--a:.64;--b:.7"></i><i class="known" id="m-old" style="--a:.7;--b:.72"></i><i class="known" id="m-known" hidden></i></div>
+<div class="held" id="m-held"><b>8,200</b><span>shares</span></div>
+</div>
+<div class="row">
+<div class="who"><b>Devon Alverez</b><span>Director</span></div>
+<div class="track" aria-hidden="true"><i class="hid" id="a-hid" style="--a:.16;--b:.18"></i><i class="known" id="a-known" style="--a:.18;--b:.72"></i></div>
+<div class="held" id="a-held"><b>3,100</b><span>shares</span></div>
+</div>
+<div class="row">
+<div class="who"><b>Sora Takahashi</b><span>Finance chief</span></div>
+<div class="track" aria-hidden="true"><i class="known" id="t-known" style="--a:0;--b:.72"></i></div>
+<div class="held"><b>1,800</b><span>shares</span></div>
+</div>
+<div class="foot js-only"><div>
+<div class="ruler" aria-hidden="true"></div>
+<input type="range" id="day" min="0" max="50" value="36" aria-label="Day to look back to">
+<div class="months" aria-hidden="true"><span style="--a:0">9 Feb 2026</span><span style="--a:.4">March</span></div>
+</div></div>
+<div class="steps js-only">
+<button type="button" data-from="32" data-to="35" aria-pressed="false">13 March: the chief executive buys</button>
+<button type="button" data-from="35" data-to="43" aria-pressed="true">16 March: the public finds out</button>
+<button type="button" data-from="43" data-to="51" aria-pressed="false">24 March: the report is corrected</button>
+</div>
+<div class="key"><span class="k-hid">Bought, not public yet</span><span class="k-known">On file</span><span class="k-old">Later corrected</span></div>
+</section>
+<p class="fiction">Northwind Valve Technologies, its people and these numbers are made up. The app does this with real filings. <a href="https://github.com/MaxMil45/Ownership/blob/main/docs/worked-example.md">See the filings behind the example</a>.</p>
+
+<section class="block" aria-labelledby="late-h">
+<h2 id="late-h">How late do you find out?</h2>
+<p class="lead">This is how old a trade can be when its report is due. Solid is the shortest wait and stripes are the longest.</p>
+<ul class="late">
+<li>
+<p class="who"><b>An insider plans a sale</b><span>Form 144</span></p>
+<div class="wait" style="--a:0.000;--b:0.000" aria-hidden="true"><i></i></div>
+<p class="days">The same day</p>
+<p class="soft">Only a plan. The sale may never happen in full.</p>
+</li>
+<li>
+<p class="who"><b>An insider buys or sells</b><span>Form 4</span></p>
+<div class="wait" style="--a:0.013;--b:0.027" aria-hidden="true"><i></i></div>
+<p class="days">2 to 4 days</p>
+<p class="soft">It rarely says why. Many sales are routine, such as to pay tax.</p>
+</li>
+<li>
+<p class="who"><b>An investor passes 5%</b><span>Schedule 13D</span></p>
+<div class="wait" style="--a:0.047;--b:0.047" aria-hidden="true"><i></i></div>
+<p class="days">About 7 days</p>
+<p class="soft">For investors who may push for changes. Passive ones use Schedule 13G.</p>
+</li>
+<li>
+<p class="who"><b>A House member trades</b><span>Periodic report</span></p>
+<div class="wait" style="--a:0.200;--b:0.300" aria-hidden="true"><i></i></div>
+<p class="days">30 to 45 days</p>
+<p class="soft">It gives a range, such as $1,001 to $15,000, not the exact amount.</p>
+</li>
+<li>
+<p class="who"><b>A big fund manager buys</b><span>Form 13F</span></p>
+<div class="wait" style="--a:0.300;--b:0.900" aria-hidden="true"><i></i></div>
+<p class="days">45 to 135 days</p>
+<p class="soft">It shows what was held when the quarter ended, not when it was bought.</p>
+</li>
+<li>
+<p class="who"><b>A mutual fund or ETF buys</b><span>Form N-PORT</span></p>
+<div class="wait" style="--a:0.400;--b:1.000" aria-hidden="true"><i></i></div>
+<p class="days">60 to 150 days</p>
+<p class="soft">Shares bought and sold again within the quarter never show up.</p>
+</li>
 </ul>
-<h2>Before you start</h2>
+<p class="fiction">Days include weekends, and a public holiday can add one or two. The two fund reports wait for the quarter to end, so an early trade waits longest. Some reports come sooner, and some come late. <a href="https://github.com/MaxMil45/Ownership/tree/main/docs/field-guide">Read about each form</a>.</p>
+</section>
+
+<section class="block" aria-labelledby="app-h">
+<h2 id="app-h">Every number opens its filing</h2>
+<p class="lead">These are screens from the app, showing the same made-up company.</p>
+<div class="tabs js-only" role="tablist" aria-label="Screens of the app">
+<button type="button" role="tab" id="tab-then" aria-controls="shot-then" aria-selected="true">What was known that day?</button>
+<button type="button" role="tab" id="tab-diff" aria-controls="shot-diff" aria-selected="false">What did the correction change?</button>
+<button type="button" role="tab" id="tab-who" aria-controls="shot-who" aria-selected="false">Who holds it now?</button>
+</div>
+<figure class="shot" id="shot-then">
+<figcaption>Pick a day. The app lists what was public by that evening in New York, and which of it has changed since.</figcaption>
+<div class="frame" tabindex="0" role="group" aria-label="Screen, scrolls"><img src="then-and-now.png" width="1576" height="519" loading="lazy" alt="The Then vs. now page. On 17 March 2026 Mara Lindholm was reported to hold 8,200 shares. A later correction changed that to 8,500, and the page shows both, each with its filing."></div>
+</figure>
+<figure class="shot" id="shot-diff">
+<figcaption>A correction never replaces the first report. Both stay, with the changed lines side by side.</figcaption>
+<div class="frame" tabindex="0" role="group" aria-label="Screen, scrolls"><img src="receipt.png" width="1576" height="372" loading="lazy" alt="The page for a corrected filing. Shares bought changed from 1,200 to 1,500, and the holding after it from 8,200 to 8,500, with a link to the first filing."></div>
+</figure>
+<figure class="shot" id="shot-who">
+<figcaption>Funds and insiders in one list, each with its source and date. If a filing is missing, the page says so.</figcaption>
+<div class="frame" tabindex="0" role="group" aria-label="Screen, scrolls"><img src="holders.png" width="1576" height="758" loading="lazy" alt="The Who holds it page. Two fund managers and three insiders, with the shares each reported, and a note that one filing is missing details."></div>
+</figure>
+</section>
+
+<section class="block" aria-labelledby="found-h">
+<h2 id="found-h">What it found in the real filings</h2>
+<div class="found">
+<div>
+<h3>65 times, an investor stopped being passive without saying so</h3>
+<p>An investor with over 5% can file a short form if they don't plan to influence the company. If they lose the right to it, often because their plans changed, they move to a longer form with a box to say so.</p>
+<p>We found 302 of these moves. In 65 of them the box was empty, and only the investor's earlier filing gave it away.</p>
+</div>
+<div>
+<svg class="dots" viewBox="0 0 608 158" role="img" aria-label="302 dots, one for each move. 65 are filled: the investor had not declared it."><circle class="on" cx="7" cy="7" r="6"/><circle class="on" cx="7" cy="25" r="6"/><circle class="on" cx="7" cy="43" r="6"/><circle class="on" cx="7" cy="61" r="6"/><circle class="on" cx="7" cy="79" r="6"/><circle class="on" cx="7" cy="97" r="6"/><circle class="on" cx="7" cy="115" r="6"/><circle class="on" cx="7" cy="133" r="6"/><circle class="on" cx="7" cy="151" r="6"/><circle class="on" cx="25" cy="7" r="6"/><circle class="on" cx="25" cy="25" r="6"/><circle class="on" cx="25" cy="43" r="6"/><circle class="on" cx="25" cy="61" r="6"/><circle class="on" cx="25" cy="79" r="6"/><circle class="on" cx="25" cy="97" r="6"/><circle class="on" cx="25" cy="115" r="6"/><circle class="on" cx="25" cy="133" r="6"/><circle class="on" cx="25" cy="151" r="6"/><circle class="on" cx="43" cy="7" r="6"/><circle class="on" cx="43" cy="25" r="6"/><circle class="on" cx="43" cy="43" r="6"/><circle class="on" cx="43" cy="61" r="6"/><circle class="on" cx="43" cy="79" r="6"/><circle class="on" cx="43" cy="97" r="6"/><circle class="on" cx="43" cy="115" r="6"/><circle class="on" cx="43" cy="133" r="6"/><circle class="on" cx="43" cy="151" r="6"/><circle class="on" cx="61" cy="7" r="6"/><circle class="on" cx="61" cy="25" r="6"/><circle class="on" cx="61" cy="43" r="6"/><circle class="on" cx="61" cy="61" r="6"/><circle class="on" cx="61" cy="79" r="6"/><circle class="on" cx="61" cy="97" r="6"/><circle class="on" cx="61" cy="115" r="6"/><circle class="on" cx="61" cy="133" r="6"/><circle class="on" cx="61" cy="151" r="6"/><circle class="on" cx="79" cy="7" r="6"/><circle class="on" cx="79" cy="25" r="6"/><circle class="on" cx="79" cy="43" r="6"/><circle class="on" cx="79" cy="61" r="6"/><circle class="on" cx="79" cy="79" r="6"/><circle class="on" cx="79" cy="97" r="6"/><circle class="on" cx="79" cy="115" r="6"/><circle class="on" cx="79" cy="133" r="6"/><circle class="on" cx="79" cy="151" r="6"/><circle class="on" cx="97" cy="7" r="6"/><circle class="on" cx="97" cy="25" r="6"/><circle class="on" cx="97" cy="43" r="6"/><circle class="on" cx="97" cy="61" r="6"/><circle class="on" cx="97" cy="79" r="6"/><circle class="on" cx="97" cy="97" r="6"/><circle class="on" cx="97" cy="115" r="6"/><circle class="on" cx="97" cy="133" r="6"/><circle class="on" cx="97" cy="151" r="6"/><circle class="on" cx="115" cy="7" r="6"/><circle class="on" cx="115" cy="25" r="6"/><circle class="on" cx="115" cy="43" r="6"/><circle class="on" cx="115" cy="61" r="6"/><circle class="on" cx="115" cy="79" r="6"/><circle class="on" cx="115" cy="97" r="6"/><circle class="on" cx="115" cy="115" r="6"/><circle class="on" cx="115" cy="133" r="6"/><circle class="on" cx="115" cy="151" r="6"/><circle class="on" cx="133" cy="7" r="6"/><circle class="on" cx="133" cy="25" r="6"/><circle class="d" cx="133" cy="43" r="6"/><circle class="d" cx="133" cy="61" r="6"/><circle class="d" cx="133" cy="79" r="6"/><circle class="d" cx="133" cy="97" r="6"/><circle class="d" cx="133" cy="115" r="6"/><circle class="d" cx="133" cy="133" r="6"/><circle class="d" cx="133" cy="151" r="6"/><circle class="d" cx="151" cy="7" r="6"/><circle class="d" cx="151" cy="25" r="6"/><circle class="d" cx="151" cy="43" r="6"/><circle class="d" cx="151" cy="61" r="6"/><circle class="d" cx="151" cy="79" r="6"/><circle class="d" cx="151" cy="97" r="6"/><circle class="d" cx="151" cy="115" r="6"/><circle class="d" cx="151" cy="133" r="6"/><circle class="d" cx="151" cy="151" r="6"/><circle class="d" cx="169" cy="7" r="6"/><circle class="d" cx="169" cy="25" r="6"/><circle class="d" cx="169" cy="43" r="6"/><circle class="d" cx="169" cy="61" r="6"/><circle class="d" cx="169" cy="79" r="6"/><circle class="d" cx="169" cy="97" r="6"/><circle class="d" cx="169" cy="115" r="6"/><circle class="d" cx="169" cy="133" r="6"/><circle class="d" cx="169" cy="151" r="6"/><circle class="d" cx="187" cy="7" r="6"/><circle class="d" cx="187" cy="25" r="6"/><circle class="d" cx="187" cy="43" r="6"/><circle class="d" cx="187" cy="61" r="6"/><circle class="d" cx="187" cy="79" r="6"/><circle class="d" cx="187" cy="97" r="6"/><circle class="d" cx="187" cy="115" r="6"/><circle class="d" cx="187" cy="133" r="6"/><circle class="d" cx="187" cy="151" r="6"/><circle class="d" cx="205" cy="7" r="6"/><circle class="d" cx="205" cy="25" r="6"/><circle class="d" cx="205" cy="43" r="6"/><circle class="d" cx="205" cy="61" r="6"/><circle class="d" cx="205" cy="79" r="6"/><circle class="d" cx="205" cy="97" r="6"/><circle class="d" cx="205" cy="115" r="6"/><circle class="d" cx="205" cy="133" r="6"/><circle class="d" cx="205" cy="151" r="6"/><circle class="d" cx="223" cy="7" r="6"/><circle class="d" cx="223" cy="25" r="6"/><circle class="d" cx="223" cy="43" r="6"/><circle class="d" cx="223" cy="61" r="6"/><circle class="d" cx="223" cy="79" r="6"/><circle class="d" cx="223" cy="97" r="6"/><circle class="d" cx="223" cy="115" r="6"/><circle class="d" cx="223" cy="133" r="6"/><circle class="d" cx="223" cy="151" r="6"/><circle class="d" cx="241" cy="7" r="6"/><circle class="d" cx="241" cy="25" r="6"/><circle class="d" cx="241" cy="43" r="6"/><circle class="d" cx="241" cy="61" r="6"/><circle class="d" cx="241" cy="79" r="6"/><circle class="d" cx="241" cy="97" r="6"/><circle class="d" cx="241" cy="115" r="6"/><circle class="d" cx="241" cy="133" r="6"/><circle class="d" cx="241" cy="151" r="6"/><circle class="d" cx="259" cy="7" r="6"/><circle class="d" cx="259" cy="25" r="6"/><circle class="d" cx="259" cy="43" r="6"/><circle class="d" cx="259" cy="61" r="6"/><circle class="d" cx="259" cy="79" r="6"/><circle class="d" cx="259" cy="97" r="6"/><circle class="d" cx="259" cy="115" r="6"/><circle class="d" cx="259" cy="133" r="6"/><circle class="d" cx="259" cy="151" r="6"/><circle class="d" cx="277" cy="7" r="6"/><circle class="d" cx="277" cy="25" r="6"/><circle class="d" cx="277" cy="43" r="6"/><circle class="d" cx="277" cy="61" r="6"/><circle class="d" cx="277" cy="79" r="6"/><circle class="d" cx="277" cy="97" r="6"/><circle class="d" cx="277" cy="115" r="6"/><circle class="d" cx="277" cy="133" r="6"/><circle class="d" cx="277" cy="151" r="6"/><circle class="d" cx="295" cy="7" r="6"/><circle class="d" cx="295" cy="25" r="6"/><circle class="d" cx="295" cy="43" r="6"/><circle class="d" cx="295" cy="61" r="6"/><circle class="d" cx="295" cy="79" r="6"/><circle class="d" cx="295" cy="97" r="6"/><circle class="d" cx="295" cy="115" r="6"/><circle class="d" cx="295" cy="133" r="6"/><circle class="d" cx="295" cy="151" r="6"/><circle class="d" cx="313" cy="7" r="6"/><circle class="d" cx="313" cy="25" r="6"/><circle class="d" cx="313" cy="43" r="6"/><circle class="d" cx="313" cy="61" r="6"/><circle class="d" cx="313" cy="79" r="6"/><circle class="d" cx="313" cy="97" r="6"/><circle class="d" cx="313" cy="115" r="6"/><circle class="d" cx="313" cy="133" r="6"/><circle class="d" cx="313" cy="151" r="6"/><circle class="d" cx="331" cy="7" r="6"/><circle class="d" cx="331" cy="25" r="6"/><circle class="d" cx="331" cy="43" r="6"/><circle class="d" cx="331" cy="61" r="6"/><circle class="d" cx="331" cy="79" r="6"/><circle class="d" cx="331" cy="97" r="6"/><circle class="d" cx="331" cy="115" r="6"/><circle class="d" cx="331" cy="133" r="6"/><circle class="d" cx="331" cy="151" r="6"/><circle class="d" cx="349" cy="7" r="6"/><circle class="d" cx="349" cy="25" r="6"/><circle class="d" cx="349" cy="43" r="6"/><circle class="d" cx="349" cy="61" r="6"/><circle class="d" cx="349" cy="79" r="6"/><circle class="d" cx="349" cy="97" r="6"/><circle class="d" cx="349" cy="115" r="6"/><circle class="d" cx="349" cy="133" r="6"/><circle class="d" cx="349" cy="151" r="6"/><circle class="d" cx="367" cy="7" r="6"/><circle class="d" cx="367" cy="25" r="6"/><circle class="d" cx="367" cy="43" r="6"/><circle class="d" cx="367" cy="61" r="6"/><circle class="d" cx="367" cy="79" r="6"/><circle class="d" cx="367" cy="97" r="6"/><circle class="d" cx="367" cy="115" r="6"/><circle class="d" cx="367" cy="133" r="6"/><circle class="d" cx="367" cy="151" r="6"/><circle class="d" cx="385" cy="7" r="6"/><circle class="d" cx="385" cy="25" r="6"/><circle class="d" cx="385" cy="43" r="6"/><circle class="d" cx="385" cy="61" r="6"/><circle class="d" cx="385" cy="79" r="6"/><circle class="d" cx="385" cy="97" r="6"/><circle class="d" cx="385" cy="115" r="6"/><circle class="d" cx="385" cy="133" r="6"/><circle class="d" cx="385" cy="151" r="6"/><circle class="d" cx="403" cy="7" r="6"/><circle class="d" cx="403" cy="25" r="6"/><circle class="d" cx="403" cy="43" r="6"/><circle class="d" cx="403" cy="61" r="6"/><circle class="d" cx="403" cy="79" r="6"/><circle class="d" cx="403" cy="97" r="6"/><circle class="d" cx="403" cy="115" r="6"/><circle class="d" cx="403" cy="133" r="6"/><circle class="d" cx="403" cy="151" r="6"/><circle class="d" cx="421" cy="7" r="6"/><circle class="d" cx="421" cy="25" r="6"/><circle class="d" cx="421" cy="43" r="6"/><circle class="d" cx="421" cy="61" r="6"/><circle class="d" cx="421" cy="79" r="6"/><circle class="d" cx="421" cy="97" r="6"/><circle class="d" cx="421" cy="115" r="6"/><circle class="d" cx="421" cy="133" r="6"/><circle class="d" cx="421" cy="151" r="6"/><circle class="d" cx="439" cy="7" r="6"/><circle class="d" cx="439" cy="25" r="6"/><circle class="d" cx="439" cy="43" r="6"/><circle class="d" cx="439" cy="61" r="6"/><circle class="d" cx="439" cy="79" r="6"/><circle class="d" cx="439" cy="97" r="6"/><circle class="d" cx="439" cy="115" r="6"/><circle class="d" cx="439" cy="133" r="6"/><circle class="d" cx="439" cy="151" r="6"/><circle class="d" cx="457" cy="7" r="6"/><circle class="d" cx="457" cy="25" r="6"/><circle class="d" cx="457" cy="43" r="6"/><circle class="d" cx="457" cy="61" r="6"/><circle class="d" cx="457" cy="79" r="6"/><circle class="d" cx="457" cy="97" r="6"/><circle class="d" cx="457" cy="115" r="6"/><circle class="d" cx="457" cy="133" r="6"/><circle class="d" cx="457" cy="151" r="6"/><circle class="d" cx="475" cy="7" r="6"/><circle class="d" cx="475" cy="25" r="6"/><circle class="d" cx="475" cy="43" r="6"/><circle class="d" cx="475" cy="61" r="6"/><circle class="d" cx="475" cy="79" r="6"/><circle class="d" cx="475" cy="97" r="6"/><circle class="d" cx="475" cy="115" r="6"/><circle class="d" cx="475" cy="133" r="6"/><circle class="d" cx="475" cy="151" r="6"/><circle class="d" cx="493" cy="7" r="6"/><circle class="d" cx="493" cy="25" r="6"/><circle class="d" cx="493" cy="43" r="6"/><circle class="d" cx="493" cy="61" r="6"/><circle class="d" cx="493" cy="79" r="6"/><circle class="d" cx="493" cy="97" r="6"/><circle class="d" cx="493" cy="115" r="6"/><circle class="d" cx="493" cy="133" r="6"/><circle class="d" cx="493" cy="151" r="6"/><circle class="d" cx="511" cy="7" r="6"/><circle class="d" cx="511" cy="25" r="6"/><circle class="d" cx="511" cy="43" r="6"/><circle class="d" cx="511" cy="61" r="6"/><circle class="d" cx="511" cy="79" r="6"/><circle class="d" cx="511" cy="97" r="6"/><circle class="d" cx="511" cy="115" r="6"/><circle class="d" cx="511" cy="133" r="6"/><circle class="d" cx="511" cy="151" r="6"/><circle class="d" cx="529" cy="7" r="6"/><circle class="d" cx="529" cy="25" r="6"/><circle class="d" cx="529" cy="43" r="6"/><circle class="d" cx="529" cy="61" r="6"/><circle class="d" cx="529" cy="79" r="6"/><circle class="d" cx="529" cy="97" r="6"/><circle class="d" cx="529" cy="115" r="6"/><circle class="d" cx="529" cy="133" r="6"/><circle class="d" cx="529" cy="151" r="6"/><circle class="d" cx="547" cy="7" r="6"/><circle class="d" cx="547" cy="25" r="6"/><circle class="d" cx="547" cy="43" r="6"/><circle class="d" cx="547" cy="61" r="6"/><circle class="d" cx="547" cy="79" r="6"/><circle class="d" cx="547" cy="97" r="6"/><circle class="d" cx="547" cy="115" r="6"/><circle class="d" cx="547" cy="133" r="6"/><circle class="d" cx="547" cy="151" r="6"/><circle class="d" cx="565" cy="7" r="6"/><circle class="d" cx="565" cy="25" r="6"/><circle class="d" cx="565" cy="43" r="6"/><circle class="d" cx="565" cy="61" r="6"/><circle class="d" cx="565" cy="79" r="6"/><circle class="d" cx="565" cy="97" r="6"/><circle class="d" cx="565" cy="115" r="6"/><circle class="d" cx="565" cy="133" r="6"/><circle class="d" cx="565" cy="151" r="6"/><circle class="d" cx="583" cy="7" r="6"/><circle class="d" cx="583" cy="25" r="6"/><circle class="d" cx="583" cy="43" r="6"/><circle class="d" cx="583" cy="61" r="6"/><circle class="d" cx="583" cy="79" r="6"/><circle class="d" cx="583" cy="97" r="6"/><circle class="d" cx="583" cy="115" r="6"/><circle class="d" cx="583" cy="133" r="6"/><circle class="d" cx="583" cy="151" r="6"/><circle class="d" cx="601" cy="7" r="6"/><circle class="d" cx="601" cy="25" r="6"/><circle class="d" cx="601" cy="43" r="6"/><circle class="d" cx="601" cy="61" r="6"/><circle class="d" cx="601" cy="79" r="6"/></svg>
+<p class="dotkey"><span class="on">65 found from an earlier filing</span><span>237 declared by the investor</span></p>
+</div>
+</div>
+<div class="also">
+<div>
+<h3>One in five cancelled trading plans ended before it could be used</h3>
+<p>Directors and officers can set up a plan to trade later, but must wait at least 90 days before it starts. Of 522 cancelled plans with a known start date, 102 were cancelled within those 90 days.</p>
+</div>
+<div>
+<h3>Alerts came about a minute after the filing</h3>
+<p>We timed it for most of a trading day in December 2026. All 26 alerts arrived within two minutes of the SEC accepting the filing.</p>
+</div>
+</div>
+<p class="soft fiction">The first two were counted in November 2026. How each was measured: <a href="https://github.com/MaxMil45/Ownership/blob/main/events/specs/activist.passive_to_active.v2.md">passive investors</a>, <a href="https://github.com/MaxMil45/Ownership/blob/main/events/specs/insider.plan_terminated.v2.md">cancelled plans</a>, <a href="https://github.com/MaxMil45/Ownership/blob/main/docs/release-checklist.md">alert times</a>.</p>
+</section>
+
+<section class="block" id="setup" aria-labelledby="setup-h">
+<h2 id="setup-h">Set it up on your computer</h2>
+<p class="lead">It is free and open source. There is no download yet, so these commands build it, fetch the newest day of filings and open the app.</p>
+<div class="setup">
+<div>
+<div class="code">
+<div class="copy js-only"><button type="button" id="copy" aria-live="polite">Copy</button></div>
+<pre tabindex="0" aria-label="Commands"><code id="commands">git clone https://github.com/MaxMil45/Ownership.git
+cd Ownership
+Set-Content .env '$env:OE_USER_AGENT = "Your Name your.email@example.com"'
+.\scripts\start.ps1 -Update -Quick</code></pre>
+</div>
+<p class="after soft">Put your own name and email in the third line. The SEC asks for them from anyone who downloads filings by program.</p>
+</div>
 <ul>
-<li>There is no finished download yet. You build it yourself, with Git, Docker, Rust and Node.js. The guided setup is for Windows.</li>
-<li>A first run needs about 2 GB of disk. The full ten-year history needs about 100 GB.</li>
-<li>It is not connected to the SEC, and it is not investment advice.</li>
+<li>On Windows you first need <a href="https://github.com/MaxMil45/Ownership/blob/main/docs/guide/install.md">Git, Docker, Rust and Node.js</a>. Other systems can use <a href="https://github.com/MaxMil45/Ownership/blob/main/docs/guide/install.md#docker-only-any-system">Docker only</a>.</li>
+<li>The first run needs about 2 GB of disk. The full ten years need about 100 GB.</li>
+<li>Your searches and watchlist stay on your computer.</li>
+<li>Trades by House members are read from typed reports only. Scanned reports and the Senate are not covered.</li>
 </ul>
+</div>
+</section>
+</div>
 </main>
-<footer><a href="https://github.com/MaxMil45/Ownership/tree/main/docs/guide">Guides</a></footer>
+<footer><div class="wrap"><span>Not connected to the SEC. Not investment advice.</span><a href="https://github.com/MaxMil45/Ownership">Code and guides on GitHub</a></div></footer>
 </body>
 </html>
