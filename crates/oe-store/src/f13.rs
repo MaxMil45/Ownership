@@ -222,6 +222,45 @@ pub fn strip_state_suffix(name: &str) -> &str {
 /// says so; a company with several preferred shares (Brookfield, Canadian
 /// banks) is not.
 pub fn fund_trust_name(name: &str) -> bool {
+    let name = strip_state_suffix(name);
+    let words = name_tokens(name);
+    // Explicit fund markers take precedence even for real estate funds.
+    // Match whole words so BancShares, TrustCo and Transition stay intact.
+    if words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "FUND"
+                | "FUNDS"
+                | "FDS"
+                | "ETF"
+                | "ETFS"
+                | "SERIES"
+                | "PORTFOLIO"
+                | "PORTFOLIOS"
+                | "SHARES"
+                | "ISHARES"
+                | "PROSHARES"
+                | "SPDR"
+                | "VANECK"
+        )
+    }) || name.eq_ignore_ascii_case("Invesco")
+    {
+        return true;
+    }
+    // Keep ambiguous trusts (e.g. VS Trust) out. Recognize common REIT
+    // endings only when the property description immediately precedes TRUST.
+    words.iter().enumerate().any(|(i, word)| {
+        matches!(word.as_str(), "TRUST" | "TR")
+            && !matches!(
+                words[..i].last().map(String::as_str),
+                Some("REALTY" | "HOTEL" | "HOSPITALITY" | "LODGING" | "PROPERTY")
+            )
+    })
+}
+
+// Preserve the reviewed candidate set for lobbying and N-PX until changes
+// to those links have been checked by hand.
+fn reviewed_name_book_exclusion(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
     [
         " TRUST",
@@ -328,6 +367,17 @@ pub(crate) fn resolve_form_key(
 /// listed company in `sec_company`; otherwise ambiguous.
 /// The list never overrides a name from the forms, so it cannot undo a link.
 pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError> {
+    issuer_index_excluding(client, fund_trust_name)
+}
+
+pub(crate) fn reviewed_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError> {
+    issuer_index_excluding(client, reviewed_name_book_exclusion)
+}
+
+fn issuer_index_excluding(
+    client: &mut Client,
+    exclude: fn(&str) -> bool,
+) -> Result<IssuerIndex, StoreError> {
     check_schema(client)?;
     // key -> all (cik, last filing day as days since 1970)
     let mut form_candidates: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
@@ -340,7 +390,7 @@ pub fn issuer_name_index(client: &mut Client) -> Result<IssuerIndex, StoreError>
             &[&(MAX_TICKERS_PER_COMPANY as i64)],
         )?
         .iter()
-        .filter(|r| fund_trust_name(r.get(1)))
+        .filter(|r| exclude(r.get(1)))
         .map(|r| r.get(0))
         .chain(
             client
@@ -1771,6 +1821,57 @@ mod tests {
         assert_eq!(issuer_key("3M CO"), "3M");
         assert!(fund_trust_name("iShares Trust") && fund_trust_name("VANGUARD INDEX FUNDS"));
         assert!(!fund_trust_name("Brookfield Corp") && !fund_trust_name("BANK OF MONTREAL"));
+    }
+
+    #[test]
+    fn preferred_share_issuers_are_not_fund_trusts() {
+        for name in [
+            "HUNTINGTON BANCSHARES INC /MD/",
+            "First Citizens BancShares Inc /DE/",
+            "Vornado Realty Trust",
+            "Pebblebrook Hotel Trust",
+            "DIGITAL REALTY TRUST, INC.",
+            "Arbor Realty Tr.",
+            "TrustCo Bank Corp",
+            "CO2 Energy Transition Corp.",
+            "Brookfield Corp /ON/",
+            "Bank of Montreal",
+            "Invesco Ltd.",
+        ] {
+            assert!(!fund_trust_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn reviewed_name_book_keeps_its_existing_exclusions() {
+        for name in [
+            "Huntington Bancshares",
+            "Vornado Realty Trust",
+            "Pebblebrook Hotel Trust",
+        ] {
+            assert!(reviewed_name_book_exclusion(name), "{name}");
+        }
+        assert!(!reviewed_name_book_exclusion("Bank of Montreal"));
+    }
+
+    #[test]
+    fn multi_fund_names_stay_excluded() {
+        for name in [
+            "iShares Trust",
+            "Vanguard Index Funds",
+            "SPDR Series Trust",
+            "Dimensional ETF Trust",
+            "VanEck",
+            "Invesco",
+            "Invesco Exchange-Traded Fund Trust II",
+            "Schwab Strategic Trust",
+            "VS Trust",
+            "ProShares Trust II",
+            "Example Realty Trust ETFs",
+            "Example Tr",
+        ] {
+            assert!(fund_trust_name(name), "{name}");
+        }
     }
 
     #[test]
