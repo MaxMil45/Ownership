@@ -18,12 +18,11 @@ from __future__ import annotations
 import itertools
 import os
 import warnings
-from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import numpy as np
 
-from .learners import Choice, LGBM, Learner, _jsonable
+from .learners import Choice, LGBM, Learner
 from .metrics import log_loss
 
 

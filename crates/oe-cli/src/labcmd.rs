@@ -435,51 +435,32 @@ fn report(argv: &[String]) -> Result<(), String> {
                 let _ = writeln!(md, "**Fragile to delistings:** the edge over SPY disappears if delisted companies lose everything.\n");
             }
         }
-        if holdout {
-            let mut csv =
-                String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
-            if let Some(tr) = j.get("trades").and_then(Json::as_array) {
-                for t in tr {
-                    let s = |k: &str| t.get(k).and_then(Json::as_str).unwrap_or("").to_string();
-                    let _ = writeln!(
-                        csv,
-                        "{},{},{},{},{},{},{:.6},{:.6},{}",
-                        f(t, &["issuer_cik"]),
-                        s("known_on"),
-                        s("entry"),
-                        s("exit"),
-                        s("band"),
-                        matches!(t.get("scenario"), Some(Json::Bool(true))),
-                        f(t, &["net_return"]),
-                        f(t, &["pnl"]),
-                        s("ref")
-                    );
-                }
-            }
-            std::fs::write(dir.join("positions-holdout.csv"), csv).map_err(err)?;
+        let file = if holdout {
+            "positions-holdout.csv"
         } else {
-            let mut csv =
-                String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
-            if let Some(tr) = j.get("trades").and_then(Json::as_array) {
-                for t in tr {
-                    let s = |k: &str| t.get(k).and_then(Json::as_str).unwrap_or("").to_string();
-                    let _ = writeln!(
-                        csv,
-                        "{},{},{},{},{},{},{:.6},{:.6},{}",
-                        f(t, &["issuer_cik"]),
-                        s("known_on"),
-                        s("entry"),
-                        s("exit"),
-                        s("band"),
-                        matches!(t.get("scenario"), Some(Json::Bool(true))),
-                        f(t, &["net_return"]),
-                        f(t, &["pnl"]),
-                        s("ref")
-                    );
-                }
+            "positions.csv"
+        };
+        let mut csv =
+            String::from("issuer_cik,known_on,entry,exit,band,scenario,net_return,pnl,ref\n");
+        if let Some(tr) = j.get("trades").and_then(Json::as_array) {
+            for t in tr {
+                let s = |k: &str| t.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+                let _ = writeln!(
+                    csv,
+                    "{},{},{},{},{},{},{:.6},{:.6},{}",
+                    f(t, &["issuer_cik"]),
+                    s("known_on"),
+                    s("entry"),
+                    s("exit"),
+                    s("band"),
+                    matches!(t.get("scenario"), Some(Json::Bool(true))),
+                    f(t, &["net_return"]),
+                    f(t, &["pnl"]),
+                    s("ref")
+                );
             }
-            std::fs::write(dir.join("positions.csv"), csv).map_err(err)?;
         }
+        std::fs::write(dir.join(file), csv).map_err(err)?;
     }
     let _ = writeln!(
         md,

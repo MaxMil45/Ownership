@@ -448,6 +448,29 @@ LEFT JOIN contest_filer cf ON cf.accession = c.accession
 WHERE c.subject_cik = ANY($1)
 GROUP BY c.accession, c.form, f.accepted_at, c.subject_cik, c.subject_name";
 
+/// One row of [`CONTEST_HISTORY`] or [`ALL_CONTESTS`].
+fn stored_contest(r: &postgres::Row) -> StoredContest {
+    let ciks: Vec<i64> = r.get(5);
+    let names: Vec<String> = r.get(6);
+    StoredContest {
+        accession: r.get(0),
+        form: r.get(1),
+        known_on: r.get(2),
+        subject: Party {
+            cik: Cik(r.get::<_, i64>(3) as u64),
+            name: r.get(4),
+        },
+        filed_by: ciks
+            .into_iter()
+            .zip(names)
+            .map(|(cik, name)| Party {
+                cik: Cik(cik as u64),
+                name,
+            })
+            .collect(),
+    }
+}
+
 /// Every contested-solicitation filing the ledger holds about these companies.
 pub fn contest_history(
     client: &mut Client,
@@ -458,27 +481,7 @@ pub fn contest_history(
     Ok(client
         .query(CONTEST_HISTORY, &[&ids])?
         .iter()
-        .map(|r| {
-            let ciks: Vec<i64> = r.get(5);
-            let names: Vec<String> = r.get(6);
-            StoredContest {
-                accession: r.get(0),
-                form: r.get(1),
-                known_on: r.get(2),
-                subject: Party {
-                    cik: Cik(r.get::<_, i64>(3) as u64),
-                    name: r.get(4),
-                },
-                filed_by: ciks
-                    .into_iter()
-                    .zip(names)
-                    .map(|(cik, name)| Party {
-                        cik: Cik(cik as u64),
-                        name,
-                    })
-                    .collect(),
-            }
-        })
+        .map(stored_contest)
         .collect())
 }
 
@@ -521,27 +524,7 @@ pub fn ledger_contests(client: &mut Client) -> Result<Vec<StoredContest>, StoreE
     Ok(client
         .query(ALL_CONTESTS, &[])?
         .iter()
-        .map(|r| {
-            let ciks: Vec<i64> = r.get(5);
-            let names: Vec<String> = r.get(6);
-            StoredContest {
-                accession: r.get(0),
-                form: r.get(1),
-                known_on: r.get(2),
-                subject: Party {
-                    cik: Cik(r.get::<_, i64>(3) as u64),
-                    name: r.get(4),
-                },
-                filed_by: ciks
-                    .into_iter()
-                    .zip(names)
-                    .map(|(cik, name)| Party {
-                        cik: Cik(cik as u64),
-                        name,
-                    })
-                    .collect(),
-            }
-        })
+        .map(stored_contest)
         .collect())
 }
 

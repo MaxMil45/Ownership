@@ -1849,8 +1849,6 @@ export interface ModelScoresResponse {
 }
 
 export const getModels = (signal?: AbortSignal) => request<ModelsResponse>("/models", { signal });
-export const getModelRun = (id: number, signal?: AbortSignal) =>
-  request<ModelRunView>(`/models/run?id=${encodeURIComponent(String(id))}`, { signal });
 export const getModelScores = (cik: number, signal?: AbortSignal) =>
   request<ModelScoresResponse>(`/models/score?cik=${encodeURIComponent(String(cik))}`, { signal });
 

@@ -125,54 +125,82 @@ fn tag_text(body: &str, marker: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+/// The start tag of an `ix:nonNumeric` or `ix:nonFraction` fact.
+struct FactTag<'a> {
+    element: &'static str,
+    name: String,
+    tag: &'a str,
+    /// Where the start tag begins, and where it ends.
+    start: usize,
+    tag_close: usize,
+}
+
+/// The start tag of every fact whose name satisfies `wanted`, in document
+/// order. Facts nested inside other facts are found too.
+fn fact_tags<'a>(
+    html: &'a str,
+    wanted: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = FactTag<'a>> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while let Some(rel) = html[from..].find("<ix:non") {
+            let start = from + rel;
+            from = start + 1;
+            let element = if html[start..].starts_with("<ix:nonNumeric") {
+                "ix:nonNumeric"
+            } else if html[start..].starts_with("<ix:nonFraction") {
+                "ix:nonFraction"
+            } else {
+                continue;
+            };
+            // The character after the element name must end the name.
+            match html[start + 1 + element.len()..].chars().next() {
+                Some(c) if c.is_whitespace() || c == '>' || c == '/' => {}
+                _ => continue,
+            }
+            let Some(tag_len) = tag_end(&html[start..]).map(|i| i + 1) else {
+                continue;
+            };
+            let tag_close = start + tag_len;
+            let tag = &html[start..tag_close];
+            if let Some(name) = attr(tag, "name").filter(|n| wanted(n)) {
+                return Some(FactTag {
+                    element,
+                    name,
+                    tag,
+                    start,
+                    tag_close,
+                });
+            }
+        }
+        None
+    })
+}
+
 /// Every `ix:nonNumeric` / `ix:nonFraction` fact whose name satisfies `wanted`,
 /// in document order. Facts nested inside other facts are found too.
 pub fn facts(html: &str, wanted: impl Fn(&str) -> bool) -> Vec<Fact> {
     let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(rel) = html[from..].find("<ix:non") {
-        let start = from + rel;
-        from = start + 1;
-        let element = if html[start..].starts_with("<ix:nonNumeric") {
-            "ix:nonNumeric"
-        } else if html[start..].starts_with("<ix:nonFraction") {
-            "ix:nonFraction"
-        } else {
-            continue;
-        };
-        // The character after the element name must end the name.
-        match html[start + 1 + element.len()..].chars().next() {
-            Some(c) if c.is_whitespace() || c == '>' || c == '/' => {}
-            _ => continue,
-        }
-        let Some(tag_len) = tag_end(&html[start..]).map(|i| i + 1) else {
-            continue;
-        };
-        let tag = &html[start..start + tag_len];
-        let Some(name) = attr(tag, "name") else {
-            continue;
-        };
-        if !wanted(&name) {
-            continue;
-        }
-
-        let self_closing = tag.ends_with("/>");
-        let inner = if self_closing {
+    for f in fact_tags(html, wanted) {
+        let inner = if f.tag.ends_with("/>") {
             ""
         } else {
-            match matching_close(&html[start + tag_len..], element) {
-                Some(len) => &html[start + tag_len..start + tag_len + len],
+            let rest = &html[f.tag_close..];
+            match matching_close(rest, f.element) {
+                Some(len) => &rest[..len],
                 None => continue,
             }
         };
         out.push(Fact {
-            name,
-            context_ref: attr(tag, "contextRef").unwrap_or_default(),
-            format: attr(tag, "format").unwrap_or_default(),
-            scale: attr(tag, "scale").and_then(|s| s.parse().ok()).unwrap_or(0),
-            negative: attr(tag, "sign").as_deref() == Some("-"),
+            name: f.name,
+            context_ref: attr(f.tag, "contextRef").unwrap_or_default(),
+            format: attr(f.tag, "format").unwrap_or_default(),
+            scale: attr(f.tag, "scale")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0),
+            negative: attr(f.tag, "sign").as_deref() == Some("-"),
             text: text_of(inner),
-            nil: attr(tag, "xsi:nil").as_deref() == Some("true"),
+            nil: attr(f.tag, "xsi:nil").as_deref() == Some("true"),
         });
     }
     out
@@ -183,40 +211,19 @@ pub fn facts(html: &str, wanted: impl Fn(&str) -> bool) -> Vec<Fact> {
 /// tag, with its `contextRef`, in document order. For [`crate::excerpt`].
 pub fn fact_spans(html: &str, wanted: impl Fn(&str) -> bool) -> Vec<(usize, usize, String)> {
     let mut out: Vec<(usize, usize, String)> = Vec::new();
-    let mut from = 0;
-    while let Some(rel) = html[from..].find("<ix:non") {
-        let start = from + rel;
-        from = start + 1;
-        let element = if html[start..].starts_with("<ix:nonNumeric") {
-            "ix:nonNumeric"
-        } else if html[start..].starts_with("<ix:nonFraction") {
-            "ix:nonFraction"
-        } else {
-            continue;
-        };
-        match html[start + 1 + element.len()..].chars().next() {
-            Some(c) if c.is_whitespace() || c == '>' || c == '/' => {}
-            _ => continue,
-        }
-        let Some(tag_len) = tag_end(&html[start..]).map(|i| i + 1) else {
-            continue;
-        };
-        let tag = &html[start..start + tag_len];
-        let Some(name) = attr(tag, "name") else {
-            continue;
-        };
-        if !wanted(&name) || out.last().is_some_and(|(_, end, _)| start < *end) {
+    for f in fact_tags(html, wanted) {
+        if out.last().is_some_and(|(_, end, _)| f.start < *end) {
             continue;
         }
-        let end = if tag.ends_with("/>") {
-            start + tag_len
+        let end = if f.tag.ends_with("/>") {
+            f.tag_close
         } else {
-            match matching_close(&html[start + tag_len..], element) {
-                Some(len) => start + tag_len + len + element.len() + 3,
+            match matching_close(&html[f.tag_close..], f.element) {
+                Some(len) => f.tag_close + len + f.element.len() + 3,
                 None => continue,
             }
         };
-        out.push((start, end, attr(tag, "contextRef").unwrap_or_default()));
+        out.push((f.start, end, attr(f.tag, "contextRef").unwrap_or_default()));
     }
     out
 }

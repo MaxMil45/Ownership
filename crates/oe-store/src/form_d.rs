@@ -182,19 +182,6 @@ pub fn load_data_set(
     Ok(report)
 }
 
-/// Data sets loaded, newest last: (name, filings, loaded_at).
-pub fn loaded_data_sets(client: &mut Client) -> Result<Vec<(String, i32, String)>, StoreError> {
-    check_schema(client)?;
-    Ok(client
-        .query(
-            "SELECT name, filings, loaded_at::text FROM form_d_data_set ORDER BY name",
-            &[],
-        )?
-        .iter()
-        .map(|r| (r.get(0), r.get(1), r.get(2)))
-        .collect())
-}
-
 // ---------------------------------------------------------------------------
 // Reads
 

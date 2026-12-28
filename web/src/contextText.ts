@@ -33,11 +33,6 @@ export function periodText(i: FinItem): string {
   return `as of ${i.period_end}`;
 }
 
-/** `$404.55B`, with a plain minus sign for a loss. */
-export function finValue(i: FinItem): string {
-  return money(i.value);
-}
-
 /** The header badge: what was filed and when, never a verdict. */
 export function badgeText(b: StatusBadge): string {
   if (b.kind === "bankruptcy") return `Reported bankruptcy ${b.known_on}`;

@@ -778,14 +778,12 @@ fn scan_bulk(
     Ok((raw_candidates, stats_map))
 }
 
-/// Loads candidate quarter-to-quarter 13F position changes matching `scope`.
-pub fn f13_position_changes(
+/// The consecutive calendar quarters present in `f13_period` whose later
+/// quarter is in `scope`.
+fn consecutive_quarters(
     client: &mut Client,
     scope: &F13EventScope,
-) -> Result<Vec<F13ChangeRow>, StoreError> {
-    check_schema(client)?;
-
-    // 1. Consecutive calendar quarters present in f13_period.
+) -> Result<Vec<(String, String)>, StoreError> {
     let periods: Vec<String> = client
         .query("SELECT period::text FROM f13_period ORDER BY period", &[])?
         .iter()
@@ -805,15 +803,32 @@ pub fn f13_position_changes(
             quarter_pairs.push((w[0].clone(), w[1].clone()));
         }
     }
-    if quarter_pairs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let all_periods: Vec<String> = quarter_pairs
+    Ok(quarter_pairs)
+}
+
+/// Every quarter in the pairs, once, oldest first.
+fn quarters_in(pairs: &[(String, String)]) -> Vec<String> {
+    pairs
         .iter()
         .flat_map(|(a, b)| [a.clone(), b.clone()])
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect();
+        .collect()
+}
+
+/// Loads candidate quarter-to-quarter 13F position changes matching `scope`.
+pub fn f13_position_changes(
+    client: &mut Client,
+    scope: &F13EventScope,
+) -> Result<Vec<F13ChangeRow>, StoreError> {
+    check_schema(client)?;
+
+    // 1. Consecutive calendar quarters present in f13_period.
+    let quarter_pairs = consecutive_quarters(client, scope)?;
+    if quarter_pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let all_periods = quarters_in(&quarter_pairs);
 
     // 2. Effective holdings/combination filings from f13_filing (not 13F NOTICE).
     let fq_rows = match &scope.filers {
@@ -1388,31 +1403,8 @@ pub fn f13_position_changes_bulk_for_test(
     scope: &F13EventScope,
 ) -> Result<Vec<F13ChangeRow>, StoreError> {
     check_schema(client)?;
-    let periods: Vec<String> = client
-        .query("SELECT period::text FROM f13_period ORDER BY period", &[])?
-        .iter()
-        .map(|r| r.get(0))
-        .collect();
-    let want_periods: Option<HashSet<&str>> = scope
-        .periods
-        .as_ref()
-        .map(|ps| ps.iter().map(String::as_str).collect());
-    let mut quarter_pairs: Vec<(String, String)> = Vec::new();
-    for w in periods.windows(2) {
-        if period_months(&w[1]) - period_months(&w[0]) == 3
-            && want_periods
-                .as_ref()
-                .is_none_or(|set| set.contains(w[1].as_str()))
-        {
-            quarter_pairs.push((w[0].clone(), w[1].clone()));
-        }
-    }
-    let scan_periods: Vec<String> = quarter_pairs
-        .iter()
-        .flat_map(|(a, b)| [a.clone(), b.clone()])
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let quarter_pairs = consecutive_quarters(client, scope)?;
+    let scan_periods = quarters_in(&quarter_pairs);
     let mut active_by_filer: BTreeMap<i64, Vec<(String, String)>> = BTreeMap::new();
     for (prev_p, curr_p) in &quarter_pairs {
         for r in client.query(

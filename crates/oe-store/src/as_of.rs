@@ -1020,6 +1020,7 @@ pub fn company_as_of(
         v.dedup();
         v
     };
+    // Links name the first report, so an applied amendment also stands for it.
     let mut held_back: Vec<HeldBack> = client
         .query(
             "SELECT l.amendment_accession, fa.filer_cik,
@@ -1028,7 +1029,10 @@ pub fn company_as_of(
              FROM amendment_link l
              JOIN filing fa ON fa.accession = l.amendment_accession
              WHERE fa.accepted_at >= $3
-               AND ((l.outcome = 'held_back' AND l.original_accession = ANY($4))
+               AND ((l.outcome = 'held_back' AND (l.original_accession = ANY($4)
+                        OR l.original_accession IN (
+                            SELECT a.original_accession FROM amendment_link a
+                            WHERE a.outcome = 'loaded' AND a.amendment_accession = ANY($4))))
                  OR (l.outcome = 'ambiguous' AND EXISTS (
                         SELECT 1 FROM ownership_filing o
                         WHERE o.accession = l.amendment_accession AND o.issuer_cik = $1
