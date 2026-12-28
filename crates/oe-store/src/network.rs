@@ -1136,7 +1136,7 @@ fn fetch_pending(
     if !all_ciks.is_empty() {
         let rows = stake_rows(client, "p.cik = ANY($1)", &[&all_ciks], ctx)?;
         for s in rows {
-            let (Some(c), true) = (s.cik, true) else {
+            let Some(c) = s.cik else {
                 continue;
             };
             let Some(front) = cik_owner.get(&c) else {

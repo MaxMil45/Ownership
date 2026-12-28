@@ -79,27 +79,36 @@ function RowsTable({ f }: { f: FilingResponse }) {
   );
 }
 
+/** The column headings the two tables of trade rows share. */
+function TradeHeadings() {
+  return (
+    <>
+      <th scope="col" className="num">
+        Row
+      </th>
+      <th scope="col">Insider</th>
+      <th scope="col">Trade</th>
+      <th scope="col">Date</th>
+      <th scope="col" className="num">
+        Shares
+      </th>
+      <th scope="col" className="num">
+        Price
+      </th>
+      <th scope="col" className="num">
+        Holding after
+      </th>
+    </>
+  );
+}
+
 function Rows({ rows, loadedAmendment }: { rows: FilingResponse["rows"]; loadedAmendment?: boolean }) {
   return (
     <table>
       <caption className="sr-only">Transaction rows and changes in linked filings</caption>
       <thead>
         <tr>
-          <th scope="col" className="num">
-            Row
-          </th>
-          <th scope="col">Insider</th>
-          <th scope="col">Trade</th>
-          <th scope="col">Date</th>
-          <th scope="col" className="num">
-            Shares
-          </th>
-          <th scope="col" className="num">
-            Price
-          </th>
-          <th scope="col" className="num">
-            Holding after
-          </th>
+          <TradeHeadings />
           <th scope="col">Linked versions</th>
         </tr>
       </thead>
@@ -146,21 +155,7 @@ function SimpleRowsTable({ rows, caption }: { rows: AsOfRow[]; caption: string }
       <caption className="sr-only">{caption}</caption>
       <thead>
         <tr>
-          <th scope="col" className="num">
-            Row
-          </th>
-          <th scope="col">Insider</th>
-          <th scope="col">Trade</th>
-          <th scope="col">Date</th>
-          <th scope="col" className="num">
-            Shares
-          </th>
-          <th scope="col" className="num">
-            Price
-          </th>
-          <th scope="col" className="num">
-            Holding after
-          </th>
+          <TradeHeadings />
         </tr>
       </thead>
       <tbody>

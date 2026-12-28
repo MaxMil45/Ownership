@@ -5776,6 +5776,22 @@ fn as_of_view_is_unchanged_by_filings_accepted_after_the_day() {
     let h = &after.comparison.holdings[0];
     assert_eq!(h.then.as_ref().unwrap().shares, 1010.0);
     assert_eq!(h.now.as_ref().unwrap().shares, 1015.0);
+    // Seen from a day when the first amendment already replaced the report, a
+    // second one that was held back is still named.
+    file(c, "0000000010-26-000006", "4/A", "2026-03-05 10:00:00");
+    c.batch_execute(
+        "INSERT INTO amendment_link (amendment_accession, original_accession, replaces_accession, outcome, reason)
+         VALUES ('0000000010-26-000004', '0000000010-26-000001', '0000000010-26-000001', 'loaded', 'restates 1 row(s)'),
+                ('0000000010-26-000006', '0000000010-26-000001', NULL, 'held_back', 'does not restate the report')",
+    )
+    .unwrap();
+    let v = oe_store::company_as_of(c, 99, "2026-02-25")
+        .unwrap()
+        .unwrap();
+    assert!(v.then_rows.iter().all(|r| r.id != original));
+    assert_eq!(v.held_back_total, 1);
+    let left_out = &v.held_back[0].amendment;
+    assert_eq!(left_out.accession, "0000000010-26-000006");
     // A day after today is refused.
     assert!(oe_store::company_as_of(c, 99, "2999-01-01")
         .unwrap()

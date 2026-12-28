@@ -19,7 +19,7 @@ from scipy.optimize import minimize
 from scipy.stats import spearmanr
 
 from .metrics import (PROB_EPS, _dense, _losses, _percentile, brier, ece_and_reliability,
-                      log_loss, skill, splitmix64_stream)
+                      skill, splitmix64_stream)
 
 
 def _logit(p: np.ndarray) -> np.ndarray:

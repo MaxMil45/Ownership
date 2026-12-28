@@ -99,19 +99,6 @@ impl StudyDef {
     pub fn two_way(&self) -> bool {
         self.cluster.is_some()
     }
-
-    /// The method's text.
-    pub fn method_spec(&self) -> &'static str {
-        if self.method == METHOD_V4 {
-            METHOD_V4_SPEC
-        } else if self.method == METHOD_V3 {
-            METHOD_V3_SPEC
-        } else if self.method == METHOD_V2 {
-            METHOD_V2_SPEC
-        } else {
-            METHOD_SPEC
-        }
-    }
 }
 
 macro_rules! insider_buys {

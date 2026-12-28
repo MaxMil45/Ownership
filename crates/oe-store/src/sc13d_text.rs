@@ -97,16 +97,3 @@ pub fn record_text_load(
     )?;
     Ok(())
 }
-
-/// Rows stored per status.
-pub fn text_filing_counts(client: &mut Client) -> Result<Vec<(String, i64)>, StoreError> {
-    check_schema(client)?;
-    Ok(client
-        .query(
-            "SELECT status, count(*) FROM schedule13_text_filing GROUP BY status ORDER BY status",
-            &[],
-        )?
-        .iter()
-        .map(|r| (r.get(0), r.get(1)))
-        .collect())
-}
