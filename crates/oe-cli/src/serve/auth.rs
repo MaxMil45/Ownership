@@ -154,7 +154,7 @@ pub fn check(req: &Request, cfg: &Config) -> Decision {
 /// A 64-character hex token from the operating system CSPRNG (`getrandom`).
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).expect("OS CSPRNG unavailable");
+    getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
     let mut out = String::with_capacity(64);
     for b in bytes {
         use std::fmt::Write as _;
