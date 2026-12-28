@@ -26,7 +26,7 @@ jobs:
       is_tag: ${{ steps.meta.outputs.is_tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify tag matches workspace version
         id: meta
         shell: bash
@@ -93,7 +93,7 @@ jobs:
             ext: ""
             cross: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}

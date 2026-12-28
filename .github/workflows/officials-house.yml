@@ -45,7 +45,7 @@ jobs:
           if [ -z "$KEY" ]; then echo "::error::Set the repository secret OE_OFFICIALS_KEY (a password only you know) first."; exit 1; fi
           if [ "${#KEY}" -lt 16 ]; then echo "::error::OE_OFFICIALS_KEY is shorter than 16 characters; use a longer password."; exit 1; fi
           if [ "$ACK" != "1" ]; then echo "::error::Set the repository variable OE_OFFICIALS_ACK to 1 yourself, after reading the legal limits (crates/oe-officials/src/lib.rs, USE_LIMITS)."; exit 1; fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build oe (network only, no database)
