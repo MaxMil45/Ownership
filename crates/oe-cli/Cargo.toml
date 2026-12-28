@@ -33,4 +33,4 @@ oe-bulk.workspace = true
 oe-officials.workspace = true
 oe-prices.workspace = true
 oe-model.workspace = true
-getrandom = "0.2"
+getrandom = "0.4"
