@@ -7,7 +7,7 @@
 //! study, a model or the Lab.
 
 use crate::db::{check_schema, StoreError};
-use crate::f13::{issuer_key, issuer_name_index, SHORT};
+use crate::f13::{issuer_key, reviewed_name_index, SHORT};
 use crate::rows::{copy_field, copy_opt_num};
 use oe_core::text::fold_accent;
 use oe_edgar::lda::Report;
@@ -232,7 +232,7 @@ impl NameBook {
 /// Reads the [`NameBook`] from the database.
 pub fn name_book(client: &mut Client) -> Result<NameBook, StoreError> {
     let mut book = NameBook {
-        keys: issuer_name_index(client)?.names,
+        keys: reviewed_name_index(client)?.names,
         ..NameBook::default()
     };
     for row in client.query(

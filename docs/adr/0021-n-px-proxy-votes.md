@@ -127,6 +127,6 @@ Checked on the live SEC site on 2026-12-22:
   director election alike has those shares added up.
 - A meeting date mistyped by one filer makes its own "meeting"; the page sets apart dates few reports give.
 - Some managers report all their votes, not only say-on-pay; they are shown as filed.
-- Found while linking, **not fixed here**: the 13F name index takes "BancShares" for "Shares" and some REIT
-  trusts with more than three tickers for fund trusts (`fund_trust_name`), so Huntington Bancshares, Vornado
-  and Pebblebrook are left out of the 13F key. N-PX links them by the full-name fallback; 13F does not.
+- **Fixed in 13F** (2026-12-28). Whole-word matching and REIT name checks keep Huntington Bancshares,
+  Vornado Realty Trust and Pebblebrook Hotel Trust eligible for the 13F key. N-PX still links them
+  through its existing full-name fallback.
