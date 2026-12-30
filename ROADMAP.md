@@ -149,3 +149,32 @@ Hardening and release:
 - [ ] **Gate 5 (v1.0):** (2026-12-11: docs site and guide pages built; a fresh clone reached a working app on real data in 3 min 14 s following `docs/guide/first-run.md`; still open: Pages publishing, a person other than the authors following it, API and formats frozen for 1.0, the data licence, the release) a new user goes from download to a working app on real data by following the docs alone; all checks green; the API and data formats stable; the data licence decided; release tagged and published by the maintainer
 
 Each phase gets a plan document like Phase 2's ([`docs/plans/`](docs/plans/)) when it starts; the items above are the outline (2026-11-28).
+
+## Readiness review · 30 December 2026
+
+**9/10** across core usefulness (3/3), reliability evidence (3/3), ease of use (1.5/2) and release readiness (1.5/2).
+
+The dated ledger and filing links make corrections traceable. A missing share count can still leave a reader unsure why a percentage is absent.
+
+- [ ] Extend the Gate 3 worksheet with examples of missing shares outstanding, a corrected holding and a fund with no valid denominator. Show the reason beside each unavailable percentage and link the supporting filing.
+- [ ] Replay each example before and after the amendment. Check that earlier views stay unchanged, unknown percentages never become zero and the maintainer records the spot-check separately.
+
+## What would earn 10/10
+
+A reader can reconstruct a holding on any covered date and explain every correction or missing value.
+
+- [ ] **Core usefulness (3 points)** — For the three worksheet cases above, trace the denominator, share class, reporting date and acceptance date through the API and company screen. Display missing source data separately from incomplete local imports.
+- [ ] **Reliability evidence (3 points)** — Replay the same filings twice in a disposable database. Compare totals and filing links for each date, including a repeated amendment. Retain the existing timing evidence and record any regression.
+- [ ] **Ease of use (2 points)** — Ask a new reader to find the original and corrected values using only the keyboard. Check that a screen reader announces the reason for an unavailable figure.
+- [ ] **Release readiness (2 points)** — Complete the relevant M1–M8 checks in docs/plans/next-work.md. Record the build, restore exercise and outstanding exceptions. Leave tagging and restricted data decisions with the maintainer.
+
+Reassess from 9/10 against the four categories above. Keep credit for existing evidence. For each completed check, record the build, environment, expected and observed result, and a link to the test or anonymised notes. Reserve full marks for demonstrated results with no unresolved critical failures in the supported workflow.
+
+## Critical review · 30 December 2026
+
+Facts checked against local state: 49 migrations, 1,041 issuers lacking shares-outstanding counts (1.05% of held value), and `house.scan@1` measured 74.2% recall against a 95% gate.
+
+- **ADD (`partial`):** Expose explicit missing-denominator reason codes in the API (separating missing source data from incomplete local imports).
+- **CUT:** Freeze new Phase 4b GPU/ML sweeps until v0.1 is ready for the maintainer to tag. Keep negative results visible and leave the pre-registered forward lockbox test (to October 2027) untouched.
+- **Real-world run:** Complete one full trading day of live alert delays (`oe alert-delays`) plus one real Discord and SMTP delivery check, then leave v0.1 ready for the maintainer to tag.
+- **Owner decision:** Unbuilt Phase 5 scrapers (`house.scan@2`, eFD Senators, OGE 278-T), a zero-Postgres demo snapshot, and multi-browser extension rollout.

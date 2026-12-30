@@ -1,7 +1,7 @@
 import { getCompanyFunds } from "./api";
 import { Name } from "./EventList";
 import { compact, count, money } from "./format";
-import { pct } from "./holdingsText";
+import { pct, usableShareCount, missingShareCount } from "./holdingsText";
 import { hashFor } from "./router";
 import { ExternalLink, Term, useCapped } from "./ui";
 import { useAsync } from "./useAsync";
@@ -14,7 +14,7 @@ export function CompanyFunds({ cik }: { cik: number }) {
   if (!f.data) return <div className="card"><h2>Mutual funds and ETFs that hold it</h2><div className="muted">Loading…</div></div>;
   const d = f.data.funds;
   if (!d) return null;
-  const out = d.outstanding;
+  const out = usableShareCount(d.outstanding?.shares) ? d.outstanding : null;
   return (
     <div className="card">
       <h2>Mutual funds and ETFs that hold it</h2>
@@ -23,6 +23,7 @@ export function CompanyFunds({ cik }: { cik: number }) {
         of its latest report between {d.counted_from} and {d.latest_report}. Funds report each quarter, and the SEC
         publishes the reports 60 days after the quarter-end month.
       </div>
+      {!out && <p className="muted">{missingShareCount}</p>}
       <p className="lead">
         <strong>{count(d.count)}</strong> funds reported <strong>{compact(d.shares)}</strong> shares worth{" "}
         <strong>{money(d.value_usd)}</strong>

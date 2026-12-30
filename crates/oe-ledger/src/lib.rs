@@ -114,12 +114,17 @@ impl<T> Ledger<T> {
 
     /// All facts known on `as_of`, latest version per key.
     pub fn snapshot(&self, as_of: Date) -> Vec<&Fact<T>> {
-        let mut keys: Vec<&str> = self.facts.iter().map(|f| f.key.as_str()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        keys.into_iter()
-            .filter_map(|k| self.as_of(k, as_of))
-            .collect()
+        // A single pass preserves append order for ties and key order for output.
+        let mut latest = std::collections::BTreeMap::<&str, &Fact<T>>::new();
+        for fact in self.facts.iter().filter(|f| f.known_on <= as_of) {
+            if latest
+                .get(fact.key.as_str())
+                .is_none_or(|old| old.known_on <= fact.known_on)
+            {
+                latest.insert(&fact.key, fact);
+            }
+        }
+        latest.into_values().collect()
     }
 }
 
@@ -159,6 +164,31 @@ mod tests {
     }
 
     #[test]
+    fn replay_matches_point_queries_across_ties_and_late_imports() {
+        let mut ledger = Ledger::new();
+        let day = |n| d(2026, 3, n);
+        let mut insert = |key: &str, value, date, previous| {
+            let mut row = fact(value, day(date), previous);
+            row.key = key.to_owned();
+            ledger.append(row).unwrap()
+        };
+        let original = insert("b", 8200.0, 4, None);
+        let amendment = insert("b", 8500.0, 10, Some(original));
+        insert("a", 90.0, 6, None);
+        insert("b", 8600.0, 10, Some(amendment));
+        insert("b", 8000.0, 3, None);
+        for date in [2, 3, 4, 6, 9, 10, 11] {
+            let expected: Vec<_> = ["a", "b"]
+                .into_iter()
+                .filter_map(|key| ledger.as_of(key, day(date)))
+                .collect();
+            assert_eq!(ledger.snapshot(day(date)), expected);
+        }
+        assert_eq!(ledger.snapshot(day(9))[1].value, 8200.0);
+        assert_eq!(ledger.snapshot(day(10))[1].value, 8600.0);
+    }
+
+    #[test]
     fn rejects_bad_amendments() {
         let mut ledger = Ledger::new();
         let original = ledger.append(fact(1.0, d(2026, 3, 4), None)).unwrap();
@@ -176,5 +206,40 @@ mod tests {
             ledger.append(other),
             Err(LedgerError::KeyMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn large_synthetic_ledger_snapshot_matches_point_queries() {
+        let mut ledger = Ledger::new();
+        let keys: Vec<String> = (0..100).map(|i| format!("holding:{i:04}")).collect();
+        let mut latest_id: Vec<Option<FactId>> = vec![None; keys.len()];
+        let mut latest_day: Vec<u32> = vec![0; keys.len()];
+
+        // 2,000 facts across 100 keys including out-of-order late imports and same-day ties.
+        for step in 0..2_000_usize {
+            let idx = (step * 37) % keys.len();
+            let day = 1 + ((step * 13) % 28) as u32;
+            let supersedes = if day >= latest_day[idx] {
+                latest_id[idx]
+            } else {
+                None
+            };
+            let mut row = fact(step as f64, d(2026, 3, day), supersedes);
+            row.key = keys[idx].clone();
+            let id = ledger.append(row).unwrap();
+            if day >= latest_day[idx] {
+                latest_day[idx] = day;
+                latest_id[idx] = Some(id);
+            }
+        }
+
+        for check_day in [1, 7, 14, 21, 28] {
+            let as_of = d(2026, 3, check_day);
+            let first = ledger.snapshot(as_of);
+            let second = ledger.snapshot(as_of);
+            assert_eq!(first, second);
+            let expected: Vec<_> = keys.iter().filter_map(|k| ledger.as_of(k, as_of)).collect();
+            assert_eq!(first, expected);
+        }
     }
 }

@@ -1,7 +1,7 @@
 import { getCompanyHolders, getFamily, getFundHoldings, type FundPosition } from "./api";
 import { Name } from "./EventList";
 import { compact, count, money } from "./format";
-import { biggestMoves, change, changeText, pct, quarterName, topShare, type Change } from "./holdingsText";
+import { biggestMoves, change, changeText, pct, quarterName, usableShareCount, historyCoverage, missingShareCount, topShare, type Change } from "./holdingsText";
 import { FamilySplit } from "./FamilySplit";
 import { FundProfile } from "./FundProfile";
 import { PortfolioMap } from "./OwnershipMap";
@@ -56,12 +56,12 @@ export function CompanyHolders({ cik }: { cik: number }) {
   if (!d) return null;
   const hadPrev = d.prev_period !== null;
   // Only quarters most managers have reported: older ones hold late filers only.
-  const history = d.history.filter((p) => p.period <= d.period && p.holders * 4 >= d.count);
-  const out = d.outstanding;
+  const { shown: history, sparse, missing } = historyCoverage(d.history, d.period, d.count);
+  const out = usableShareCount(d.outstanding?.shares) ? d.outstanding : null;
   const held = out ? (d.shares / out.shares) * 100 : null;
   const top10 = out ? topShare(d.rows, out.shares) : null;
   // Per quarter: the share held when the count is known for every quarter shown, else managers.
-  const byShare = history.length > 1 && history.every((p) => p.outstanding);
+  const byShare = history.length > 1 && missing.length === 0;
   return (
     <div className="card">
       <h2>Funds that own it</h2>
@@ -70,6 +70,7 @@ export function CompanyHolders({ cik }: { cik: number }) {
         on {d.period} ({quarterName(d.period)}). Reports are due 45 days after the quarter ends, so this is
         weeks old by design.
       </div>
+      {!out && <p className="muted">{missingShareCount}</p>}
       <p className="lead">
         <strong>{count(d.count)}</strong> managers reported <strong>{compact(d.shares)}</strong> shares worth{" "}
         <strong>{money(d.value_usd)}</strong>
@@ -93,6 +94,12 @@ export function CompanyHolders({ cik }: { cik: number }) {
           </>
         )}
       </p>
+      {sparse > 0 && <p className="muted">
+        Quarters omitted for low coverage: {sparse}. Each has fewer than a quarter of the current manager count.
+      </p>}
+      {history.length > 1 && missing.length > 0 && <p className="muted">
+        The chart shows manager counts because shares outstanding are unavailable for {missing.map(quarterName).join(", ")}.
+      </p>}
       {history.length > 1 && (
         <div>
           <div className="muted">{byShare ? "Share of the company held by funds, per quarter" : "Managers holding it, per quarter"}</div>

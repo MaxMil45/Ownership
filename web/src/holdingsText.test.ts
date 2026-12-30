@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { FundPosition } from "./api";
 import { compact } from "./format";
-import { biggestMoves, change, changeText, dateLabel, familyLines, insiderCoverage, partLabel, pct, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
+import { biggestMoves, change, changeText, dateLabel, familyLines, insiderCoverage, partLabel, pct, historyCoverage, usableShareCount, quarterName, sourceLabel, topShare, yearsBetween } from "./holdingsText";
+
+it("requires a positive finite share count for ownership percentages", () => {
+  for (const value of [null, undefined, 0, -1, NaN, Infinity]) expect(usableShareCount(value)).toBe(false);
+  expect(usableShareCount(1)).toBe(true);
+});
+
+it("keeps thin history separate from unknown denominators and excludes future quarters", () => {
+  const row = (period: string, holders: number) => ({ period, holders, outstanding: null });
+  const result = historyCoverage([row("2025-03-31", 2), row("2025-06-30", 3), row("2025-09-30", 5)],
+    "2025-06-30", 12);
+  expect(result.sparse).toBe(1);
+  expect(result.missing).toEqual(["2025-06-30"]);
+});
 
 const pos = (o: Partial<FundPosition>): FundPosition => ({
   issuer_cik: 1,

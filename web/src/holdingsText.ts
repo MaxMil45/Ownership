@@ -5,6 +5,24 @@
 import type { FundPosition, HolderViewResponse } from "./api";
 import { count } from "./format";
 
+export function usableShareCount(n: number | null | undefined): n is number {
+  return n != null && Number.isFinite(n) && n > 0;
+}
+
+export function historyCoverage<T extends { period: string; holders: number; outstanding: number | null }>(history: T[],
+  period: string, managers: number) {
+  const past = history.filter(p => p.period <= period);
+  const shown = past.filter(p => p.holders * 4 >= managers);
+  return {
+    shown,
+    sparse: past.length - shown.length,
+    missing: shown.filter(p => !usableShareCount(p.outstanding)).map(p => p.period),
+  };
+}
+
+export const missingShareCount =
+  "Ownership percentage unavailable. The loaded filings provide no usable total shares outstanding for this comparison. This does not mean zero ownership.";
+
 type InsiderCoverage = Pick<NonNullable<HolderViewResponse["holders"]>,
   "insider_filings" | "insider_latest_filed_on" | "insider_details_missing">;
 
