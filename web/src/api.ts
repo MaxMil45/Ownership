@@ -1333,6 +1333,10 @@ export interface HolderViewResponse {
     insider_details_missing?: number;
     insider_filings?: number;
     insider_latest_filed_on?: string | null;
+    /** Form 3/4/5 amendments in the last 3 years excluded from holdings. */
+    insider_amendments_held_back?: number;
+    insider_amendments_ambiguous?: number;
+    insider_amendments_unlinked?: number;
     rows: HolderLine[];
   } | null;
 }

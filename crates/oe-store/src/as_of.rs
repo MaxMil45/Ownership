@@ -470,7 +470,7 @@ fn stake_name_key(name: &str) -> String {
 /// `series b`, `preferred`, or empty for plain common stock. One holder can
 /// report two classes of one company, and those are two stakes; wording such
 /// as par value must not split one stake in two.
-fn stake_class_key(title: &str) -> String {
+pub(crate) fn stake_class_key(title: &str) -> String {
     let lower = title.to_lowercase();
     let words: Vec<&str> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -588,9 +588,12 @@ fn to_stake_point(f: &StakeFiling, issuer_cik: i64) -> StakePoint {
     }
 }
 
+pub(crate) fn is_stake_below_five(percent: Option<f64>, shares: Option<f64>) -> bool {
+    percent.is_some_and(|pct| pct < 5.0) || (percent.is_none() && shares.is_some_and(|s| s <= 0.0))
+}
+
 fn is_below_five(p: &StakePoint) -> bool {
-    p.percent.is_some_and(|pct| pct < 5.0)
-        || (p.percent.is_none() && p.shares.is_some_and(|s| s <= 0.0))
+    is_stake_below_five(p.percent, p.shares)
 }
 
 struct UnionFind {

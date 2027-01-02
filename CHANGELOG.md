@@ -18,7 +18,8 @@ What it does, in short:
 ### Dependency updates
 - The House PDF reader uses lopdf 0.48 and keeps double precision for text coordinates.
 
-### Added after the first draft (2026-11-22 to 2026-12-28), newest first
+### Added after the first draft (2026-11-22 to 2027-01-02), newest first
+- **Excluded amendments, per-class 13D/G stakes, and batched filing view** (2027-01-02): `GET /v1/holders` adds `insider_amendments_held_back`, `insider_amendments_ambiguous`, and `insider_amendments_unlinked` (counted inside the existing coverage query, no migration) and the Who holds it card reports them beside missing details so excluded Form 3/4/5 amendments are never silent. Schedule 13D/G deduplication in `oe_store::holder_view` now keeps separate normalized share classes for the same holder (reusing `stake_class_key`, adding the class title to `detail`) and counts zero-share filings with no stated percentage as exited (reusing `is_stake_below_five`). `oe_store::filing_view` replaces per-row `replaces` / `replaced_by` queries with two batched `= ANY($1)` queries with deterministic tie-breaking (2 queries instead of up to 2N on large filings).
 - **13F linking** (2026-12-28) no longer mistakes BancShares names or REITs such as Vornado Realty Trust and Pebblebrook Hotel Trust for multi-fund trusts. Relink existing holdings to apply the fix.
 - **New project web page** (2026-12-27): `landing/` now replays a made-up company day by day, compares how late each kind of report arrives, and shows what the engine found in real filings.
 - Company pages show how many SEC Forms 3, 4 and 5 are loaded, the latest public date and how many lack details beside the insider count.
