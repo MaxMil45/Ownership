@@ -2974,10 +2974,10 @@ fn holder_view_counts_excluded_amendments_and_class_stakes() {
          INSERT INTO amendment_link (amendment_accession, original_accession, replaces_accession, outcome, reason) VALUES
            ('0008880001-26-000002', '0008880001-26-000001', NULL, 'held_back', 'does not restate'),
            ('0008880001-26-000003', NULL, NULL, 'ambiguous', 'multiple matches');
-         INSERT INTO schedule13_filing (accession, issuer_cik, issuer_name, submission_type, schedule, class_title, event_date) VALUES
-           ('0008880002-26-000001', 99901, 'Test Co', 'SCHEDULE 13D', 'D', 'Class A Common Stock', '2026-10-01'),
-           ('0008880002-26-000002', 99901, 'Test Co', 'SCHEDULE 13D', 'D', 'Class B Common Stock', '2026-10-02'),
-           ('0008880003-26-000001', 99901, 'Test Co', 'SCHEDULE 13D/A', 'D', 'Common Stock', '2026-10-03');
+         INSERT INTO schedule13_filing (accession, issuer_cik, issuer_name, submission_type, schedule, class_title, event_date, rules) VALUES
+           ('0008880002-26-000001', 99901, 'Test Co', 'SCHEDULE 13D', 'D', 'Class A Common Stock', '2026-10-01', '{}'),
+           ('0008880002-26-000002', 99901, 'Test Co', 'SCHEDULE 13D', 'D', 'Class B Common Stock', '2026-10-02', '{}'),
+           ('0008880003-26-000001', 99901, 'Test Co', 'SCHEDULE 13D/A', 'D', 'Common Stock', '2026-10-03', '{}');
          INSERT INTO schedule13_person (accession, position, name, cik, aggregate_shares, percent_of_class) VALUES
            ('0008880002-26-000001', 0, 'Dual Class Fund', 777, 1000, 6.0),
            ('0008880002-26-000002', 0, 'Dual Class Fund', 777, 2000, 7.0),
