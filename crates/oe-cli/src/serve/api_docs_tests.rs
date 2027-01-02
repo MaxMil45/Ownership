@@ -1346,6 +1346,9 @@ fn serialized_json_fields_and_csv_headers_are_documented_in_api_v1_md() {
             insider_filings: 4,
             insider_latest_filed_on: Some("2026-05-01".into()),
             insider_details_missing: 0,
+            insider_amendments_held_back: 1,
+            insider_amendments_ambiguous: 0,
+            insider_amendments_unlinked: 0,
             rows: vec![oe_store::HolderLine {
                 name: "Example Fund".into(),
                 ciks: vec![1067983],

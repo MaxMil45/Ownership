@@ -138,4 +138,39 @@ describe("insider coverage", () => {
     expect(insiderCoverage({ insider_filings: 0, insider_latest_filed_on: null, insider_details_missing: 0 }))
       .toBe("No SEC Form 3, 4 or 5 filings from the last three years are loaded for this company, so insider ownership is unknown.");
   });
+
+  it("names held-back, ambiguous, and unlinked amendments beside missing details", () => {
+    expect(insiderCoverage({
+      insider_filings: 12,
+      insider_latest_filed_on: "2026-05-01",
+      insider_details_missing: 0,
+      insider_amendments_held_back: 1,
+      insider_amendments_ambiguous: 0,
+      insider_amendments_unlinked: 0,
+    })).toBe(
+      "The insider count comes from 12 SEC Form 3, 4 and 5 filings made public in the last three years (newest 2026-05-01). None are missing details. 1 amendment was excluded from holdings: 1 held back (did not restate the original report). Filings not loaded here are not counted."
+    );
+
+    expect(insiderCoverage({
+      insider_filings: 12,
+      insider_latest_filed_on: "2026-05-01",
+      insider_details_missing: 1,
+      insider_amendments_held_back: 2,
+      insider_amendments_ambiguous: 1,
+      insider_amendments_unlinked: 1,
+    })).toBe(
+      "The insider count comes from 12 SEC Form 3, 4 and 5 filings made public in the last three years (newest 2026-05-01). 1 is missing details, so the insider list may be incomplete. 4 amendments were excluded from holdings: 2 held back (did not restate the original report); 1 ambiguous (could amend more than one report); 1 waiting for its original report. Filings not loaded here are not counted."
+    );
+
+    expect(insiderCoverage({
+      insider_filings: 12,
+      insider_latest_filed_on: "2026-05-01",
+      insider_details_missing: 0,
+      insider_amendments_held_back: 0,
+      insider_amendments_ambiguous: 0,
+      insider_amendments_unlinked: 2,
+    })).toBe(
+      "The insider count comes from 12 SEC Form 3, 4 and 5 filings made public in the last three years (newest 2026-05-01). None are missing details. 2 amendments were excluded from holdings: 2 waiting for their original report. Filings not loaded here are not counted."
+    );
+  });
 });

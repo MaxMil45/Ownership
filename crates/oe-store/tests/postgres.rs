@@ -2936,6 +2936,69 @@ fn insider_holdings_classes_trusts_amendments_and_reload() {
 
 #[test]
 #[ignore = "needs OE_TEST_DATABASE_URL"]
+fn holder_view_counts_excluded_amendments_and_class_stakes() {
+    let mut s = Scratch::new("holders_excluded_and_classes");
+    migrate(&mut s.client).unwrap();
+    let c = &mut s.client;
+    c.batch_execute(
+        "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+           ('0008880001-26-000001', '4',   888, '2026-10-01 20:00:00+00', 'https://www.sec.gov/1', 'a1'),
+           ('0008880001-26-000002', '4/A', 888, '2026-10-02 20:00:00+00', 'https://www.sec.gov/2', 'a2'),
+           ('0008880001-26-000003', '4/A', 888, '2026-10-03 20:00:00+00', 'https://www.sec.gov/3', 'a3'),
+           ('0008880001-26-000004', '4/A', 888, '2026-10-04 20:00:00+00', 'https://www.sec.gov/4', 'a4'),
+           ('0008880002-26-000001', 'SCHEDULE 13D', 777, '2026-10-05 20:00:00+00', 'https://www.sec.gov/5', 'a5'),
+           ('0008880002-26-000002', 'SCHEDULE 13D', 777, '2026-10-06 20:00:00+00', 'https://www.sec.gov/6', 'a6'),
+           ('0008880003-26-000001', 'SCHEDULE 13D/A', 666, '2026-10-07 20:00:00+00', 'https://www.sec.gov/7', 'a7');
+         INSERT INTO ownership_filing (accession, issuer_cik, date_of_original_submission) VALUES
+           ('0008880001-26-000001', 99901, NULL),
+           ('0008880001-26-000002', 99901, '2026-10-01'),
+           ('0008880001-26-000003', 99901, '2026-10-01'),
+           ('0008880001-26-000004', 99901, '2026-10-01');
+         INSERT INTO ownership_issuer (accession, issuer_cik, issuer_name, ticker) VALUES
+           ('0008880001-26-000001', 99901, 'Test Co', 'TST'),
+           ('0008880001-26-000002', 99901, 'Test Co', 'TST'),
+           ('0008880001-26-000003', 99901, 'Test Co', 'TST'),
+           ('0008880001-26-000004', 99901, 'Test Co', 'TST');
+         INSERT INTO ownership_filing_detail (accession, period_of_report) VALUES
+           ('0008880001-26-000001', '2026-10-01'),
+           ('0008880001-26-000002', '2026-10-01'),
+           ('0008880001-26-000003', '2026-10-01'),
+           ('0008880001-26-000004', '2026-10-01');
+         INSERT INTO filing_owner_role (accession, position, owner_cik, owner_name, is_director,
+             is_officer, is_ten_percent_owner, is_other, officer_title) VALUES
+           ('0008880001-26-000001', 0, 888, 'Owner One', true, false, false, false, NULL);
+         INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after,
+             direct_indirect) VALUES
+           ('0008880001-26-000001', 0, 99901, 888, false, '2026-10-01', '2026-10-01 20:00:00+00', 'P', 100, 10, 'A', 500, 'D');
+         INSERT INTO amendment_link (amendment_accession, original_accession, replaces_accession, outcome, reason) VALUES
+           ('0008880001-26-000002', '0008880001-26-000001', NULL, 'held_back', 'does not restate'),
+           ('0008880001-26-000003', NULL, NULL, 'ambiguous', 'multiple matches');
+         INSERT INTO schedule13_filing (accession, issuer_cik, issuer_name, submission_type, schedule, class_title, event_date) VALUES
+           ('0008880002-26-000001', 99901, 'Test Co', 'SCHEDULE 13D', 'D', 'Class A Common Stock', '2026-10-01'),
+           ('0008880002-26-000002', 99901, 'Test Co', 'SCHEDULE 13D', 'D', 'Class B Common Stock', '2026-10-02'),
+           ('0008880003-26-000001', 99901, 'Test Co', 'SCHEDULE 13D/A', 'D', 'Common Stock', '2026-10-03');
+         INSERT INTO schedule13_person (accession, position, name, cik, aggregate_shares, percent_of_class) VALUES
+           ('0008880002-26-000001', 0, 'Dual Class Fund', 777, 1000, 6.0),
+           ('0008880002-26-000002', 0, 'Dual Class Fund', 777, 2000, 7.0),
+           ('0008880003-26-000001', 0, 'Zero Share Fund', 666, 0, NULL);",
+    )
+    .unwrap();
+    let hv = oe_store::holder_view(c, 99901, 20).unwrap().unwrap();
+    assert_eq!(hv.insider_filings, 4);
+    assert_eq!(hv.insider_details_missing, 0);
+    assert_eq!(hv.insider_amendments_held_back, 1);
+    assert_eq!(hv.insider_amendments_ambiguous, 1);
+    assert_eq!(hv.insider_amendments_unlinked, 1);
+    assert_eq!(hv.stakes_listed, 2, "Class A and Class B stay separate");
+    assert_eq!(hv.stakes_exited, 1, "zero shares with no percent exits");
+    let dual = hv.rows.iter().find(|r| r.ciks == [777]).unwrap();
+    assert_eq!(dual.sources.len(), 2);
+    s.finish();
+}
+
+#[test]
+#[ignore = "needs OE_TEST_DATABASE_URL"]
 fn the_registry_is_stable_explained_and_corrected_by_review() {
     let mut s = Scratch::new("registry");
     migrate(&mut s.client).unwrap();
@@ -6059,6 +6122,64 @@ fn filing_view_shows_rows_amendments_and_citing_events() {
     assert!(oe_store::filing_view(c, "0000000010-26-000099")
         .unwrap()
         .is_none());
+
+    // Multi-row filing with two superseding rows: batched lookup keeps each
+    // row's replaces/replaced_by link and picks the newest replacement.
+    c.batch_execute(
+        "INSERT INTO filing (accession, form_type, filer_cik, accepted_at, source_url, raw_sha256) VALUES
+           ('0000000020-26-000001', '4',   20, '2026-03-01 20:00:00+00', 'https://www.sec.gov/d', 'dd'),
+           ('0000000020-26-000002', '4/A', 20, '2026-03-02 20:00:00+00', 'https://www.sec.gov/e', 'ee'),
+           ('0000000020-26-000003', '4/A', 20, '2026-03-03 20:00:00+00', 'https://www.sec.gov/f', 'ff');
+         INSERT INTO ownership_filing (accession, issuer_cik, date_of_original_submission) VALUES
+           ('0000000020-26-000001', 99, NULL),
+           ('0000000020-26-000002', 99, '2026-03-01'),
+           ('0000000020-26-000003', 99, '2026-03-01');
+         INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after,
+             direct_indirect) VALUES
+           ('0000000020-26-000001', 0, 99, 20, false, '2026-02-27', '2026-03-01 20:00:00+00', 'P', 10, 5, 'A', 100, 'D'),
+           ('0000000020-26-000001', 1, 99, 20, false, '2026-02-28', '2026-03-01 20:00:00+00', 'S', 20, 6, 'D', 80,  'D');
+         INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after,
+             direct_indirect, supersedes_id)
+           SELECT '0000000020-26-000002', row_in_filing, 99, 20, false, transaction_date,
+                  '2026-03-02 20:00:00+00', code, shares + 1, price_per_share, acquired_disposed, shares_after,
+                  direct_indirect, id
+           FROM insider_transaction WHERE accession = '0000000020-26-000001';
+         INSERT INTO insider_transaction (accession, row_in_filing, issuer_cik, owner_cik, is_derivative,
+             transaction_date, known_at, code, shares, price_per_share, acquired_disposed, shares_after,
+             direct_indirect, supersedes_id)
+           SELECT '0000000020-26-000003', 0, 99, 20, false, transaction_date,
+                  '2026-03-03 20:00:00+00', code, shares + 5, price_per_share, acquired_disposed, shares_after,
+                  direct_indirect, id
+           FROM insider_transaction WHERE accession = '0000000020-26-000001' AND row_in_filing = 0;",
+    )
+    .unwrap();
+    let multi = oe_store::filing_view(c, "0000000020-26-000001")
+        .unwrap()
+        .unwrap();
+    assert_eq!(multi.rows.len(), 2);
+    assert_eq!(
+        multi.rows[0].replaced_by.as_ref().unwrap().0.accession,
+        "0000000020-26-000003",
+        "picks the newest replacement deterministically"
+    );
+    assert_eq!(
+        multi.rows[1].replaced_by.as_ref().unwrap().0.accession,
+        "0000000020-26-000002"
+    );
+    let multi_amend = oe_store::filing_view(c, "0000000020-26-000002")
+        .unwrap()
+        .unwrap();
+    assert_eq!(multi_amend.rows.len(), 2);
+    assert_eq!(
+        multi_amend.rows[0].replaces.as_ref().unwrap().0.accession,
+        "0000000020-26-000001"
+    );
+    assert_eq!(
+        multi_amend.rows[1].replaces.as_ref().unwrap().0.accession,
+        "0000000020-26-000001"
+    );
     s.finish();
 }
 

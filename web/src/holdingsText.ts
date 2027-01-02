@@ -24,10 +24,18 @@ export const missingShareCount =
   "Ownership percentage unavailable. The loaded filings provide no usable total shares outstanding for this comparison. This does not mean zero ownership.";
 
 type InsiderCoverage = Pick<NonNullable<HolderViewResponse["holders"]>,
-  "insider_filings" | "insider_latest_filed_on" | "insider_details_missing">;
+  "insider_filings" | "insider_latest_filed_on" | "insider_details_missing"
+  | "insider_amendments_held_back" | "insider_amendments_ambiguous" | "insider_amendments_unlinked">;
 
 export function insiderCoverage(d: InsiderCoverage): string {
-  const { insider_filings: total, insider_latest_filed_on: latest, insider_details_missing: missing } = d;
+  const {
+    insider_filings: total,
+    insider_latest_filed_on: latest,
+    insider_details_missing: missing,
+    insider_amendments_held_back: heldBack,
+    insider_amendments_ambiguous: ambiguous,
+    insider_amendments_unlinked: unlinked,
+  } = d;
   if (total === 0) {
     return "No SEC Form 3, 4 or 5 filings from the last three years are loaded for this company, so insider ownership is unknown.";
   }
@@ -38,7 +46,20 @@ export function insiderCoverage(d: InsiderCoverage): string {
     : missing === 0 ? "None are missing details."
     : missing === 1 ? "1 is missing details, so the insider list may be incomplete."
     : `${count(missing)} are missing details, so the insider list may be incomplete.`;
-  return `The insider count comes from ${from} made public in the last three years${date}. ${gaps} Filings not loaded here are not counted.`;
+  const excludedParts: string[] = [];
+  if (heldBack != null && heldBack > 0) {
+    excludedParts.push(`${count(heldBack)} held back (did not restate the original report)`);
+  }
+  if (ambiguous != null && ambiguous > 0) {
+    excludedParts.push(`${count(ambiguous)} ambiguous (could amend more than one report)`);
+  }
+  if (unlinked != null && unlinked > 0) {
+    excludedParts.push(`${count(unlinked)} waiting for ${unlinked === 1 ? "its" : "their"} original report`);
+  }
+  const excludedTotal = (heldBack ?? 0) + (ambiguous ?? 0) + (unlinked ?? 0);
+  const excluded = excludedParts.length === 0 ? ""
+    : ` ${count(excludedTotal)} ${excludedTotal === 1 ? "amendment was" : "amendments were"} excluded from holdings: ${excludedParts.join("; ")}.`;
+  return `The insider count comes from ${from} made public in the last three years${date}. ${gaps}${excluded} Filings not loaded here are not counted.`;
 }
 
 export type Change =

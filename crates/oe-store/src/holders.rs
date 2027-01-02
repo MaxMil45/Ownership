@@ -93,6 +93,11 @@ pub struct HolderView {
     /// Form 3/4/5 filings for this company in the last 3 years whose full
     /// details (holdings, security titles, nature of ownership) are not loaded yet.
     pub insider_details_missing: usize,
+    /// Form 3/4/5 amendments for this company in the last 3 years excluded
+    /// from holdings because they were held back, ambiguous, or not yet linked.
+    pub insider_amendments_held_back: usize,
+    pub insider_amendments_ambiguous: usize,
+    pub insider_amendments_unlinked: usize,
 }
 
 /// One non-derivative trade or holding row for [`resolve_insider_holdings`].
@@ -661,6 +666,81 @@ fn add(line: &mut HolderLine, r: RawHolder) {
     line.sources.push(r.source);
 }
 
+/// One row from `schedule13_filing JOIN schedule13_person JOIN filing`, ordered
+/// newest first (`accepted_at DESC, accession DESC, position`).
+#[derive(Debug, Clone, PartialEq)]
+struct RawStakeRow {
+    name: String,
+    cik: Option<i64>,
+    shares: Option<f64>,
+    percent: Option<f64>,
+    person_type: Option<String>,
+    submission: String,
+    schedule: String,
+    event: Option<String>,
+    accession: String,
+    filer: i64,
+    filed: String,
+    class_title: String,
+}
+
+/// Picks the latest active stake per `(holder, share class)`. Individuals
+/// without a CIK inside a group filing are skipped. Zero-share filings with no
+/// stated percentage count as exited, matching [`crate::as_of::compare_stakes`].
+fn select_stake_rows(rows: Vec<RawStakeRow>) -> (Vec<RawHolder>, usize, usize) {
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let (mut stakes_listed, mut stakes_exited) = (0usize, 0usize);
+    let mut out = Vec::new();
+    for r in rows {
+        // An individual inside a group filing is not listed on their own
+        // (the same rule as the name index).
+        if r.cik.is_none() && r.person_type.as_deref() == Some("IN") {
+            continue;
+        }
+        let class_k = crate::as_of::stake_class_key(&r.class_title);
+        let holder_k = match r.cik {
+            Some(c) => format!("c{c}"),
+            None => format!("n{}", name_key(&r.name)),
+        };
+        if !seen.insert((holder_k, class_k.clone())) {
+            continue;
+        }
+        if crate::as_of::is_stake_below_five(r.percent, r.shares) {
+            stakes_exited += 1;
+            continue;
+        }
+        stakes_listed += 1;
+        let class_trimmed = r.class_title.trim();
+        let detail = if !class_k.is_empty() && !class_trimmed.is_empty() {
+            format!("{} · {}", r.submission, class_trimmed)
+        } else {
+            r.submission
+        };
+        out.push(RawHolder {
+            cik: r.cik,
+            name: r.name,
+            roles: None,
+            source: HolderSource {
+                kind: if r.schedule == "D" {
+                    "13d".into()
+                } else {
+                    "13g".into()
+                },
+                as_of: r.event.unwrap_or_else(|| r.filed.clone()),
+                filed_on: r.filed,
+                shares: r.shares,
+                percent: r.percent,
+                detail,
+                receipt: receipt(r.filer, &r.accession),
+                security_title: (!class_trimmed.is_empty()).then(|| class_trimmed.to_string()),
+                not_repeated_in: None,
+                from_holding: false,
+            },
+        });
+    }
+    (out, stakes_listed, stakes_exited)
+}
+
 fn receipt(filer_cik: i64, accession: &str) -> String {
     oe_edgar::filing_folder_url(filer_cik as u64, &accession.replace('-', ""))
 }
@@ -704,66 +784,39 @@ pub fn holder_view(
         }
     }
 
-    // 13D/G: the latest filing of each reporting person.
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let (mut stakes_listed, mut stakes_exited) = (0usize, 0usize);
-    for row in client.query(
-        "SELECT p.name, p.cik, p.aggregate_shares::float8, p.percent_of_class::float8, p.person_type,
-                s.submission_type, s.schedule::text, s.event_date::text,
-                f.accession, f.filer_cik,
-                (f.accepted_at AT TIME ZONE 'America/New_York')::date::text
-         FROM schedule13_filing s
-         JOIN schedule13_person p USING (accession)
-         JOIN filing f USING (accession)
-         WHERE s.issuer_cik = $1
-         ORDER BY f.accepted_at DESC, p.position",
-        &[&issuer_cik],
-    )? {
-        let name: String = row.get(0);
-        let cik: Option<i64> = row.get(1);
-        let person_type: Option<String> = row.get(4);
-        // An individual inside a group filing is not listed on their own
-        // (the same rule as the name index).
-        if cik.is_none() && person_type.as_deref().is_some_and(|t| t == "IN") {
-            continue;
-        }
-        let key = match cik {
-            Some(c) => format!("c{c}"),
-            None => format!("n{}", name_key(&name)),
-        };
-        if !seen.insert(key) {
-            continue;
-        }
-        let percent: Option<f64> = row.get(3);
-        if percent.is_some_and(|p| p < 5.0) {
-            stakes_exited += 1;
-            continue;
-        }
-        stakes_listed += 1;
-        let submission: String = row.get(5);
-        let schedule: String = row.get(6);
-        let event: Option<String> = row.get(7);
-        let filed: String = row.get(10);
-        let accession: String = row.get(8);
-        let filer: i64 = row.get(9);
-        raw.push(RawHolder {
-            cik,
-            name,
-            roles: None,
-            source: HolderSource {
-                kind: if schedule == "D" { "13d".into() } else { "13g".into() },
-                as_of: event.unwrap_or_else(|| filed.clone()),
-                filed_on: filed,
-                shares: row.get(2),
-                percent,
-                detail: submission,
-                receipt: receipt(filer, &accession),
-                security_title: None,
-                not_repeated_in: None,
-                from_holding: false,
-            },
-        });
-    }
+    // 13D/G: the latest filing of each reporting person per share class.
+    let stake_rows: Vec<RawStakeRow> = client
+        .query(
+            "SELECT p.name, p.cik, p.aggregate_shares::float8, p.percent_of_class::float8, p.person_type,
+                    s.submission_type, s.schedule::text, s.event_date::text,
+                    f.accession, f.filer_cik,
+                    (f.accepted_at AT TIME ZONE 'America/New_York')::date::text,
+                    s.class_title
+             FROM schedule13_filing s
+             JOIN schedule13_person p USING (accession)
+             JOIN filing f USING (accession)
+             WHERE s.issuer_cik = $1
+             ORDER BY f.accepted_at DESC, f.accession DESC, p.position",
+            &[&issuer_cik],
+        )?
+        .into_iter()
+        .map(|row| RawStakeRow {
+            name: row.get(0),
+            cik: row.get(1),
+            shares: row.get(2),
+            percent: row.get(3),
+            person_type: row.get(4),
+            submission: row.get(5),
+            schedule: row.get(6),
+            event: row.get(7),
+            accession: row.get(8),
+            filer: row.get(9),
+            filed: row.get(10),
+            class_title: row.get(11),
+        })
+        .collect();
+    let (stake_holders, stakes_listed, stakes_exited) = select_stake_rows(stake_rows);
+    raw.extend(stake_holders);
 
     // Forms 3/4/5: roles, then the latest shares owned after a trade.
     let mut roles: HashMap<i64, (String, String)> = HashMap::new();
@@ -796,10 +849,14 @@ pub fn holder_view(
     // ownership_issuer_issuer selects the company's Forms 3/4/5, one row per accession.
     let coverage = client.query_one(
             "SELECT count(*), count(*) FILTER (WHERE od.accession IS NULL),
-                    (max(f.accepted_at) AT TIME ZONE 'America/New_York')::date::text
+                    (max(f.accepted_at) AT TIME ZONE 'America/New_York')::date::text,
+                    count(*) FILTER (WHERE f.form_type LIKE '%/A' AND l.outcome = 'held_back'),
+                    count(*) FILTER (WHERE f.form_type LIKE '%/A' AND l.outcome = 'ambiguous'),
+                    count(*) FILTER (WHERE f.form_type LIKE '%/A' AND l.outcome IS NULL)
              FROM ownership_issuer i
              JOIN filing f USING (accession)
              LEFT JOIN ownership_filing_detail od USING (accession)
+             LEFT JOIN amendment_link l ON l.amendment_accession = f.accession
              WHERE i.issuer_cik = $1
                AND (f.accepted_at AT TIME ZONE 'America/New_York')::date >= (now() - interval '3 years')::date",
             &[&issuer_cik],
@@ -929,6 +986,9 @@ pub fn holder_view(
         insider_filings: coverage.get::<_, i64>(0) as usize,
         insider_details_missing: coverage.get::<_, i64>(1) as usize,
         insider_latest_filed_on: coverage.get(2),
+        insider_amendments_held_back: coverage.get::<_, i64>(3) as usize,
+        insider_amendments_ambiguous: coverage.get::<_, i64>(4) as usize,
+        insider_amendments_unlinked: coverage.get::<_, i64>(5) as usize,
     }))
 }
 
@@ -1937,5 +1997,92 @@ mod tests {
             ),
             (300.0, "orig", None)
         );
+    }
+
+    #[test]
+    fn schedule13_keeps_distinct_share_classes_and_exits_zero_shares() {
+        let srow = |cik: Option<i64>,
+                    name: &str,
+                    class: &str,
+                    shares: Option<f64>,
+                    pct: Option<f64>,
+                    sub: &str,
+                    acc: &str,
+                    filed: &str| RawStakeRow {
+            name: name.into(),
+            cik,
+            shares,
+            percent: pct,
+            person_type: None,
+            submission: sub.into(),
+            schedule: "D".into(),
+            event: None,
+            accession: acc.into(),
+            filer: cik.unwrap_or(1),
+            filed: filed.into(),
+            class_title: class.into(),
+        };
+        let (out, listed, exited) = select_stake_rows(vec![
+            // Same holder reports Class A and Class B separately: both survive.
+            srow(
+                Some(10),
+                "Fund X",
+                "Class A Common Stock",
+                Some(500.0),
+                Some(6.2),
+                "SCHEDULE 13D",
+                "0000000010-26-000002",
+                "2026-05-02",
+            ),
+            srow(
+                Some(10),
+                "Fund X",
+                "Class B Common Stock",
+                Some(300.0),
+                Some(5.1),
+                "SCHEDULE 13D",
+                "0000000010-26-000001",
+                "2026-05-01",
+            ),
+            // Older filing of Class A (reworded par value) is superseded.
+            srow(
+                Some(10),
+                "Fund X",
+                "Class A Common Stock, $0.001 par value",
+                Some(400.0),
+                Some(5.0),
+                "SCHEDULE 13D",
+                "0000000010-26-000000",
+                "2026-04-01",
+            ),
+            // Zero shares with no percent counts as exited, not active.
+            srow(
+                Some(20),
+                "Fund Y",
+                "Common Stock",
+                Some(0.0),
+                None,
+                "SCHEDULE 13D/A",
+                "0000000020-26-000001",
+                "2026-05-03",
+            ),
+            // Same-holder plain common stock keeps the simple submission label.
+            srow(
+                Some(30),
+                "Fund Z",
+                "Common Stock",
+                Some(100.0),
+                Some(7.0),
+                "SCHEDULE 13D",
+                "0000000030-26-000001",
+                "2026-05-04",
+            ),
+        ]);
+        assert_eq!(listed, 3);
+        assert_eq!(exited, 1);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].source.detail, "SCHEDULE 13D · Class A Common Stock");
+        assert_eq!(out[1].source.detail, "SCHEDULE 13D · Class B Common Stock");
+        assert_eq!(out[2].source.detail, "SCHEDULE 13D");
     }
 }

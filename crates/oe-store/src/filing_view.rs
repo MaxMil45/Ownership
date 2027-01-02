@@ -517,38 +517,57 @@ fn ownership(client: &mut Client, v: &mut FilingView) -> Result<(), StoreError> 
         .collect();
     let rows = ledger_rows(client, &acc)?;
     let own_rows = rows.clone();
+    // Batch replaces / replaced_by lookups so large filings take 2 queries instead of 2N.
+    let mut supersedes_ids: Vec<i64> = rows.iter().filter_map(|r| r.supersedes_id).collect();
+    supersedes_ids.sort_unstable();
+    supersedes_ids.dedup();
+    let mut replaces_by_id: std::collections::HashMap<i64, AsOfRow> =
+        std::collections::HashMap::new();
+    if !supersedes_ids.is_empty() {
+        for r in client.query(
+            &format!(
+                "SELECT {} FROM insider_transaction t JOIN filing f ON f.accession = t.accession
+                 WHERE t.id = ANY($1)",
+                row_select()
+            ),
+            &[&supersedes_ids],
+        )? {
+            let old = read_row(&r, 0);
+            replaces_by_id.insert(old.id, old);
+        }
+    }
+    let row_ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let mut replaced_by_id: std::collections::HashMap<i64, AsOfRow> =
+        std::collections::HashMap::new();
+    if !row_ids.is_empty() {
+        for r in client.query(
+            &format!(
+                "SELECT DISTINCT ON (t.supersedes_id) {} FROM insider_transaction t
+                 JOIN filing f ON f.accession = t.accession
+                 WHERE t.supersedes_id = ANY($1)
+                 ORDER BY t.supersedes_id, t.known_at DESC, t.accession DESC, t.row_in_filing DESC",
+                row_select()
+            ),
+            &[&row_ids],
+        )? {
+            let new = read_row(&r, 0);
+            if let Some(prev_id) = new.supersedes_id {
+                replaced_by_id.insert(prev_id, new);
+            }
+        }
+    }
     for row in rows {
-        let replaces = match row.supersedes_id {
-            Some(id) => client
-                .query_opt(
-                    &format!(
-                        "SELECT {} FROM insider_transaction t JOIN filing f ON f.accession = t.accession
-                         WHERE t.id = $1",
-                        row_select()
-                    ),
-                    &[&id],
-                )?
-                .map(|r| read_row(&r, 0))
-                .map(|old| {
-                    let changed = changed_fields(&old, &row);
-                    (old, changed)
-                }),
-            None => None,
-        };
-        let replaced_by = client
-            .query_opt(
-                &format!(
-                    "SELECT {} FROM insider_transaction t JOIN filing f ON f.accession = t.accession
-                     WHERE t.supersedes_id = $1 ORDER BY t.known_at DESC LIMIT 1",
-                    row_select()
-                ),
-                &[&row.id],
-            )?
-            .map(|r| read_row(&r, 0))
-            .map(|new| {
-                let changed = changed_fields(&row, &new);
-                (new, changed)
+        let replaces = row
+            .supersedes_id
+            .and_then(|id| replaces_by_id.get(&id))
+            .map(|old| {
+                let changed = changed_fields(old, &row);
+                (old.clone(), changed)
             });
+        let replaced_by = replaced_by_id.remove(&row.id).map(|new| {
+            let changed = changed_fields(&row, &new);
+            (new, changed)
+        });
         v.rows.push(FilingLine {
             row,
             replaces,
